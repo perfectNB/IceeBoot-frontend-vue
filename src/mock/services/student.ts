@@ -2,7 +2,7 @@
  * MockStudent服务
  */
 
-import type { Student, PageParams, PageResult } from '@/types'
+import type { Student, StudentCreateData, PageParams, PageResult } from '@/types'
 import { mockStudents } from '../data'
 import { mockLog, mockDelay } from '@/config/mock'
 
@@ -13,7 +13,11 @@ export class MockStudentService {
     await mockDelay()
     mockLog('获取Student列表', params)
 
-    let filteredList = [...mockStudents]
+    let filteredList = mockStudents.filter(item =>
+      (!params.name || item.name.toLowerCase().includes(params.name.toLowerCase())) &&
+      (!params.sex || item.sex === params.sex) &&
+      (params.age == null || params.age === '' || Number(params.age) === item.age)
+    )
 
     // 关键词搜索
     if (params.keyword) {
@@ -68,16 +72,16 @@ export class MockStudentService {
   }
 
   // 创建Student
-  static async createStudent(data: Partial<Student>): Promise<Student> {
+  static async createStudent(data: StudentCreateData): Promise<Student> {
     await mockDelay()
     mockLog('创建Student', data)
 
     const newItem: Student = {
-      id: Math.max(...mockStudents.map(r => Number(r.id))) + 1,
-      name: data.name || '曾南斌',
-      age: data.age || 24,
-      sex: data.sex || '男',
-      hobby: data.hobby || '唱跳rap',
+      id: Math.max(0, ...mockStudents.map(r => Number(r.id))) + 1,
+      name: data.name,
+      age: data.age,
+      sex: data.sex,
+      hobby: data.hobby,
       createTime: new Date().toISOString(),
       updateTime: new Date().toISOString()
     }
@@ -87,7 +91,7 @@ export class MockStudentService {
   }
 
   // 更新Student
-  static async updateStudent(id: number, data: Partial<Student>): Promise<Student> {
+  static async updateStudent(id: number, data: StudentCreateData): Promise<Student> {
     await mockDelay()
     mockLog('更新Student', { id, data })
 

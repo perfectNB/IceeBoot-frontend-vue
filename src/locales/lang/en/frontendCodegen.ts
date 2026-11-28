@@ -56,6 +56,7 @@ export default {
   importJsonPlaceholder: 'Please enter JSON format field configuration',
   cancel: 'Cancel',
   import: 'Import',
+  invalidFields: 'Use an alphanumeric entity name beginning with a letter and unique identifier field names. Identity, timestamp and pagination fields are reserved.',
   fileNameRequired: 'Please enter file name',
   fieldRequired: 'Please add at least one field',
   generateSuccess: 'Code generated successfully',

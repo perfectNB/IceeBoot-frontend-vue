@@ -1,10 +1,10 @@
 import { request } from '@/utils/request'
-import type { Student, PageParams, PageResult } from '@/types'
+import type { Student, StudentCreateData, PageParams, PageResult } from '@/types'
 import { isMockEnabled } from '@/config/mock'
 import { MockStudentService } from '@/mock/services/student'
 
 // 获取学生列表
-export const getStudentList = async (params: PageParams): Promise<PageResult<Student>> => {
+export const getStudentPage = async (params: PageParams): Promise<PageResult<Student>> => {
   if (isMockEnabled()) {
     // 使用Mock数据
     return await MockStudentService.getStudentList(params)
@@ -14,19 +14,21 @@ export const getStudentList = async (params: PageParams): Promise<PageResult<Stu
   }
 }
 
+export const getStudentList = getStudentPage
+
 // 创建学生
-export const createStudent = async (data: Partial<Student>): Promise<void> => {
+export const createStudent = async (data: StudentCreateData): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
     await MockStudentService.createStudent(data)
   } else {
     // 调用真实API
-    await request.post('/api/v1/student', data)
+    await request.post('/api/v1/student', { ...data })
   }
 }
 
 // 更新学生
-export const updateStudent = async (id: string | number, data: Partial<Student>): Promise<void> => {
+export const updateStudent = async (id: string | number, data: StudentCreateData): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
     await MockStudentService.updateStudent(Number(id), data)

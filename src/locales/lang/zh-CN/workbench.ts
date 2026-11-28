@@ -358,6 +358,9 @@ export default {
     "waitingForTheModelKeepThisWindow": "正在等待模型返回，请保持窗口开启。"
   },
   "directory": {
+    "noModel": "未选择模型",
+    "apiTools": "接口与工具",
+    "callCount": "调用 {count} 次",
     "published": "已发布",
     "unpublished": "未发布",
     "agent": "智能体",

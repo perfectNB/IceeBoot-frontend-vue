@@ -358,6 +358,9 @@ export default {
     "waitingForTheModelKeepThisWindow": "Waiting for the model. Keep this window open."
   },
   "directory": {
+    "noModel": "No model selected",
+    "apiTools": "API & tools",
+    "callCount": "Calls: {count}",
     "published": "Published",
     "unpublished": "Unpublished",
     "agent": "Agent",

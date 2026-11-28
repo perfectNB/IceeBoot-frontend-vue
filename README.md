@@ -1,64 +1,42 @@
-# IceeBoot 前端
+# IceeBoot 管理台
 
-**简体中文** | [English](README.en.md)
+**简体中文** · [English](README.en.md)
 
-IceeBoot 是一个用 Vue 3 和 TypeScript 编写的 AI 应用管理台。访客从首页了解产品并登录，业务用户在工作台发起和办理审批，管理员配置角色、智能体、模型连接和基础服务。界面支持中文、英文与明暗主题。
+这是 IceeBoot 的 Vue 3 管理台。业务人员从工作台发起审批，管理员配置菜单、接口权限、外部渠道和智能体；开发者可以先用本地 Mock 熟悉同一套页面，再连接 Java 服务验证真实数据。
 
-| 我想做什么 | 从这里开始 |
-| --- | --- |
-| 先看界面，在本机登录管理台 | [启动 Mock 演示](#mock-start) |
-| 使用自己的用户、数据库和权限数据 | [连接 Java 后端](#live-start) |
-| 给角色增加一个业务页面 | [让 AI 配菜单和接口权限](#ai-menu) |
-| 让智能体在沙箱里执行脚本 | [配置模型、沙箱模板并发布](#sandbox-start) |
+[本机演示](#mock-start) · [联调后端](#live-start) · [让 AI 配菜单](#ai-menu) · [智能体与沙箱](#sandbox-start) · [记忆、调度与审批](#console-workflows) · [项目使用手册](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document/blob/main/README.md)
 
-![IceeBoot 首页，左侧为控制台和文档入口，右侧为冰蓝色分层芯片](docs/screenshots/home.png)
-
-[观看首页上下滚动的动效预览](docs/screenshots/home-scroll.webp)
+![IceeBoot 首页](docs/screenshots/home.png)
 
 <a id="mock-start"></a>
 
-## 在本机体验管理台
+## 在本机登录演示管理台
 
-需要 Node.js 20.19.0 及以上的 20.x 版本，或 Node.js 22.12.0 及以上版本。在前端仓库根目录执行：
+在前端仓库根目录运行以下命令。Node 版本须满足 `^20.19.0 || >=22.12.0`。
 
 ```bash
 npm ci
 npm run dev:mock
 ```
 
-打开 [本地首页](http://localhost:4396)，点击右上角「登录」。Mock 演示账号是 `admin`，密码是 `111111`。演示使用浏览器端样例数据，适合熟悉页面、调整布局和验证交互。微信授权、真实模型调用、外部支付等联调需要连接后端。
+打开终端显示的 URL（默认 http://localhost:4396 ），点击「登录」，演示账号为 `admin`、密码为 `111111`。先看工作台，再到智能体或工作流管理体验。Mock 使用演示数据，部分编辑在刷新后会重置。真实云沙箱、支付和消息投递需要配置后端渠道。
 
-![账号登录弹窗，左侧为动态品牌形象，右侧可切换账号和微信登录](docs/screenshots/login.png)
+![账号登录入口](docs/screenshots/login.png)
 
 <a id="live-start"></a>
 
-### 连接 Java 后端
+## 改用真实后端
 
-1. 在后端工程准备 JDK 21、MySQL 和 Redis，设置后端进程的 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD` 和 Redis 连接信息。首次导入基础 SQL 请使用专用空库。建库、配置示例和启动命令见 [后端数据库配置](https://github.com/perfectNB/IceeBoot-backend-java/blob/master/README.md#database-setup)。
-2. 后端启动成功后，可先打开 [本地接口文档](http://localhost:9000/iceeboot/api/swagger-ui/index.html) 确认服务地址。停止占用 4396 端口的 Mock 开发服务。
-3. 在前端仓库执行 `npm run dev`，使用该后端已有的账号登录。开发模式默认访问 `http://localhost:9000/iceeboot`。若服务部署在其他地址，在前端根目录建立 `.env.local`，修改后重新启动 Vite。
+1. 按[后端指南](https://github.com/perfectNB/IceeBoot-backend-java/blob/master/README.md#database-setup)初始化专用 MySQL 开发库、配置 Redis，启动 Java 服务。
+2. 停掉刚才启动的 Mock 服务，在前端 `.env.local` 配置如下变量，运行 `npm run dev`。这里的端口和服务前缀需与实际部署一致。
+3. 用开发库中已启用的用户登录。在浏览器网络面板找到菜单请求 `GET /iceeboot/api/v1/menus/user`，核对左侧导航和当前角色。前端环境变量会进入浏览器，数据库密码和供应商 Key 留在后端。
 
 ```dotenv
 VITE_APP_BASE_API=http://localhost:9000/iceeboot
 VITE_USE_MOCK=false
 ```
 
-![前端开发环境的 API 配置示例，示范基础地址与最终请求地址的对应关系](docs/screenshots/frontend-api.png)
-
-验证登录和菜单时，在浏览器开发者工具的「网络」里查找 `menus/user`。默认本地配置下，完整地址是 `http://localhost:9000/iceeboot/api/v1/menus/user`，响应应包含这个账号可见的菜单。出现 `/api/api/v1` 时，将基础地址末尾改回 `/iceeboot`。浏览器报告跨域错误时，检查后端是否允许当前前端来源。数据库密码、模型和云平台密钥只在后端配置，所有 `VITE_` 变量都可能出现在浏览器中。
-
-## 进入工作台后可以做什么
-
-| 入口 | 使用场景 |
-| --- | --- |
-| 工作台 | 查看用户数量、登录活动、账号状态和最近操作记录。 |
-| 系统管理与监控 | 管理用户、角色、菜单和接口权限，查询运行日志、缓存和任务。不同角色看到的菜单和操作可不同。 |
-| 智能体控制台 | 配置模型、提示词和能力，管理 Skill、Tool、MCP、知识库连接与沙箱模板。发布版本后可对话、查看执行记录、用量和产出文件。 |
-| 工作流管理 | 在设计器绘制审批路径、配置金额分支、会签角色和发起范围。在「流程定义」维护草稿及版本，在「发起审批」选择模板，在「我的申请」和「我的审批」跟进个人事项。 |
-| 三方与支付管理 | 配置文件存储、短信、邮件、支付渠道，查看相关业务记录。真实发送、上传和交易依赖后端渠道配置。 |
-| 代码生成 | 选择数据库表并配置生成参数，预览前后端代码。 |
-
-![演示账号的工作台，展示登录趋势、账号状态和操作记录](docs/screenshots/dashboard.png)
+![基础地址与菜单请求](docs/screenshots/frontend-api.png)
 
 <a id="ai-menu"></a>
 
@@ -110,33 +88,47 @@ VITE_USE_MOCK=false
 
 <a id="sandbox-start"></a>
 
-## 配置模型、沙箱模板并发布智能体
+## 配置一个能处理文件的智能体
 
-下面的控制台截图来自 Mock 演示。以 Python 脚本为例，先熟悉表单，再切到后端联调模式验证真实执行。
+**版本要求**：按模板选择供应商需要后端包含 V036 迁移、前端包含供应商选择框。较早版本使用阿里云 E2B 连接。
 
-1. **连接模型和云平台。** 打开「智能体控制台 → 模型连接」，新建连接，选择供应商及接口协议，填写模型名称与 API Key，启用并保存。列表中的「测试」在真实模式下会发送一次模型请求。
+| 顺序 | 在哪里操作 | 如何确认 |
+| --- | --- | --- |
+| 1. 连接模型 | 模型连接 → 新建，选择协议、模型 ID 和 Base URL，配置密钥 | 启用并测试。在真实环境会发起模型请求。 |
+| 2. 登记运行环境 | 沙箱模板 → 新建，选阿里云 E2B 或 E2B 兼容服务，填该服务的模板 ID、存活时间并启用 | 列表显示正确的供应商。后端进程需要持有该供应商独立的地址、域名和密钥。 |
+| 3. 配置智能体 | 在基础信息选择模型，开启沙箱并选模板，填写提示词，按需挂载技能、工具、MCP 或检索服务 | 保存草稿后执行「技能与环境预检」，确认工作区与技能依赖。 |
+| 4. 发布和验证 | 保存并发布，打开新会话，上传一份示例 CSV，请智能体处理并交付结果 | 从执行记录查到运行 ID、模型与工具步骤，下载产物核对内容。 |
 
-   ![模型连接表单，选择供应商与接口协议并填写实际模型标识](docs/screenshots/model-connection.png)
+同一个后台可以给不同智能体分配不同供应商的模板。模板唯一编码供管理台引用，供应商模板 ID 则指向实际云端环境；更换模板后需为使用它的智能体重新发布。[后端连接变量](https://github.com/perfectNB/IceeBoot-backend-java/blob/master/README.md#e2b-setup)
 
-   让后端进程读取 E2B 的 `ALIYUN_E2B_API_BASE_URL`、`ALIYUN_E2B_DOMAIN`、`ALIYUN_E2B_API_KEY`，准备云端已发布、具备 Python 及所需依赖的模板。配置位置与示例见 [后端沙箱配置](https://github.com/perfectNB/IceeBoot-backend-java/blob/master/README.md#e2b-setup)。
+![模型连接表单](docs/screenshots/model-connection.png)
 
-2. **登记模板。** 打开「智能体控制台 → 沙箱模板」，先查是否已有可用模板，需要时点「新建沙箱模板」。
+![供应商与沙箱模板表单](docs/screenshots/sandbox-template.png)
 
-   ![沙箱模板列表，可在这里查找或新建智能体使用的模板](docs/screenshots/sandbox-list.png)
+![将已登记的模板绑定到智能体](docs/screenshots/agent-sandbox.png)
 
-   「名称」可填「Python 报表环境」，「唯一编码」可填 `python_reports`，这是框架里的管理标识，创建后不可修改。「阿里云 E2B 模板 ID / 名称」填你在云端实际发布的模板标识。「沙箱存活时间」单位为秒，默认 600，允许 60–3600。打开「启用沙箱模板」后保存。
+<a id="console-workflows"></a>
 
-   ![沙箱模板表单，管理用的唯一编码与云端模板 ID 是两个独立字段](docs/screenshots/sandbox-template.png)
+## 记忆、调度与业务办理
 
-3. **绑定智能体。** 打开「智能体控制台 → 智能体」，新建智能体或编辑已有智能体。在「基础信息」设置名称、唯一编码、运行模型，在「提示词」定义任务。回到「基础信息」的执行设置，打开「E2B 沙箱」并选择刚登记的模板。任务需要凭据时，到「环境变量」配置该智能体使用的变量。
+**用户偏好属于谁？** 在「智能体 → 配置 → 长期记忆」定义当前智能体的专属画像字段和公共经验规则。独立的「通用画像」菜单统一配置字段策略，按用户查看值。跨智能体使用个人字段还需共享授权。[配置示例](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document/blob/main/doc/ai/memory.md)
 
-   ![配置智能体，在基础信息中启用 E2B 并选择已登记的沙箱模板](docs/screenshots/agent-sandbox.png)
+![按用户管理通用画像](docs/screenshots/profiles.png)
 
-4. **验证执行。** 如需运行已有脚本，在「技能」或「工具」配置并挂载对应能力。先点「保存草稿」，回到列表重新打开「配置 → 技能与环境预检」，点「开始预检」检查已保存的草稿。真实模式下预检会短暂创建并释放环境。
+**定时执行。** 从智能体列表打开「定时任务」，选择已发布智能体、提示词、频率和时区。每次触发使用当时最新的发布版本；从触发历史查本次运行是否开始、跳过或失败。系统监控的「定时任务」用于已部署的 Java Job。[调度规则](https://github.com/perfectNB/IceeBoot-backend-java/blob/master/docs/agent-schedules.md)
 
-   ![Mock 预检结果：演示模型连接检查通过。真实依赖与沙箱连接须在后端联调时验证](docs/screenshots/agent-preflight.png)
+**审批办理。** 管理员从「流程设计」建立字段、条件分支、审批和发起角色，发布后用户从「发起审批」填写申请。「我的申请」跟踪状态，「我的审批」处理分配给当前角色的待办。
 
-   预检通过后「保存并发布」，回到列表点「开始对话」，发送一个需要该脚本的任务，到「执行记录」核对工具调用与执行结果。模板下拉为空时先检查它是否已启用。运行时找不到依赖，则需要检查云端模板里安装的运行环境。
+![定时任务管理](docs/screenshots/schedules.png)
+
+![演示环境的报销模板](docs/screenshots/launch.png)
+
+| 其他模块 | 操作入口与验收 |
+| --- | --- |
+| 文件与通知 | 三方管理配置 OSS、邮件与短信渠道。分别通过上传再下载、测试邮件和测试短信验证。 |
+| 支付 | 支付配置选择渠道，支付记录按商户订单号查询收款与权益发放状态。 |
+| 系统监控 | 查询日志、Redis 键和任务状态，接口文档可用于核对真实请求参数。 |
+| 代码生成 | 在表单填写字段和输出选项，预览 Vue 或通用 Java 模板。联调前对齐分页、批量删除和后端权限。[生成器指南](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document/blob/main/doc/generator/frontend-generator.md) |
 
 ## 前端架构
 

@@ -96,7 +96,7 @@
                 <el-icon><Document /></el-icon>
                 {{ t('fileManagement.viewFiles') }}
               </el-button>
-              <el-button type="success" size="small" @click="handleUploadFile(row)" v-if="hasPermission('system:file:upload')">
+              <el-button type="success" size="small" @click="uploadBucket = row" v-if="hasPermission('system:file:upload')">
                 <el-icon><Upload /></el-icon>
                 {{ t('fileManagement.uploadFile') }}
               </el-button>
@@ -326,66 +326,24 @@
       </div>
     </el-dialog>
 
-    <!-- 上传文件对话框 -->
-    <el-dialog
-      v-model="uploadDialogVisible"
-      :title="t('fileManagement.uploadFile')"
-      width="600px"
-      @close="resetUploadDialog"
-    >
-      <el-form
-        ref="uploadFormRef"
-        :model="uploadForm"
-        :rules="uploadFormRules"
-        label-width="100px"
-      >
-        <el-form-item :label="t('fileManagement.bucketName')" prop="bucketName">
-          <el-input v-model="uploadForm.bucketName" disabled />
-        </el-form-item>
-        <el-form-item :label="t('fileManagement.provider')" prop="provider">
-          <el-input v-model="uploadForm.provider" disabled />
-        </el-form-item>
-        <el-form-item :label="t('fileManagement.key')" prop="keyId">
-          <el-input :value="getKeyDescription(uploadForm.keyId, uploadForm.provider)" disabled style="width: 100%" :placeholder="t('fileManagement.keyDescription')" />
-        </el-form-item>
-        <el-form-item :label="t('fileManagement.pathPrefix')" prop="pathPrefix">
-          <el-input v-model="uploadForm.pathPrefix" :placeholder="t('fileManagement.pathPrefixPlaceholder')" />
-        </el-form-item>
-        <el-form-item :label="t('fileManagement.selectFile')" prop="file">
-          <el-upload
-            ref="uploadRef"
-            :auto-upload="false"
-            :limit="1"
-            :on-change="handleFileChange"
-            :on-remove="handleFileRemove"
-            drag
-          >
-            <el-icon class="el-icon--upload"><upload-filled /></el-icon>
-            <div class="el-upload__text" v-html="t('fileManagement.dragFileText')"></div>
-            <template #tip>
-              <div class="el-upload__tip">
-                {{ t('fileManagement.uploadTip') }}
-              </div>
-            </template>
-          </el-upload>
-        </el-form-item>
-      </el-form>
-      <template #footer>
-        <span class="dialog-footer">
-          <el-button @click="uploadDialogVisible = false">{{ t('fileManagement.cancel') }}</el-button>
-          <el-button type="primary" @click="submitUploadForm" :loading="uploadLoading">{{ t('fileManagement.upload') }}</el-button>
-        </span>
-      </template>
-    </el-dialog>
+    <FileUploadDialog
+      v-if="uploadBucket"
+      :key="uploadBucket.id"
+      :bucket="uploadBucket"
+      :key-description="getKeyDescription(uploadBucket.keyId, uploadBucket.provider)"
+      :upload="uploadBucketFile"
+      @closed="uploadBucket = null"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { useLatestLoad } from '@/composables/useLatestLoad'
+import FileUploadDialog from './components/FileUploadDialog.vue'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type UploadInstance, type UploadFile } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import {
   Plus,
   Search,
@@ -395,7 +353,6 @@ import {
   Edit,
   Delete,
   Download,
-  UploadFilled,
   Picture,
   Grid,
   VideoPlay,
@@ -500,23 +457,7 @@ const fileSearchForm = reactive<FileQueryParams>({
   bucketName: ''
 })
 
-// 上传文件对话框
-const uploadDialogVisible = ref(false)
-const uploadLoading = ref(false)
-const uploadFormRef = ref<FormInstance>()
-const uploadRef = ref<UploadInstance>()
-const uploadForm = reactive<Omit<UploadFileParams, 'file'> & { file?: File }>({
-  provider: '',
-  keyId: 1,
-  bucketName: '',
-  pathPrefix: ''
-})
-
-const uploadFormRules: FormRules = {
-  file: [
-    { required: true, message: t('fileManagement.fileRequired'), trigger: 'change' }
-  ]
-}
+const uploadBucket = ref<OssBucket | null>(null)
 
 // 获取服务商标签类型
 const getProviderTagType = (provider: string) => {
@@ -625,7 +566,7 @@ const getKeyDescription = (keyId: number | null, provider: string) => {
   if (!keyId || !provider) return ''
   const providerData = availableProviders.value.find(p => p.providerName === provider)
   const key = providerData?.keys?.find((k: OssKey) => k.id === keyId)
-  return key?.remark || `密钥${keyId}`
+  return key?.remark || t('fileManagement.keyLabel', { id: keyId })
 }
 
 // 加载存储桶列表
@@ -801,14 +742,6 @@ const handleViewFiles = (bucket: OssBucket) => {
   loadFileList()
 }
 
-// 上传文件
-const handleUploadFile = (bucket: OssBucket) => {
-  uploadForm.provider = bucket.provider
-  uploadForm.keyId = bucket.keyId
-  uploadForm.bucketName = bucket.bucketName
-  uploadDialogVisible.value = true
-}
-
 // 加载文件列表
 const { loading: fileLoading, load: fetchFiles, invalidate: invalidateFileList } = useLatestLoad(
   () => {
@@ -920,74 +853,13 @@ const resetFileDialog = () => {
   filePagination.total = 0
 }
 
-// 文件选择变化
-const handleFileChange = (file: UploadFile) => {
-  if (file.raw) {
-    uploadForm.file = file.raw
+async function uploadBucketFile(params: UploadFileParams) {
+  await uploadFile(params)
+  loadBucketList()
+  if (fileDialogVisible.value && currentBucket.value?.bucketName === params.bucketName &&
+      currentBucket.value.provider === params.provider) {
+    loadFileList()
   }
-}
-
-// 文件移除
-const handleFileRemove = () => {
-  uploadForm.file = undefined
-}
-
-// 提交上传表单
-const submitUploadForm = async () => {
-  if (!uploadFormRef.value) return
-
-  try {
-    await uploadFormRef.value.validate()
-
-    if (!uploadForm.file) {
-      ElMessage.error(t('fileManagement.fileRequired'))
-      return
-    }
-
-    uploadLoading.value = true
-    const uploadParams: UploadFileParams = {
-      provider: uploadForm.provider,
-      keyId: uploadForm.keyId,
-      bucketName: uploadForm.bucketName,
-      file: uploadForm.file,
-      pathPrefix: uploadForm.pathPrefix
-    }
-
-    await uploadFile(uploadParams)
-    ElMessage.success(t('fileManagement.uploadSuccess'))
-    uploadDialogVisible.value = false
-
-    // 如果文件对话框打开，刷新文件列表
-    if (fileDialogVisible.value) {
-      loadFileList()
-    }
-
-    // 刷新存储桶列表（更新文件数量）
-    loadBucketList()
-  } catch (error) {
-    const message = error instanceof Error ? error.message : ''
-    ElMessage.error(message || t('fileManagement.uploadFailed'))
-    console.error('上传文件失败:', error)
-  } finally {
-    uploadLoading.value = false
-  }
-}
-
-// 重置上传对话框
-const resetUploadDialog = () => {
-  if (uploadFormRef.value) {
-    uploadFormRef.value.resetFields()
-  }
-  if (uploadRef.value) {
-    uploadRef.value.clearFiles()
-  }
-  Object.assign(uploadForm, {
-    provider: '',
-    keyId: 1,
-    bucketName: '',
-    pathPrefix: ''
-  })
-  uploadForm.file = undefined
 }
 
 // 页面加载时获取数据
@@ -1041,10 +913,6 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-}
-
-:deep(.el-upload-dragger) {
-  width: 100%;
 }
 
 :deep(.el-table .cell) {

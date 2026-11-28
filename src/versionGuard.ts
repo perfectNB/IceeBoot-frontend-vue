@@ -11,20 +11,24 @@ export const setupVersionGuard = () => {
     if (checking) return
     checking = true
     try {
-      const res = await fetch('/version.json', { cache: 'no-store' })
+      const res = await fetch(import.meta.env.BASE_URL + 'version.json', { cache: 'no-store' })
       if (!res.ok) return
       const payload = (await res.json()) as { version?: string }
       const remoteVersion = payload?.version
       if (!remoteVersion || remoteVersion === currentVersion) return
+      const url = new URL(window.location.href)
+      if (url.searchParams.get('v') === remoteVersion) return
 
       if ('serviceWorker' in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations()
-        await Promise.all(regs.map((r) => r.unregister()))
+        const scope = new URL(import.meta.env.BASE_URL, window.location.origin).href
+        const registration = await navigator.serviceWorker.getRegistration(scope)
+        if (registration?.scope === scope) await registration.unregister()
       }
 
-      const url = new URL(window.location.href)
       url.searchParams.set('v', remoteVersion)
       window.location.replace(url.toString())
+    } catch {
+      // 离线时等待下一次检查。
     } finally {
       checking = false
     }

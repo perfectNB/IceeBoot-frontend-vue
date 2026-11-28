@@ -169,6 +169,8 @@ VITE_USE_MOCK=false
 | `npm run build` / `npm run build:mock` | 分别生成联调版和演示版静态文件，输出目录为 `dist/`。 |
 | `npm run preview` | 在本机预览上一次构建。 |
 
+首页和后台共用文档地址。自托管文档时，可在构建环境设置 `VITE_DOCS_URL`，例如 `/document/index.html`。
+
 生产构建前在部署环境设置 `VITE_APP_BASE_API`。静态服务器以 `dist/` 为站点根目录，Vue Router 使用 History 模式，直接刷新 `/admin/…` 时应回退到 `index.html`。如果与 API 共用域名，先匹配 API 的反向代理路径，再处理页面回退。
 
 页面缺少菜单时，先确认账号角色及后端菜单授权。列表正常但按钮不可用时，再检查按钮对应的接口权限。修改接口时同步更新真实请求、Mock 服务和测试，尤其要核对权限过滤后的总数与分页。

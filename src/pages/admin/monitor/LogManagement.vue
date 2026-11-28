@@ -192,8 +192,8 @@ import { ref, reactive, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh, View, Delete } from '@element-plus/icons-vue'
-import { getLogPage, deleteLog, deleteLogs } from '../../../api/log'
-import { hasPermission } from '../../../utils/permission'
+import { getLogPage, deleteLog, deleteLogs } from '@/api/log'
+import { hasPermission } from '@/utils/permission'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()

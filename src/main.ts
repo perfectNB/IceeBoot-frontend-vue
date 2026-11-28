@@ -13,7 +13,7 @@ import App from './App.vue'
 import router from './router'
 
 // 国际化
-import i18n, { setLocale } from './locales'
+import i18n, { getLocale } from './locales'
 
 // 全局样式
 import './assets/base.css'
@@ -63,10 +63,7 @@ app.use(router)
 app.use(i18n)
 app.use(ElementPlus)
 
-// Restore the explicit preference before mounting to avoid a language flash.
-const savedLocale = localStorage.getItem('app-locale')
-const defaultLocale = navigator.language.startsWith('zh') ? 'zh-CN' : 'en'
-setLocale(savedLocale === 'en' || savedLocale === 'zh-CN' ? savedLocale : defaultLocale)
+document.documentElement.lang = getLocale()
 
 // 挂载应用
 app.mount('#app')

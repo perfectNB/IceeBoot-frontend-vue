@@ -10,8 +10,10 @@ function getDefaultLocale(): LocaleType {
   // 只在浏览器环境中访问 localStorage 和 navigator
   if (typeof window === 'undefined') return 'zh-CN'
 
-  const saved = localStorage.getItem(LOCALE_KEY)
-  if (saved === 'zh-CN' || saved === 'en') return saved
+  try {
+    const saved = localStorage.getItem(LOCALE_KEY)
+    if (saved === 'zh-CN' || saved === 'en') return saved
+  } catch { /* Storage may be disabled. */ }
   const browserLang = navigator.language
   if (browserLang.startsWith('zh')) return 'zh-CN'
   return 'en'
@@ -31,7 +33,7 @@ const i18n = createI18n({
 export function setLocale(locale: LocaleType) {
   i18n.global.locale.value = locale
   if (typeof window !== 'undefined') {
-    localStorage.setItem(LOCALE_KEY, locale)
+    try { localStorage.setItem(LOCALE_KEY, locale) } catch { /* Use the in-memory preference. */ }
     document.querySelector('html')?.setAttribute('lang', locale)
   }
 }

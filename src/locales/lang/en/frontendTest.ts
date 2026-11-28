@@ -1,6 +1,6 @@
 export default {
-  pageTitle: 'Student',
-  pageDescription: 'Student',
+  pageTitle: 'Student management example',
+  pageDescription: 'Code generation example. Try it in Mock mode, or provide /api/v1/student on your backend.',
   addStudent: 'Add Student',
   batchDelete: 'Batch Delete',
   searchName: 'Search Name',

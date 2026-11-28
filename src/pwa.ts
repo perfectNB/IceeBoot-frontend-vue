@@ -10,8 +10,9 @@ export const setupPWA = () => {
     },
     onRegisteredSW(_swUrl: string, registration?: ServiceWorkerRegistration) {
       if (!registration) return
-      registration.update()
-      window.setInterval(() => registration.update(), 60 * 60 * 1000)
+      const checkForUpdate = () => registration.update().catch(() => { /* Retry when online. */ })
+      void checkForUpdate()
+      window.setInterval(checkForUpdate, 60 * 60 * 1000)
     }
   })
 

@@ -329,8 +329,8 @@ import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh, View, Delete, Plus } from '@element-plus/icons-vue'
-import { getRedisKeyPage, deleteRedisKey, deleteRedisKeys, createRedisKey } from '../../../api/redis'
-import { hasPermission } from '../../../utils/permission'
+import { getRedisKeyPage, deleteRedisKey, deleteRedisKeys, createRedisKey } from '@/api/redis'
+import { hasPermission } from '@/utils/permission'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()

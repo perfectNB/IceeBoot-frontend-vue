@@ -179,6 +179,8 @@ Home / Sign-in / Admin pages
 | `npm run build` / `npm run build:mock` | Build static files for the live backend or the standalone demo in `dist/`. |
 | `npm run preview` | Serve the most recent build locally. |
 
+The landing page and administration area share a documentation URL. For self-hosted documentation, set `VITE_DOCS_URL` at build time, for example to `/document/index.html`.
+
 Set `VITE_APP_BASE_API` in the build environment before building for production. Serve `dist/` as the site root. Vue Router uses history mode, so configure the web server to return `index.html` when a user directly opens or refreshes an `/admin/…` page. If the API uses the same domain, match the API reverse proxy route before applying the page fallback.
 
 When extending an API, update the live request, its mock service, and the tests together. Verify the total count and pagination after permission filtering. If users see different menus or actions than expected, check their role's menu grants first, then the API permissions for the affected actions.

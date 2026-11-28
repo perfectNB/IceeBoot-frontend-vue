@@ -1,8 +1,13 @@
-import type { ConfigForm } from './schema'
+import type { ConfigForm, FieldConfig } from './schema'
 
-export function generateApiCode(configForm: ConfigForm, selectedApis: string[]): string {
+export function generateApiCode(configForm: ConfigForm, fields: FieldConfig[], selectedApis: string[]): string {
   const entityName = configForm.fileName
   const entityNameLower = entityName.toLowerCase()
+
+  const writeKeys = fields.filter(field => field.canAddEdit).map(field => field.englishName)
+  const writeHelper = selectedApis.includes('create') || selectedApis.includes('update')
+    ? `function writableFields({ ${writeKeys.join(', ')} }: ${entityName}CreateData) {\n  return { ${writeKeys.join(', ')} }\n}\n\n`
+    : ''
 
   const apiMethods = selectedApis.map(api => {
     if (api === 'list') {
@@ -23,10 +28,10 @@ export const get${entityName}List = get${entityName}Page`
 export const create${entityName} = async (data: ${entityName}CreateData): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    await Mock${entityName}Service.create${entityName}(data)
+    await Mock${entityName}Service.create${entityName}(writableFields(data))
   } else {
     // 调用真实API
-    await request.post('/api/v1/${entityNameLower}', { ...data })
+    await request.post('/api/v1/${entityNameLower}', writableFields(data))
   }
 }`
     } else if (api === 'update') {
@@ -34,10 +39,10 @@ export const create${entityName} = async (data: ${entityName}CreateData): Promis
 export const update${entityName} = async (id: string | number, data: ${entityName}CreateData): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    await Mock${entityName}Service.update${entityName}(Number(id), data)
+    await Mock${entityName}Service.update${entityName}(Number(id), writableFields(data))
   } else {
     // 调用真实API
-    const requestData = { ...data, id }
+    const requestData = { ...writableFields(data), id }
     await request.put('/api/v1/${entityNameLower}', requestData)
   }
 }`
@@ -80,5 +85,5 @@ import type { ${entityName}, ${entityName}CreateData, PageParams, PageResult } f
 import { isMockEnabled } from '@/config/mock'
 import { Mock${entityName}Service } from '@/mock/services/${entityNameLower}'
 
-${apiMethods}`
+${writeHelper}${apiMethods}`
 }

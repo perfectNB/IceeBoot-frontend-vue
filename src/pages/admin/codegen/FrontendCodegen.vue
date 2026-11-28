@@ -309,7 +309,7 @@ const generateCode = () => {
   generatedCode.vue = generateVueCode(config, ordered, selectedApis.value)
   generatedCode.mockData = generateMockDataCode(config, ordered)
   generatedCode.mockService = generateMockServiceCode(config, ordered)
-  generatedCode.api = generateApiCode(config, selectedApis.value)
+  generatedCode.api = generateApiCode(config, ordered, selectedApis.value)
   generatedCode.types = generateTypesCode(config, ordered)
 
   ElMessage.success(t('frontendCodegen.generateSuccess'))

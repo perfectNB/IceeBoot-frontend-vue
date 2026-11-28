@@ -61,7 +61,7 @@ test('all 32 API selections generate parsable Vue and only import selected endpo
   for (let mask = 0; mask < 32; mask++) {
     const selected = options.filter((_, index) => mask & (1 << index))
     const source = script(generateVueCode(config, fields, selected))
-    const api = load(generateApiCode(config, selected), {
+    const api = load(generateApiCode(config, fields, selected), {
       '@/utils/request': {}, '@/config/mock': {}, '@/mock/services/inspection': {},
     })
     const imports = source.match(/import \{ ([^}\n]*) \} from '@\/api\/inspection'/)
@@ -121,5 +121,27 @@ test('Java previews follow selected persistence framework, primary key and reque
     if (framework === 'spring-boot') assert.match(output.mapper, /WHERE ticketNo = #\{id\}/)
     if (framework === 'mybatis-plus') assert.match(output.mapper, /extends BaseMapper<Ticket>/)
     if (framework === 'jpa') assert.match(output.mapper, /extends JpaRepository<Ticket, String>/)
+  }
+})
+
+test('student and generated CRUD enforce the writable payload at the HTTP boundary', async () => {
+  for (const [entity, source] of [
+    ['Student', fs.readFileSync(path.join(__dirname, '../src/api/student.ts'), 'utf8')],
+    ['Inspection', generateApiCode(config, fields, ['create', 'update'])],
+  ]) {
+    const calls = []
+    const route = '/api/v1/' + entity.toLowerCase()
+    const api = load(source, {
+      '@/utils/request': { request: {
+        post: async (url, body) => calls.push(['POST', url, JSON.parse(JSON.stringify(body))]),
+        put: async (url, body) => calls.push(['PUT', url, JSON.parse(JSON.stringify(body))]),
+      } },
+      '@/config/mock': { isMockEnabled: () => false }, ['@/mock/services/' + entity.toLowerCase()]: {},
+    })
+    const values = entity === 'Student' ? { name: '甲', age: 0, sex: '男' } : { amount: 0 }
+    const row = { ...values, id: 9, createTime: 'old', serial: 'readonly' }
+    await api['create' + entity](row)
+    await api['update' + entity](2, row)
+    assert.deepEqual(calls, [['POST', route, values], ['PUT', route, { ...values, id: 2 }]])
   }
 })

@@ -12,10 +12,10 @@ export interface CreateUserData extends Partial<User> {
 // 获取用户列表
 export type UserListItem = Omit<User, 'permissions' | 'menus'>
 
-export const getUserList = async (params: PageParams): Promise<PageResult<UserListItem>> => {
+export const getUserPage = async (params: PageParams): Promise<PageResult<UserListItem>> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockUserService.getUserList(params)
+    return await MockUserService.getUserPage(params)
   } else {
     // 调用真实API
     return await request.get<PageResult<UserListItem>>('/api/v1/users', params)
@@ -26,7 +26,7 @@ export const getUserList = async (params: PageParams): Promise<PageResult<UserLi
 export const getUserById = async (id: string | number): Promise<User> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockUserService.getUserInfo(Number(id))
+    return await MockUserService.getUserById(Number(id))
   } else {
     // 调用真实API
     return await request.get<User>(`/api/v1/users/${id}`)
@@ -96,3 +96,6 @@ export const updateUserStatus = async (id: string | number, status: 'active' | '
     await request.put(`/api/v1/users/${id}/status?status=${status}`)
   }
 }
+
+/** @deprecated 请使用 getUserPage。 */
+export const getUserList = getUserPage

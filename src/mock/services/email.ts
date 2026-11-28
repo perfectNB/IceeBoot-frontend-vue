@@ -15,7 +15,7 @@ export class MockEmailService {
   }
 
   // 添加Email密钥
-  static async addEmailKey(data: Partial<EmailKey>): Promise<EmailKey> {
+  static async createEmailKey(data: Partial<EmailKey>): Promise<EmailKey> {
     const newKey: EmailKey = {
       id: nextId++,
       emailProvider: data.emailProvider || '',
@@ -77,4 +77,6 @@ export class MockEmailService {
 
     mockEmailKeys[keyIndex].status = status as 'active' | 'inactive'
   }
+  /** @deprecated 请使用 createEmailKey。 */
+  static addEmailKey = MockEmailService.createEmailKey
 }

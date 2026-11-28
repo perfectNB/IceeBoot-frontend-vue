@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { UsageRow } from '@/api/agentConsole'
-import { costText, reportedTokens, totalTokens } from '@/utils/agentUsage'
+import { costText, reportedTokens, totalTokens } from '@/utils/agent-usage'
 defineProps<{ rows: UsageRow[]; daily?: boolean }>()
 </script>
 <template>

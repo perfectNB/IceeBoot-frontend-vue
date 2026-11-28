@@ -34,10 +34,10 @@ export interface TaskResponse {
 }
 
 // 获取任务列表
-export const getTasks = async (params: TaskQueryParams): Promise<TaskResponse> => {
+export const getTaskPage = async (params: TaskQueryParams): Promise<TaskResponse> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockTaskService.getTasks(params)
+    return await MockTaskService.getTaskPage(params)
   } else {
     // 调用真实API
     return await request.get<TaskResponse>('/api/v1/tasks', params)
@@ -98,3 +98,6 @@ export const stopTask = async (id: string): Promise<void> => {
     await request.post(`/api/v1/tasks/${id}/stop`)
   }
 }
+
+/** @deprecated 请使用 getTaskPage。 */
+export const getTasks = getTaskPage

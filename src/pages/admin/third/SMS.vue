@@ -233,14 +233,14 @@ import { useI18n } from 'vue-i18n'
 
 // 导入API接口
 import {
-  getSMSProviders,
-  addSMSKey,
-  updateSMSKey,
-  deleteSMSKey,
-  updateSMSKeyStatus
+  getSmsProviders,
+  createSmsKey,
+  updateSmsKey,
+  deleteSmsKey,
+  updateSmsKeyStatus
 } from '@/api/sms'
 import { hasPermission } from '@/utils/permission'
-import type { SMSProvider, SMSKey } from '@/api/sms'
+import type { SmsProvider, SmsKey } from '@/api/sms'
 
 const { t } = useI18n()
 
@@ -250,10 +250,10 @@ const submitting = ref(false)
 const keyDialogVisible = ref(false)
 const addKeyDialogVisible = ref(false)
 const keyFormRef = ref<FormInstance>()
-const currentProvider = ref<SMSProvider | null>(null)
+const currentProvider = ref<SmsProvider | null>(null)
 
 // 短信服务商列表
-const providerList = ref<SMSProvider[]>([])
+const providerList = ref<SmsProvider[]>([])
 const providerQuery = ref('')
 const visibleProviders = computed(() => {
   const query = providerQuery.value.trim().toLowerCase()
@@ -306,22 +306,8 @@ const getProviderColor = (name: string) => {
 // 掩码显示密钥
 const maskKey = (key: string) => key ? '••••••••' : '—'
 
-// 状态变更
-// const handleStatusChange = async (provider: SMSProvider) => {
-//   try {
-//     // TODO: 调用API更新服务商状态
-//     // await updateSMSProviderStatus(provider.providerName, provider.status)
-//     ElMessage.success('状态更新成功')
-//   } catch (error) {
-//     console.error('状态更新失败:', error)
-//     ElMessage.error('状态更新失败')
-//     // 恢复原状态
-//     provider.status = provider.status === 'active' ? 'inactive' : 'active'
-//   }
-// }
-
 // 管理密钥
-const handleManageKeys = (provider: SMSProvider) => {
+const handleManageKeys = (provider: SmsProvider) => {
   currentProvider.value = provider
   keyDialogVisible.value = true
 }
@@ -333,7 +319,7 @@ const handleAddKey = () => {
 }
 
 // 删除密钥
-const handleDeleteKey = async (key: SMSKey) => {
+const handleDeleteKey = async (key: SmsKey) => {
   try {
     await ElMessageBox.confirm(
       t('thirdSms.deleteConfirm'),
@@ -345,7 +331,7 @@ const handleDeleteKey = async (key: SMSKey) => {
       }
     )
 
-    await deleteSMSKey(key.id)
+    await deleteSmsKey(key.id)
     ElMessage.success(t('thirdSms.keyDeleteSuccess'))
 
     // 重新加载所有服务商数据
@@ -358,19 +344,18 @@ const handleDeleteKey = async (key: SMSKey) => {
     }
   } catch (error) {
     if (error !== 'cancel') {
-      console.error('删除密钥失败:', error)
+
       ElMessage.error(t('thirdSms.keyDeleteFailed'))
     }
   }
 }
 
 // 密钥状态变更
-const handleKeyStatusChange = async (key: SMSKey) => {
+const handleKeyStatusChange = async (key: SmsKey) => {
   try {
-    await updateSMSKeyStatus(currentProvider.value!.providerName, key.id, key.status)
+    await updateSmsKeyStatus(currentProvider.value!.providerName, key.id, key.status)
     ElMessage.success(t('thirdSms.keyStatusUpdateSuccess'))
-  } catch (error) {
-    console.error('密钥状态更新失败:', error)
+  } catch {
     ElMessage.error(t('thirdSms.keyStatusUpdateFailed'))
     key.status = key.status === 'active' ? 'inactive' : 'active'
   }
@@ -390,7 +375,7 @@ const handleSubmitKey = async () => {
         smsProvider: currentProvider.value!.providerName,
         ...keyForm
       }
-      await updateSMSKey(currentProvider.value!.providerName, keyForm.id, keyData)
+      await updateSmsKey(currentProvider.value!.providerName, keyForm.id, keyData)
       ElMessage.success(t('thirdSms.keyUpdateSuccess'))
 
       // 重新加载所有服务商数据
@@ -408,7 +393,7 @@ const handleSubmitKey = async () => {
         ...keyForm,
         status: 'active' as const
       }
-      await addSMSKey(keyData)
+      await createSmsKey(keyData)
       ElMessage.success(t('thirdSms.keyAddSuccess'))
     }
 
@@ -424,7 +409,7 @@ const handleSubmitKey = async () => {
     addKeyDialogVisible.value = false
   } catch (error) {
     if (error !== 'cancel') {
-      console.error('操作密钥失败:', error)
+
       ElMessage.error(t('thirdSms.keyOperationFailed'))
     }
   } finally {
@@ -447,7 +432,7 @@ const resetKeyForm = () => {
 }
 
 // 编辑密钥
-const handleEditKey = (key: SMSKey) => {
+const handleEditKey = (key: SmsKey) => {
   resetKeyForm()
 
   Object.assign(keyForm, {
@@ -467,10 +452,9 @@ const handleEditKey = (key: SMSKey) => {
 const loadProviders = async () => {
   loading.value = true
   try {
-    const providers = await getSMSProviders()
+    const providers = await getSmsProviders()
     providerList.value = providers
-  } catch (error) {
-    console.error('加载服务商数据失败:', error)
+  } catch {
     ElMessage.error(t('thirdSms.loadProvidersFailed'))
   } finally {
     loading.value = false

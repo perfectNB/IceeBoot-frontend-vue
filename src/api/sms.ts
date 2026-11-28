@@ -7,7 +7,7 @@ import { isMockEnabled } from '@/config/mock'
 import { MockSMSService } from '@/mock/services/sms'
 
 // SMS密钥相关接口
-export interface SMSKey {
+export interface SmsKey {
   id: number
   smsProvider: string
   accessKeyId: string
@@ -23,15 +23,15 @@ export interface SMSKey {
   createTime: string
 }
 
-export interface SMSProvider {
+export interface SmsProvider {
   providerName: string
   displayName: string
   description: string
   status: 'active' | 'inactive'
-  keys?: SMSKey[]
+  keys?: SmsKey[]
 }
 
- export interface SmsSendDTO {
+export interface SmsSendDTO {
   keyId?: number
   provider?: string
   phoneNumber?: string
@@ -82,52 +82,35 @@ export interface SmsResponse {
 }
 
 // 获取SMS服务商列表
-export const getSMSProviders = async (): Promise<SMSProvider[]> => {
+export const getSmsProviders = async (): Promise<SmsProvider[]> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockSMSService.getSMSProviders()
+    return await MockSMSService.getSmsProviders()
   } else {
     // 调用真实API
-    return await request.get<SMSProvider[]>('/api/v1/sms-keys')
+    return await request.get<SmsProvider[]>('/api/v1/sms-keys')
   }
 }
 
 // 获取SMS服务商详情
-export const getSMSProvider = async (providerName: string): Promise<SMSProvider> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    const providers = await MockSMSService.getSMSProviders()
-    const provider = providers.find(p => p.providerName === providerName)
-    if (!provider) {
-      throw new Error(`SMS服务商 "${providerName}" 不存在`)
-    }
-    return provider
-  } else {
-    // 调用真实API
-    return await request.get<SMSProvider>(`/api/v1/sms-keys/${providerName}`)
-  }
+export const getSmsProvider = async (providerName: string): Promise<SmsProvider> => {
+  const providers = await getSmsProviders()
+  const provider = providers.find(row => row.providerName === providerName)
+  if (!provider) throw new Error(`SMS服务商 "${providerName}" 不存在`)
+  return provider
 }
 
 // 获取SMS密钥列表
-export const getSMSKeys = async (providerName: string): Promise<SMSKey[]> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    const providers = await MockSMSService.getSMSProviders()
-    const provider = providers.find(p => p.providerName === providerName)
-    return provider?.keys || []
-  } else {
-    // 调用真实API - 从完整列表中筛选
-    const response = await request.get<SMSProvider[]>('/api/v1/sms-keys')
-    const provider = response.find(p => p.providerName === providerName)
-    return provider?.keys || []
-  }
+export const getSmsKeys = async (providerName: string): Promise<SmsKey[]> => {
+  const providers = await getSmsProviders()
+  return providers.find(provider => provider.providerName === providerName)?.keys ?? []
 }
 
 // 创建SMS密钥
-export const createSMSKey = async (data: Omit<SMSKey, 'id' | 'createTime'>): Promise<void> => {
+export const createSmsKey = async (data: Omit<SmsKey, 'id' | 'createTime'>): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    await MockSMSService.addSMSKey(data)
+    await MockSMSService.createSmsKey(data)
   } else {
     // 调用真实API
     await request.post('/api/v1/sms-keys', data)
@@ -135,10 +118,10 @@ export const createSMSKey = async (data: Omit<SMSKey, 'id' | 'createTime'>): Pro
 }
 
 // 更新SMS密钥
-export const updateSMSKey = async (smsProvider: string, keyId: number, data: Partial<SMSKey>): Promise<void> => {
+export const updateSmsKey = async (smsProvider: string, keyId: number, data: Partial<SmsKey>): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    await MockSMSService.updateSMSKey(smsProvider, keyId, data)
+    await MockSMSService.updateSmsKey(smsProvider, keyId, data)
   } else {
     // 调用真实API
     const requestData = { ...data, id: keyId }
@@ -147,14 +130,14 @@ export const updateSMSKey = async (smsProvider: string, keyId: number, data: Par
 }
 
 // 删除SMS密钥（批量删除）
-export const deleteSMSKeys = async (ids: number[]): Promise<boolean> => {
+export const deleteSmsKeys = async (ids: number[]): Promise<boolean> => {
   if (isMockEnabled()) {
     // 使用Mock数据
     for (const keyId of ids) {
-      const providers = await MockSMSService.getSMSProviders()
-      const provider = providers.find(p => p.keys?.some((k: SMSKey) => k.id === keyId))
+      const providers = await MockSMSService.getSmsProviders()
+      const provider = providers.find(p => p.keys?.some((k: SmsKey) => k.id === keyId))
       if (provider) {
-        await MockSMSService.deleteSMSKey(provider.providerName, keyId)
+        await MockSMSService.deleteSmsKey(provider.providerName, keyId)
       } else {
         throw new Error(`SMS密钥 "${keyId}" 不存在`)
       }
@@ -170,53 +153,23 @@ export const deleteSMSKeys = async (ids: number[]): Promise<boolean> => {
 }
 
 // 删除单个SMS密钥（兼容性保留）
-export const deleteSMSKey = async (keyId: number): Promise<void> => {
-  await deleteSMSKeys([keyId])
+export const deleteSmsKey = async (keyId: number): Promise<void> => {
+  await deleteSmsKeys([keyId])
 }
 
-// 启用SMS密钥
-export const enableSMSKey = async (keyId: number): Promise<void> => {
+async function setSmsKeyStatus(keyId: number, status: 'active' | 'inactive', providerName?: string): Promise<void> {
   if (isMockEnabled()) {
-    // 使用Mock数据
-    // 需要先找到对应的provider
-    const providers = await MockSMSService.getSMSProviders()
-    const provider = providers.find(p => p.keys?.some((k: SMSKey) => k.id === keyId))
-    if (!provider) {
-      throw new Error(`SMS密钥 "${keyId}" 不存在`)
-    }
-    await MockSMSService.updateSMSKey(provider.providerName, keyId, { status: 'active' })
-  } else {
-    // 调用真实API
-    await request.put(`/api/v1/sms-keys/${keyId}/enable`)
+    const provider = providerName ?? (await getSmsProviders()).find(row => row.keys?.some(key => key.id === keyId))?.providerName
+    if (!provider) throw new Error(`SMS密钥 "${keyId}" 不存在`)
+    return MockSMSService.updateSmsKeyStatus(provider, keyId, status)
   }
+  await request.put(`/api/v1/sms-keys/${keyId}/status`, { status })
 }
 
-// 禁用SMS密钥
-export const disableSMSKey = async (keyId: number): Promise<void> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    // 需要先找到对应的provider
-    const providers = await MockSMSService.getSMSProviders()
-    const provider = providers.find(p => p.keys?.some((k: SMSKey) => k.id === keyId))
-    if (!provider) {
-      throw new Error(`SMS密钥 "${keyId}" 不存在`)
-    }
-    await MockSMSService.updateSMSKey(provider.providerName, keyId, { status: 'inactive' })
-  } else {
-    // 调用真实API
-    await request.put(`/api/v1/sms-keys/${keyId}/disable`)
-  }
-}
-
-// 兼容性函数 - 保持向后兼容
-export const addSMSKey = createSMSKey
-export const updateSMSKeyStatus = async (providerName: string, keyId: number, status: 'active' | 'inactive'): Promise<void> => {
-  if (status === 'active') {
-    await enableSMSKey(keyId)
-  } else {
-    await disableSMSKey(keyId)
-  }
-}
+export const enableSmsKey = (keyId: number) => setSmsKeyStatus(keyId, 'active')
+export const disableSmsKey = (keyId: number) => setSmsKeyStatus(keyId, 'inactive')
+export const updateSmsKeyStatus = (providerName: string, keyId: number, status: 'active' | 'inactive') =>
+  setSmsKeyStatus(keyId, status, providerName)
 
 export const sendSms = async (data: SmsSendDTO): Promise<SmsResponse> => {
   if (isMockEnabled()) {
@@ -259,3 +212,42 @@ export const querySmsBalance = async (data: SmsBalanceQuery): Promise<SmsRespons
   }
   return await request.post<SmsResponse>('/api/v1/sms/balance', data as Record<string, unknown>)
 }
+
+/** @deprecated 请使用 SmsKey。 */
+export type SMSKey = SmsKey
+
+/** @deprecated 请使用 SmsProvider。 */
+export type SMSProvider = SmsProvider
+
+/** @deprecated 请使用 getSmsProviders。 */
+export const getSMSProviders = getSmsProviders
+
+/** @deprecated 请使用 getSmsProvider。 */
+export const getSMSProvider = getSmsProvider
+
+/** @deprecated 请使用 getSmsKeys。 */
+export const getSMSKeys = getSmsKeys
+
+/** @deprecated 请使用 createSmsKey。 */
+export const createSMSKey = createSmsKey
+
+/** @deprecated 请使用 updateSmsKey。 */
+export const updateSMSKey = updateSmsKey
+
+/** @deprecated 请使用 deleteSmsKeys。 */
+export const deleteSMSKeys = deleteSmsKeys
+
+/** @deprecated 请使用 deleteSmsKey。 */
+export const deleteSMSKey = deleteSmsKey
+
+/** @deprecated 请使用 enableSmsKey。 */
+export const enableSMSKey = enableSmsKey
+
+/** @deprecated 请使用 disableSmsKey。 */
+export const disableSMSKey = disableSmsKey
+
+/** @deprecated 请使用 updateSmsKeyStatus。 */
+export const updateSMSKeyStatus = updateSmsKeyStatus
+
+/** @deprecated 请使用 createSmsKey。 */
+export const addSMSKey = createSmsKey

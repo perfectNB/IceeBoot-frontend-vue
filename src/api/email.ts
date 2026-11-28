@@ -120,40 +120,23 @@ export const getEmailProviders = async (): Promise<EmailProvider[]> => {
 
 // 获取Email服务商详情
 export const getEmailProvider = async (providerName: string): Promise<EmailProvider> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    const providers = await MockEmailService.getEmailProviders()
-    const provider = providers.find(p => p.providerName === providerName)
-    if (!provider) {
-      throw new Error(`Email服务商 "${providerName}" 不存在`)
-    }
-    return provider
-  } else {
-    // 调用真实API
-    return await request.get<EmailProvider>(`/api/v1/email-keys/${providerName}`)
-  }
+  const providers = await getEmailProviders()
+  const provider = providers.find(row => row.providerName === providerName)
+  if (!provider) throw new Error(`Email服务商 "${providerName}" 不存在`)
+  return provider
 }
 
 // 获取Email密钥列表
 export const getEmailKeys = async (providerName: string): Promise<EmailKey[]> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    const providers = await MockEmailService.getEmailProviders()
-    const provider = providers.find(p => p.providerName === providerName)
-    return provider?.keys || []
-  } else {
-    // 调用真实API - 从完整列表中筛选
-    const response = await request.get<EmailProvider[]>('/api/v1/email-keys')
-    const provider = response.find(p => p.providerName === providerName)
-    return provider?.keys || []
-  }
+  const providers = await getEmailProviders()
+  return providers.find(provider => provider.providerName === providerName)?.keys ?? []
 }
 
 // 创建Email密钥
 export const createEmailKey = async (data: Omit<EmailKey, 'id' | 'createTime'>): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    await MockEmailService.addEmailKey(data)
+    await MockEmailService.createEmailKey(data)
   } else {
     // 调用真实API
     await request.post('/api/v1/email-keys', data)
@@ -200,49 +183,19 @@ export const deleteEmailKey = async (keyId: number): Promise<void> => {
   await deleteEmailKeys([keyId])
 }
 
-// 启用Email密钥
-export const enableEmailKey = async (keyId: number): Promise<void> => {
+async function setEmailKeyStatus(keyId: number, status: 'active' | 'inactive', providerName?: string): Promise<void> {
   if (isMockEnabled()) {
-    // 使用Mock数据
-    // 需要先找到对应的provider
-    const providers = await MockEmailService.getEmailProviders()
-    const provider = providers.find(p => p.keys?.some((k: EmailKey) => k.id === keyId))
-    if (!provider) {
-      throw new Error(`Email密钥 "${keyId}" 不存在`)
-    }
-    await MockEmailService.updateEmailKey(provider.providerName, keyId, { status: 'active' })
-  } else {
-    // 调用真实API
-    await request.put(`/api/v1/email-keys/${keyId}/enable`)
+    const provider = providerName ?? (await getEmailProviders()).find(row => row.keys?.some(key => key.id === keyId))?.providerName
+    if (!provider) throw new Error(`Email密钥 "${keyId}" 不存在`)
+    return MockEmailService.updateEmailKeyStatus(provider, keyId, status)
   }
+  await request.put(`/api/v1/email-keys/${keyId}/status`, { status })
 }
 
-// 禁用Email密钥
-export const disableEmailKey = async (keyId: number): Promise<void> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    // 需要先找到对应的provider
-    const providers = await MockEmailService.getEmailProviders()
-    const provider = providers.find(p => p.keys?.some((k: EmailKey) => k.id === keyId))
-    if (!provider) {
-      throw new Error(`Email密钥 "${keyId}" 不存在`)
-    }
-    await MockEmailService.updateEmailKey(provider.providerName, keyId, { status: 'inactive' })
-  } else {
-    // 调用真实API
-    await request.put(`/api/v1/email-keys/${keyId}/disable`)
-  }
-}
-
-// 兼容性函数 - 保持向后兼容
-export const addEmailKey = createEmailKey
-export const updateEmailKeyStatus = async (providerName: string, keyId: number, status: 'active' | 'inactive'): Promise<void> => {
-  if (status === 'active') {
-    await enableEmailKey(keyId)
-  } else {
-    await disableEmailKey(keyId)
-  }
-}
+export const enableEmailKey = (keyId: number) => setEmailKeyStatus(keyId, 'active')
+export const disableEmailKey = (keyId: number) => setEmailKeyStatus(keyId, 'inactive')
+export const updateEmailKeyStatus = (providerName: string, keyId: number, status: 'active' | 'inactive') =>
+  setEmailKeyStatus(keyId, status, providerName)
 
 export const sendEmail = async (data: EmailSendDTO): Promise<EmailResponse> => {
   if (isMockEnabled()) {
@@ -273,3 +226,6 @@ export const queryEmailStatus = async (data: EmailStatusQuery): Promise<EmailRes
   }
   return await request.post<EmailResponse>('/api/v1/emails/status', data as Record<string, unknown>)
 }
+
+/** @deprecated 请使用 createEmailKey。 */
+export const addEmailKey = createEmailKey

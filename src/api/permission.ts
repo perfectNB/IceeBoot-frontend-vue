@@ -4,10 +4,10 @@ import { isMockEnabled } from '@/config/mock'
 import { MockPermissionService } from '@/mock/services/permission'
 
 // 获取权限列表
-export const getPermissions = async (params: PageParams): Promise<PageResult<Permission>> => {
+export const getPermissionPage = async (params: PageParams): Promise<PageResult<Permission>> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockPermissionService.getPermissions(params)
+    return await MockPermissionService.getPermissionPage(params)
   } else {
     // 调用真实API
     return await request.get<PageResult<Permission>>('/api/v1/permissions/page', params)
@@ -91,3 +91,6 @@ export const getPermissionById = async (id: string | number): Promise<Permission
     return await request.get<Permission>(`/api/v1/permissions/${id}`)
   }
 }
+
+/** @deprecated 请使用 getPermissionPage。 */
+export const getPermissions = getPermissionPage

@@ -35,10 +35,10 @@ export interface LogResponse {
 }
 
 // 获取日志列表
-export const getLogs = async (params: LogQueryParams): Promise<LogResponse> => {
+export const getLogPage = async (params: LogQueryParams): Promise<LogResponse> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockLogService.getLogs(params)
+    return await MockLogService.getLogPage(params)
   } else {
     // 调用真实API
     return await request.get<LogResponse>('/api/v1/logs', params)
@@ -80,3 +80,6 @@ export const clearLogs = async (params?: { level?: string; beforeDate?: string }
     await request.delete('/api/v1/logs/clear', params)
   }
 }
+
+/** @deprecated 请使用 getLogPage。 */
+export const getLogs = getLogPage

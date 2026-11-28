@@ -5,6 +5,10 @@
 import type { User } from '@/types'
 
 // 用户Mock数据
+const personalMessagePermissions = [
+  'system:message:list:api', 'system:message:read:api', 'system:message:delete:api', 'system:message:all-read:api',
+]
+
 export const mockUsers: User[] = [
   {
     id: 1,
@@ -15,6 +19,14 @@ export const mockUsers: User[] = [
     phone: '13800138000',
     roles: ['admin'],
     permissions: [
+      ...personalMessagePermissions,
+      'third:email:send:api',
+      'third:email:send:status:api',
+      'third:sms:send:api',
+      'third:sms:send:status:api',
+      'third:sms:balance:api',
+      'system:file:download:api',
+      'system:file:delete:api',
       'codegen:backend:view',
       'codegen:frontend:view',
       'codegen:test:view',
@@ -195,6 +207,7 @@ export const mockUsers: User[] = [
     phone: '13800138001',
     roles: ['system_admin'],
     permissions: [
+      ...personalMessagePermissions,
       'dashboard:view',
       'system',
       'system:user',
@@ -227,7 +240,7 @@ export const mockUsers: User[] = [
     email: 'user@iceeboot.com',
     phone: '13800138002',
     roles: ['user'],
-    permissions: ['dashboard:view'],
+    permissions: ['dashboard:view', ...personalMessagePermissions],
     status: 'active',
     createTime: '2024-01-03 00:00:00',
     updateTime: '2024-01-03 00:00:00'
@@ -241,6 +254,7 @@ export const mockUsers: User[] = [
     phone: '13800138003',
     roles: ['user_admin', 'test'],
     permissions: [
+      ...personalMessagePermissions,
       'workflow:task', 'workflow:instance', 'workflow:diagram', 'workflow:approval:list:api', 'workflow:approval:detail:api',
       'workflow:approval:published:api', 'workflow:approval:start:api', 'workflow:approval:revise:api', 'workflow:approval:review:api',
       'dashboard:view',

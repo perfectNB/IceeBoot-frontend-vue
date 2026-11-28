@@ -17,7 +17,7 @@ function markGranted<T extends { id: string | number; children?: T[] }>(rows: T[
 export class MockRoleService {
   
   // 获取角色列表
-  static async getRoles(params: PageParams): Promise<PageResult<Role>> {
+  static async getRolePage(params: PageParams): Promise<PageResult<Role>> {
     await mockDelay()
     mockLog('获取角色列表', params)
     
@@ -169,4 +169,7 @@ export class MockRoleService {
       updateTime: new Date().toISOString()
     }
   }
+
+  /** @deprecated 请使用 getRolePage。 */
+  static getRoles = MockRoleService.getRolePage
 }

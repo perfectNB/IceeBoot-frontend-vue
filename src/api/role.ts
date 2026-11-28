@@ -15,10 +15,10 @@ export interface RolePageParams {
 }
 
 // 获取角色列表
-export const getRoles = async (params: RolePageParams): Promise<PageResult<Role>> => {
+export const getRolePage = async (params: RolePageParams): Promise<PageResult<Role>> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockRoleService.getRoles(params)
+    return await MockRoleService.getRolePage(params)
   } else {
     // 调用真实API
     return await request.get<PageResult<Role>>('/api/v1/roles', params)
@@ -149,3 +149,6 @@ export const updateRoleStatus = async (id: string | number, status: 'active' | '
     await request.put(`/api/v1/roles/${id}/status?status=${status}`)
   }
 }
+
+/** @deprecated 请使用 getRolePage。 */
+export const getRoles = getRolePage

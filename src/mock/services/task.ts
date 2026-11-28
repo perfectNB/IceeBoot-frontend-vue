@@ -4,7 +4,7 @@ import type { Task, TaskQueryParams, TaskResponse } from '@/api/task'
 
 export class MockTaskService {
   // 获取任务列表
-  static async getTasks(params: TaskQueryParams): Promise<TaskResponse> {
+  static async getTaskPage(params: TaskQueryParams): Promise<TaskResponse> {
     const { pageNum = 1, pageSize = 20, name, status } = params
     
     // 过滤数据
@@ -145,4 +145,7 @@ export class MockTaskService {
       taskData[index].updateTime = now
     }
   }
+
+  /** @deprecated 请使用 getTaskPage。 */
+  static getTasks = MockTaskService.getTaskPage
 }

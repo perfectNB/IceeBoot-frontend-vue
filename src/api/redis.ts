@@ -36,10 +36,10 @@ export interface CreateRedisKeyParams {
 }
 
 // 获取Redis键列表
-export const getRedisKeys = async (params: RedisQueryParams): Promise<RedisResponse> => {
+export const getRedisKeyPage = async (params: RedisQueryParams): Promise<RedisResponse> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockRedisService.getRedisKeys(params)
+    return await MockRedisService.getRedisKeyPage(params)
   } else {
     // 调用真实API
     return await request.get<RedisResponse>('/api/v1/redis/keys', params)
@@ -89,3 +89,6 @@ export const getRedisKeyDetail = async (key: string): Promise<RedisKey> => {
     return await request.get<RedisKey>(`/api/v1/redis/keys/${encodeURIComponent(key)}`)
   }
 }
+
+/** @deprecated 请使用 getRedisKeyPage。 */
+export const getRedisKeys = getRedisKeyPage

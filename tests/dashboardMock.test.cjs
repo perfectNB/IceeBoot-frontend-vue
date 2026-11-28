@@ -12,7 +12,7 @@ function demo(transport) {
   const root = path.resolve(__dirname, '../src')
   const fixtures = {
     '@/config/mock': { isMockEnabled: () => !transport, mockDelay: async () => {}, mockLog() {} },
-    '@/stores/user': { useUserStore: () => ({ getToken: () => token }) },
+    '@/stores/user': { useUserStore: () => ({ getToken: () => token, hasPermission: () => false }) },
     '@/utils/request': { normalizeApiResponse: value => value, request: transport || new Proxy({}, { get() { throw Error('Unexpected network request') } }) },
   }
   function load(id, base = root) {
@@ -76,11 +76,11 @@ test('demo menus, credentials, messages and private memory follow the signed-in 
   const profileMenu = consoleMenu.children.find(row => row.name === 'AgentMemory')
   assert.equal(profileMenu.title, '通用画像')
   assert.deepEqual(Array.from(profileMenu.permissions), ['ai:memory:user-list:api', 'ai:memory:platform-policy-read:api'])
-  const admin = await auth.getUserInfo()
+  const admin = await auth.getCurrentUser()
   assert.ok(profileMenu.permissions.every(code => admin.permissions.includes(code)))
   const ordinary = await login('user')
   assert.equal((await auth.refreshToken(ordinary.refreshToken)).user.username, 'user')
-  assert.equal((await auth.getUserInfo()).username, 'user')
+  assert.equal((await auth.getCurrentUser()).username, 'user')
   assert.deepEqual(Array.from(await getUserMenus(), row => row.name), ['Dashboard'])
   assert.equal((await api.sessions(1)).length, 0)
   await assert.rejects(api.messages(1, session.sessionId))
@@ -197,14 +197,14 @@ test('workflow candidates claim and release tasks and terminated instances remai
   const api = load('@/api/workflow')
   await assert.rejects(api.claimWorkflowTask('task-3'))
   await login('admin')
-  assert.ok((await api.myWorkflowTasks()).some(task => task.id === 'task-3'))
+  assert.ok((await api.getMyWorkflowTasks()).some(task => task.id === 'task-3'))
   await api.claimWorkflowTask('task-3')
   await api.claimWorkflowTask('task-3', true)
   await assert.rejects(api.completeTask('task-3'))
   await api.claimWorkflowTask('task-3')
   await api.completeTask('task-3')
-  assert.ok(!(await api.myWorkflowTasks()).some(task => task.id === 'task-3'))
-  assert.match((await api.workflowInstanceDiagram('process-1')).content, /<svg/)
+  assert.ok(!(await api.getMyWorkflowTasks()).some(task => task.id === 'task-3'))
+  assert.match((await api.getWorkflowInstanceDiagram('process-1')).content, /<svg/)
   assert.equal((await api.getWorkflowRuns()).find(run => run.id === 'process-1').status, 'active')
   await api.endWorkflowProcess('process-1')
   assert.equal((await api.getWorkflowRuns()).find(run => run.id === 'process-1').status, 'completed')
@@ -228,10 +228,10 @@ test('live checkout and task actions use the corresponding server routes', async
   await pay.updatePaymentConfigStatus(12, 'inactive')
   await workflow.getWorkflowRuns()
   assert.equal(calls.at(-1)[2].includeEnded, true)
-  await workflow.myWorkflowTasks()
+  await workflow.getMyWorkflowTasks()
   await workflow.claimWorkflowTask('task 1')
   await workflow.claimWorkflowTask('task 1', true)
-  await workflow.workflowInstanceDiagram('run 1')
+  await workflow.getWorkflowInstanceDiagram('run 1')
   assert.deepEqual(calls.map(([method, url]) => method + ' ' + url), [
     'get /api/v1/pay/channels', 'post /api/v1/pay/orders/12?channel=ALIPAY',
     'get /api/v1/pay/records/34', 'put /api/v1/pay/records/34/retry-business',
@@ -603,4 +603,171 @@ test('personal approval search filters the case title before paging each authori
   assert.equal((await api.casePage('mine', 1, 10, '经费', 'VOID')).total, 1)
   await login('admin')
   assert.equal((await api.casePage('mine', 1, 10, '', 'VOID')).total, 0)
+})
+
+test('renamed live facades retain routes, payloads and compatibility names', async () => {
+  const calls = []
+  const transport = Object.fromEntries(['get', 'post', 'put', 'delete'].map(method => [
+    method, async (url, body) => {
+      calls.push([method, url, body])
+      return url.includes('/download/') ? 'https://files.example/demo' : {}
+    },
+  ]))
+  const { load, auth } = demo(transport)
+  assert.equal(auth.getCurrentUser, auth.getUserInfo)
+  await auth.getCurrentUser()
+  await load('@/api/user').getUserById(42)
+  const workflow = load('@/api/workflow')
+  assert.equal(workflow.myWorkflowTasks, workflow.getMyWorkflowTasks)
+  assert.equal(workflow.workflowInstanceDiagram, workflow.getWorkflowInstanceDiagram)
+  for (const [name, canonical, legacy] of [
+    ['sms', 'createSmsKey', 'addSMSKey'], ['email', 'createEmailKey', 'addEmailKey'], ['oss', 'createOssKey', 'addOSSKey'],
+  ]) {
+    const api = load('@/api/' + name)
+    assert.equal(api[canonical], api[legacy])
+    await api[canonical]({ remark: 'test' })
+  }
+  assert.equal(await load('@/api/oss').getDownloadUrl(42), 'https://files.example/demo')
+  assert.deepEqual(calls.map(([method, url]) => method + ' ' + url), [
+    'get /api/v1/auth/user', 'get /api/v1/users/42', 'post /api/v1/sms-keys',
+    'post /api/v1/email-keys', 'post /api/v1/oss-keys', 'get /api/v1/oss-files/download/42',
+  ])
+  for (const call of calls.slice(2, 5)) assert.deepEqual(call[2], { remark: 'test' })
+})
+
+test('mock inbox reads and mutations apply only to the signed-in user', async () => {
+  const { load, login } = demo()
+  await login('admin')
+  const inbox = load('@/mock/services/message').MockMessageService
+  const before = await inbox.getMessageStats()
+  const [message] = (await inbox.getMessages({})).records
+  await login('user')
+  assert.equal((await inbox.getMessageStats()).total, 0)
+  assert.equal((await inbox.getMessages({})).records.length, 0)
+  await assert.rejects(inbox.getMessageById(message.id))
+  await assert.rejects(inbox.markAsRead(message.id))
+  await inbox.batchDeleteMessages([message.id])
+  await inbox.markAllAsRead()
+  await login('admin')
+  assert.deepEqual(await inbox.getMessageStats(), before)
+})
+
+test('mock OSS bucket and file operations survive reloading the lists', async () => {
+  const { load } = demo()
+  const oss = load('@/api/oss')
+  const data = { provider: 'aliyun', bucketName: 'new-bucket', keyId: 1, status: 'active' }
+  await oss.createBucket(data)
+  const [bucket] = (await oss.getBucketPage({ bucketName: 'new-bucket' })).records
+  await oss.updateBucket({ ...data, id: bucket.id, description: 'updated' })
+  const file = new File(['hello'], 'note.txt', { type: 'text/plain' })
+  const saved = await oss.uploadFile({ ...data, file })
+  assert.equal(await (await oss.downloadFile(saved.id)).text(), 'hello')
+  assert.equal((await oss.getFilePage({ bucketName: 'new-bucket' })).records.length, 1)
+  assert.equal((await oss.getBucketPage({ bucketName: 'new-bucket' })).records[0].fileCount, 1)
+  await assert.rejects(oss.deleteBuckets([bucket.id]))
+  await oss.deleteFiles([saved.id])
+  await assert.rejects(oss.downloadFile(saved.id))
+  await oss.deleteBuckets([bucket.id])
+  assert.equal((await oss.getBucketPage({ bucketName: 'new-bucket' })).total, 0)
+})
+
+test('mock logging never includes request data, even when opted in', () => {
+  const source = fs.readFileSync(path.resolve(__dirname, '../src/config/mock.ts'), 'utf8')
+    .replace('import.meta.env.VITE_USE_MOCK', "'true'")
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } })
+  const entries = []
+  const context = { exports: {}, console: { log: (...args) => entries.push(args) } }
+  vm.runInNewContext(compiled.outputText, context)
+  const { mockConfig, mockLog } = context.exports
+  const payload = { password: 'private', apiKey: 'private' }
+  mockLog('create', payload)
+  assert.equal(entries.length, 0)
+  mockConfig.log = true
+  mockLog('create', payload)
+  assert.deepEqual(entries, [['[Mock] create']])
+})
+
+test('mock users list omits the account menu and permission snapshots', async () => {
+  const { load, auth, login } = demo()
+  await login('admin')
+  const current = await auth.getCurrentUser()
+  const page = await load('@/api/user').getUserPage({ pageNum: 1, pageSize: 10 })
+  const row = page.records.find(item => item.id === current.id)
+  assert.ok(current.permissions.length)
+  assert.ok(row.roleList.length)
+  assert.equal('permissions' in row, false)
+  assert.equal('menus' in row, false)
+})
+
+test('all third-party key switches use the Java status endpoint and grouped provider records', async () => {
+  const calls = []
+  const keys = [{ id: 4 }, { id: 7 }]
+  const { load } = demo({
+    get: async path => { calls.push(['get', path]); return [{ providerName: 'example', keys }] },
+    put: async (path, body) => { calls.push(['put', path, body.status]) },
+  })
+  for (const name of ['Oss', 'Sms', 'Email']) {
+    const base = '/api/v1/' + name.toLowerCase() + '-keys'
+    const api = load('@/api/' + name.toLowerCase())
+    assert.equal((await api['get' + name + 'Provider']('example')).providerName, 'example')
+    assert.deepEqual(await api['get' + name + 'Keys']('example'), keys)
+    await api['update' + name + 'KeyStatus']('example', 7, 'inactive')
+    await api['enable' + name + 'Key'](7)
+    await api['disable' + name + 'Key'](7)
+    assert.deepEqual(calls.splice(0), [
+      ['get', base], ['get', base],
+      ['put', base + '/7/status', 'inactive'],
+      ['put', base + '/7/status', 'active'],
+      ['put', base + '/7/status', 'inactive'],
+    ])
+  }
+})
+
+test('mock menu moves preserve node identity and descendants and invalid edits are atomic', async () => {
+  const menus = demo().load('@/api/menu')
+  const parent = await menus.createMenu({ title: 'New root', name: 'NewRoot' })
+  const child = await menus.createMenu({ title: 'Unique child', name: 'Child', parentId: String(parent.id) })
+  const other = await menus.createMenu({ title: 'Other' })
+  assert.equal((await menus.getMenuPage({ title: 'Unique child' })).records[0].id, child.id)
+  const moved = await menus.updateMenu(parent.id, { title: 'Moved', parentId: other.id, children: [] })
+  assert.equal(moved.id, parent.id)
+  assert.equal(moved.children[0].id, child.id)
+  await assert.rejects(menus.updateMenu(parent.id, { parentId: child.id }))
+  await assert.rejects(menus.updateMenu(parent.id, { parentId: parent.id }))
+  await assert.rejects(menus.updateMenu(parent.id, { parentId: 99999 }))
+  await assert.rejects(menus.deleteMenus([child.id, parent.id]))
+  assert.equal((await menus.getMenuById(other.id)).children[0].children[0].id, child.id)
+  await menus.updateMenu(child.id, { parentId: null })
+  assert.ok((await menus.getAllMenus()).some(row => row.id === child.id))
+  await menus.deleteMenus([parent.id, child.id])
+  assert.equal((await menus.getMenuById(other.id)).children.length, 0)
+})
+
+test('unread counts and both mark-all actions use the supported message routes', async () => {
+  const calls = []
+  const messages = demo({
+    get: async path => { calls.push(['get', path]); return { unread: 3, read: 2, total: 5 } },
+    put: async path => { calls.push(['put', path]) },
+  }).load('@/api/message')
+  assert.equal(await messages.getUnreadCount(), 3)
+  await messages.markAllAsRead()
+  await messages.allRead()
+  assert.deepEqual(calls, [
+    ['get', '/api/v1/messages/stats'], ['put', '/api/v1/messages/allRead'], ['put', '/api/v1/messages/allRead'],
+  ])
+})
+
+test('public authentication requests keep caller options and skip session refresh', async () => {
+  const options = []
+  const capture = async (_url, _body, config) => { options.push(config); return {} }
+  const { auth } = demo({ get: capture, post: capture })
+  const config = { skipErrorMessage: true, timeout: 1000 }
+  await auth.login({ username: 'example', password: 'example' }, config)
+  await auth.refreshToken('example', config)
+  await auth.getWechatQrCode(config)
+  await auth.getWechatAuthUrl(config)
+  await auth.exchangeWechatTicket('ticket', config)
+  await auth.checkWechatLogin('scene', config)
+  assert.equal(options.length, 6)
+  for (const entry of options) assert.deepEqual({ ...entry }, { ...config, _skipAuthRefresh: true })
 })

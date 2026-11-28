@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowDown, Close, DataLine, Refresh } from '@element-plus/icons-vue'
 import { agentConsole, type UsageOverview, type UsagePeriod, type UsageRow } from '@/api/agentConsole'
-import { costText, reportedTokens, sumUsage, totalTokens } from '@/utils/agentUsage'
+import { costText, reportedTokens, sumUsage, totalTokens } from '@/utils/agent-usage'
 import UsageDetailTable from './UsageDetailTable.vue'
 
 const periods = { TODAY: '今日', MONTH: '本月', ALL: '累计' } as const

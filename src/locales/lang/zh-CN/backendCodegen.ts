@@ -1,6 +1,6 @@
 export default {
   pageTitle: '后端代码生成',
-  pageDescription: '生成后端增删改查代码',
+  pageDescription: '生成通用 Java CRUD 源码模板。与本项目前端联调时，请对齐接口路径、分页响应和批量删除格式。',
   basicConfig: '基础配置',
   moduleName: '模块名称',
   moduleNamePlaceholder: '请输入模块名称',

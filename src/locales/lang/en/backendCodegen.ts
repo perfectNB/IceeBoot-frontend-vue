@@ -1,6 +1,6 @@
 export default {
   pageTitle: 'Backend Code Generator',
-  pageDescription: 'Generate backend CRUD code',
+  pageDescription: 'Generate Java CRUD source templates. For the IceeBoot frontend, align endpoint paths, paginated responses and batch deletion.',
   basicConfig: 'Basic Configuration',
   moduleName: 'Module Name',
   moduleNamePlaceholder: 'Please enter module name',

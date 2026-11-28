@@ -185,8 +185,8 @@ import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { Plus, Search, Refresh, VideoPlay, VideoPause, Edit, Delete } from '@element-plus/icons-vue'
-import { getTaskPage, createTask, updateTask, deleteTask, startTask, stopTask } from '../../../api/task'
-import { hasPermission } from '../../../utils/permission'
+import { getTaskPage, createTask, updateTask, deleteTask, deleteTasks, startTask, stopTask } from '@/api/task'
+import { hasPermission } from '@/utils/permission'
 import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
@@ -435,9 +435,11 @@ const handleSelectionChange = (selection: Task[]) => {
 
 // 批量删除任务
 const handleBatchDelete = async () => {
+  const ids = selectedTasks.value.map(task => task.id!)
+  if (!ids.length) return
   try {
     await ElMessageBox.confirm(
-      t('taskManagement.confirm.batchDeleteMessage', { count: selectedTasks.value.length }),
+      t('taskManagement.confirm.batchDeleteMessage', { count: ids.length }),
       t('taskManagement.confirm.batchDeleteTitle'),
       {
         confirmButtonText: t('taskManagement.confirm.confirmButton'),
@@ -446,12 +448,9 @@ const handleBatchDelete = async () => {
       }
     )
 
-    // 批量删除任务
-    for (const task of selectedTasks.value) {
-      await deleteTask(task.id!)
-    }
+    await deleteTasks(ids)
 
-    ElMessage.success(t('taskManagement.messages.batchDeleteSuccess', { count: selectedTasks.value.length }))
+    ElMessage.success(t('taskManagement.messages.batchDeleteSuccess', { count: ids.length }))
     selectedTasks.value = []
     loadTasks()
   } catch (error: unknown) {

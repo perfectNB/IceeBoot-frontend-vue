@@ -366,16 +366,10 @@ export const getDownloadUrl = async (id: number): Promise<string> => {
   return url
 }
 
-// 下载文件 - 通过链接下载为Blob（保持向后兼容）
-export const downloadFile = async (id: number): Promise<Blob> => {
-  if (isMockEnabled()) {
-    // Mock模式下直接返回Blob
-    return await MockOSSService.downloadFile(id)
-  } else {
-    // 真实API模式下，OSS链接存在CORS问题，无法直接fetch
-    // 建议使用 downloadFileByUrl 或 downloadAndSaveFile 方法
-    throw new Error('OSS链接存在CORS限制，请使用 downloadFileByUrl 或 downloadAndSaveFile 方法进行下载')
-  }
+// 从后端直接下载文件内容。
+export const downloadFile = (id: number): Promise<Blob> => {
+  if (isMockEnabled()) return MockOSSService.downloadFile(id)
+  return request.download(`/api/v1/oss-files/download/direct/${id}`)
 }
 
 // 直接通过链接下载文件（推荐使用）
@@ -384,7 +378,7 @@ export const downloadFileByUrl = async (id: number): Promise<void> => {
     const downloadUrl = await getDownloadUrl(id)
 
     // 直接打开下载链接
-    window.open(downloadUrl, '_blank')
+    window.open(downloadUrl, '_blank', 'noopener,noreferrer')
   } catch (error) {
     throw error
   }
@@ -411,6 +405,7 @@ export const downloadAndSaveFile = async (id: number, fileName?: string): Promis
 
     // 设置target为_blank以确保在新窗口打开（某些浏览器需要）
     link.target = '_blank'
+    link.rel = 'noopener noreferrer'
 
     // 触发下载
     document.body.appendChild(link)

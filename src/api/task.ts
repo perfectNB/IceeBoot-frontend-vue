@@ -66,16 +66,14 @@ export const updateTask = async (id: string, data: Partial<Task>): Promise<Task>
   }
 }
 
-// 删除任务
-export const deleteTask = async (id: string): Promise<void> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    await MockTaskService.deleteTask(id)
-  } else {
-    // 调用真实API
-    await request.delete(`/api/v1/tasks/${id}`)
-  }
+// 服务端同时接受单个或多个任务 ID，始终以数组提交。
+export const deleteTasks = async (ids: string[]): Promise<void> => {
+  if (ids.length === 0) return
+  if (isMockEnabled()) return MockTaskService.deleteTasks(ids)
+  await request.delete('/api/v1/tasks', {}, { data: ids })
 }
+
+export const deleteTask = (id: string): Promise<void> => deleteTasks([id])
 
 // 启动任务
 export const startTask = async (id: string): Promise<void> => {

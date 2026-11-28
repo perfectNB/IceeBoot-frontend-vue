@@ -771,3 +771,35 @@ test('public authentication requests keep caller options and skip session refres
   assert.equal(options.length, 6)
   for (const entry of options) assert.deepEqual({ ...entry }, { ...config, _skipAuthRefresh: true })
 })
+
+test('task deletion submits one array per operation and mock state uses the server vocabulary', async () => {
+  const calls = []
+  const liveTasks = demo({ delete: async (url, _params, config) => calls.push([url, Array.from(config.data)]) }).load('@/api/task')
+  await liveTasks.deleteTask('11')
+  await liveTasks.deleteTasks(['11', '12'])
+  await liveTasks.deleteTasks([])
+  assert.deepEqual(calls, [['/api/v1/tasks', ['11']], ['/api/v1/tasks', ['11', '12']]])
+
+  const tasks = demo().load('@/api/task')
+  const query = { pageNum: 1, pageSize: 20 }
+  const before = await tasks.getTaskPage(query)
+  assert.ok(before.records.every(task => ['active', 'inactive'].includes(task.status)))
+  const [first, second] = before.records
+  await tasks.stopTask(first.id)
+  assert.ok((await tasks.getTaskPage({ ...query, status: 'inactive' })).records.some(task => task.id === first.id))
+  await tasks.startTask(first.id)
+  assert.ok((await tasks.getTaskPage({ ...query, status: 'active' })).records.some(task => task.id === first.id))
+  await tasks.deleteTasks([first.id, second.id])
+  const after = await tasks.getTaskPage(query)
+  assert.equal(after.total, before.total - 2)
+  assert.ok(after.records.every(task => task.id !== first.id && task.id !== second.id))
+})
+
+test('binary OSS download uses the direct Java endpoint and unsupported log purges make no request', async () => {
+  const calls = []
+  const bytes = new Blob(['test'])
+  const { load } = demo({ download: async path => { calls.push(path); return bytes } })
+  assert.equal(await load('@/api/oss').downloadFile(42), bytes)
+  await assert.rejects(load('@/api/log').clearLogs(), /按 ID 删除/)
+  assert.deepEqual(calls, ['/api/v1/oss-files/download/direct/42'])
+})

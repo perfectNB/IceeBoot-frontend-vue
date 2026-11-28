@@ -72,13 +72,8 @@ export const batchDeleteLogs = async (ids: string[]): Promise<void> => {
 
 // 清空日志
 export const clearLogs = async (params?: { level?: string; beforeDate?: string }): Promise<void> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    await MockLogService.clearLogs(params)
-  } else {
-    // 调用真实API
-    await request.delete('/api/v1/logs/clear', params)
-  }
+  if (isMockEnabled()) return MockLogService.clearLogs(params)
+  throw new Error('当前后端不支持按条件清空日志，请选择日志后按 ID 删除。')
 }
 
 /** @deprecated 请使用 getLogPage。 */

@@ -128,6 +128,7 @@
           <template #default="{ row }">
             <el-switch
               v-model="row.status"
+              :disabled="!hasPermission('system:permission:edit') || changingStatus.has(row.id)"
               :active-value="'active'"
               :inactive-value="'inactive'"
               @change="handleStatusChange(row)"
@@ -634,7 +635,9 @@ const handleDelete = async (permission: Permission) => {
   }
 }
 
+const changingStatus = ref(new Set<Permission['id']>())
 const handleStatusChange = async (permission: Permission) => {
+  changingStatus.value.add(permission.id)
   try {
     await updatePermission(permission.id, { status: permission.status })
     ElMessage.success(t('permissionManagement.statusUpdateSuccess'))
@@ -642,6 +645,8 @@ const handleStatusChange = async (permission: Permission) => {
     ElMessage.error(t('permissionManagement.statusUpdateFailed'))
     // 恢复原状态
     permission.status = permission.status === 'active' ? 'inactive' : 'active'
+  } finally {
+    changingStatus.value.delete(permission.id)
   }
 }
 

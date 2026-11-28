@@ -186,12 +186,13 @@
 </template>
 
 <script setup lang="ts">
+import { useLatestLoad } from '@/composables/useLatestLoad'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, reactive, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh, View, Delete } from '@element-plus/icons-vue'
-import { getLogs, deleteLog, deleteLogs } from '../../../api/log'
+import { getLogPage, deleteLog, deleteLogs } from '../../../api/log'
 import { hasPermission } from '../../../utils/permission'
 import { useI18n } from 'vue-i18n'
 
@@ -223,7 +224,6 @@ interface Pagination {
 }
 
 // 响应式数据
-const loading = ref(false)
 const logData = ref<LogItem[]>([])
 const viewDialogVisible = ref(false)
 const currentLogItem = ref<LogItem | null>(null)
@@ -247,9 +247,8 @@ const pagination = reactive<Pagination>({
 })
 
 // 获取日志数据
-const loadLogs = async () => {
-  try {
-    loading.value = true
+const { loading, load: loadLogs } = useLatestLoad(
+  () => {
     const params = {
       pageNum: pagination.current,
       pageSize: pagination.size,
@@ -259,21 +258,17 @@ const loadLogs = async () => {
       startTime: searchForm.dateRange?.[0],
       endTime: searchForm.dateRange?.[1]
     }
-    console.log('LogManagement loadLogs params:', params)
-    const response = await getLogs(params)
+    return getLogPage(params)
+  },
+  response => {
     logData.value = response.records
     pagination.total = response.total
     pagination.current = response.current
     pagination.size = response.size
     pagination.pages = response.pages
-    console.log('LogManagement loadLogs response:', response)
-  } catch (error: unknown) {
-    console.error('获取日志数据失败:', error)
-    ElMessage.error(t('logManagement.messages.loadFailed'))
-  } finally {
-    loading.value = false
-  }
-}
+  },
+  () => ElMessage.error(t('logManagement.messages.loadFailed')),
+)
 
 // 搜索
 const handleSearch = () => {

@@ -180,11 +180,12 @@
 </template>
 
 <script setup lang="ts">
+import { useLatestLoad } from '@/composables/useLatestLoad'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import { Plus, Search, Refresh, VideoPlay, VideoPause, Edit, Delete } from '@element-plus/icons-vue'
-import { getTasks, createTask, updateTask, deleteTask, startTask, stopTask } from '../../../api/task'
+import { getTaskPage, createTask, updateTask, deleteTask, startTask, stopTask } from '../../../api/task'
 import { hasPermission } from '../../../utils/permission'
 import { useI18n } from 'vue-i18n'
 
@@ -216,7 +217,6 @@ interface Pagination {
 }
 
 // 响应式数据
-const loading = ref(false)
 const submitLoading = ref(false)
 const taskData = ref<Task[]>([])
 const dialogVisible = ref(false)
@@ -264,30 +264,25 @@ const formRules = {
 }
 
 // 获取任务列表
-const loadTasks = async () => {
-  try {
-    loading.value = true
+const { loading, load: loadTasks } = useLatestLoad(
+  () => {
     const params = {
       pageNum: pagination.current,
       pageSize: pagination.size,
       name: searchForm.name,
       status: searchForm.status
     }
-    console.log('TaskManagement loadTasks params:', params)
-    const response = await getTasks(params)
+    return getTaskPage(params)
+  },
+  response => {
     taskData.value = response.records
     pagination.total = response.total
     pagination.current = response.current
     pagination.size = response.size
     pagination.pages = response.pages
-    console.log('TaskManagement loadTasks response:', response)
-  } catch (error: unknown) {
-    console.error('获取任务列表失败:', error)
-    ElMessage.error(t('taskManagement.messages.loadFailed'))
-  } finally {
-    loading.value = false
-  }
-}
+  },
+  () => ElMessage.error(t('taskManagement.messages.loadFailed')),
+)
 
 // 搜索
 const handleSearch = () => {

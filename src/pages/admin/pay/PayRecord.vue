@@ -210,6 +210,7 @@
 </template>
 
 <script setup lang="ts">
+import { useLatestLoad } from '@/composables/useLatestLoad'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, reactive, onMounted } from 'vue'
 import { hasPermission } from '@/utils/permission'
@@ -222,7 +223,7 @@ import {
 import { useI18n } from 'vue-i18n'
 import type { PayRecordVO, PayRecordQueryParams } from '@/api/pay'
 import {
-  getPayRecords,
+  getPayRecordPage,
   getPayRecordDetail,
   retryPaymentBusiness
 } from '@/api'
@@ -239,7 +240,6 @@ interface SearchForm {
 }
 
 // 响应式数据
-const loading = ref(false)
 const detailDialogVisible = ref(false)
 const retrying = ref<number>()
 const currentRecord = ref<PayRecordVO | null>(null)
@@ -285,9 +285,8 @@ const getPayStatusTag = (payStatus: number) => {
 }
 
 // 加载支付记录数据
-const loadRecords = async () => {
-  loading.value = true
-  try {
+const { loading, load: loadRecords } = useLatestLoad(
+  () => {
     const params: PayRecordQueryParams = {
       pageNum: pagination.current,
       pageSize: pagination.size
@@ -316,19 +315,17 @@ const loadRecords = async () => {
       params.endTime = dateRange.value[1]
     }
 
-    const result = await getPayRecords(params)
+    return getPayRecordPage(params)
+  },
+  result => {
     tableData.value = result.records
     pagination.total = result.total
     pagination.pages = result.pages
     pagination.current = result.current
     pagination.size = result.size
-  } catch (error) {
-    console.error('加载支付记录失败:', error)
-    ElMessage.error(t('payRecord.loadFailed'))
-  } finally {
-    loading.value = false
-  }
-}
+  },
+  () => ElMessage.error(t('payRecord.loadFailed')),
+)
 
 // 搜索
 const handleSearch = () => {

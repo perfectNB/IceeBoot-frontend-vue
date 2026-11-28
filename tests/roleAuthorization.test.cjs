@@ -24,7 +24,7 @@ function pageWithApi(overrides = {}) {
   const mounted = []
   const messages = []
   const api = {
-    getRoles: async () => ({ records: [], total: 0, pages: 0, current: 1, size: 20 }),
+    getRolePage: async () => ({ records: [], total: 0, pages: 0, current: 1, size: 20 }),
     getRoleById: async (id) => detail(id),
     getAllPermissions: async () => [],
     getAllMenus: async () => [],
@@ -68,6 +68,7 @@ export const __test = {
       if (name === 'element-plus') return { ElMessage: Object.fromEntries(['success', 'error'].map((kind) => [kind, (text) => messages.push({ kind, text })])), ElMessageBox: {} }
       if (name === '@element-plus/icons-vue') return {}
       if (name.startsWith('@/api/')) return trackedApi
+      if (name === '@/composables/useLatestLoad') return require('./helpers/latestLoad.cjs')
       if (name === '@/utils/permission') return { hasPermission: () => true }
       throw new Error(`Unexpected dependency: ${name}`)
     },
@@ -80,7 +81,7 @@ test('role page loads only the list before an authorization dialog is opened', a
   const { mounted, calls } = pageWithApi()
   mounted.forEach((fn) => fn())
   await Promise.resolve()
-  assert.deepEqual(calls.map((call) => call.name), ['getRoles'])
+  assert.deepEqual(calls.map((call) => call.name), ['getRolePage'])
 })
 
 test('permission dialog opens immediately and requests only its own tree', async () => {
@@ -175,7 +176,7 @@ test('permission save is single-flight, keeps half-checked parents and avoids a 
   await Promise.all([saving, repeated])
   assert.equal(page.read().permissionVisible, false)
   assert.equal(page.read().permissionsSaving, false)
-  assert.equal(calls.filter((call) => call.name === 'getRoles').length, 0)
+  assert.equal(calls.filter((call) => call.name === 'getRolePage').length, 0)
   await page.handleSavePermissions()
   assert.equal(calls.filter((call) => call.name === 'saveRolePermissions').length, 1)
 })
@@ -193,7 +194,7 @@ test('failed menu save keeps the dialog editable and allows a second save', asyn
   assert.equal(page.read().menuVisible, false)
   assert.equal(calls.filter((call) => call.name === 'saveRoleMenus').length, 2)
   assert.deepEqual(calls.filter((call) => call.name === 'saveRoleMenus').map((call) => call.args), [[5, ['5', '1']], [5, ['5', '1']]])
-  assert.equal(calls.filter((call) => call.name === 'getRoles').length, 0)
+  assert.equal(calls.filter((call) => call.name === 'getRolePage').length, 0)
 })
 
 test('closing a pending permission dialog ignores the late response', async () => {

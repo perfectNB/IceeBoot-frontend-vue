@@ -6,6 +6,7 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { getEmailProviders, sendEmail, queryEmailStatus, type EmailProvider, type EmailResponse, type EmailSendDTO, type EmailStatusQuery } from '@/api'
 
 import { Refresh } from '@element-plus/icons-vue'
+import { hasPermission } from '@/utils/permission'
 import '../third/third-management.scss'
 
 const { t } = useI18n()
@@ -450,7 +451,7 @@ onMounted(() => {
             </el-collapse>
             <div class="action-row">
               <span class="action-hint">{{ t('thirdCommon.operationHint') }}</span>
-              <el-button type="primary" :loading="sending" @click="handleSend">{{ t('emailManagement.sendEmail') }}</el-button>
+              <el-button type="primary" :loading="sending" v-if="hasPermission('third:email:send:api')" @click="handleSend">{{ t('emailManagement.sendEmail') }}</el-button>
               <el-button @click="resetSendForm">{{ t('emailManagement.reset') }}</el-button>
             </div>
           </el-form>
@@ -503,7 +504,7 @@ onMounted(() => {
               </el-col>
             </el-row>
             <div class="action-row">
-              <el-button type="primary" :loading="queryingStatus" @click="handleQueryStatus">{{ t('emailManagement.queryStatus') }}</el-button>
+              <el-button type="primary" :loading="queryingStatus" v-if="hasPermission('third:email:send:status:api')" @click="handleQueryStatus">{{ t('emailManagement.queryStatus') }}</el-button>
               <el-button @click="resetStatusForm">{{ t('emailManagement.reset') }}</el-button>
             </div>
           </el-form>

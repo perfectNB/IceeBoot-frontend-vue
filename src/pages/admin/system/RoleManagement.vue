@@ -65,11 +65,11 @@
         style="width: 100%"
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="55" />
+        <el-table-column type="selection" width="55" :selectable="(row: Role) => row.code !== 'superAdmin'" />
         <el-table-column prop="id" label="ID" width="80" />
         <el-table-column prop="name" :label="t('roleManagement.roleName')" min-width="120">
           <template #default="{ row }">
-            <el-tag :type="getRoleTagType(row.name)" effect="light">
+            <el-tag :type="getRoleTagType(row.code)" effect="light">
               {{ row.name }}
             </el-tag>
           </template>
@@ -80,6 +80,7 @@
           <template #default="{ row }">
             <el-switch
               v-model="row.status"
+              :disabled="!hasPermission('system:role:status:api') || changingStatus.has(row.id)"
               :active-value="'active'"
               :inactive-value="'inactive'"
               @change="handleStatusChange(row)"
@@ -125,7 +126,7 @@
               size="small"
               :icon="Delete"
               @click="handleDelete(row)"
-              :disabled="row.name === 'admin'"
+              :disabled="row.code === 'superAdmin'"
               v-if="hasPermission('system:role:delete')"
             >
               {{ t('roleManagement.delete') }}
@@ -165,7 +166,7 @@
           <el-input
             v-model="formData.name"
             :placeholder="t('roleManagement.placeholderRoleName')"
-            :disabled="isEdit && formData.name === 'admin'"
+            :disabled="isEdit && formData.code === 'superAdmin'"
           />
         </el-form-item>
         <el-form-item :label="t('roleManagement.roleCode')" prop="code">
@@ -218,6 +219,7 @@
             size="small"
             :loading="permissionsSaving"
             :disabled="permissionLoading || !permissionLoaded || permissionsSaving"
+            v-if="hasPermission('system:role:permissions:api')"
             @click="handleSavePermissions"
           >
             {{ t('roleManagement.savePermissions') }}
@@ -264,6 +266,7 @@
             size="small"
             :loading="menusSaving"
             :disabled="menuLoading || !menuLoaded || menusSaving"
+            v-if="hasPermission('system:role:menus:api')"
             @click="handleSaveMenus"
           >
             {{ t('roleManagement.saveMenus') }}
@@ -295,6 +298,7 @@
 </template>
 
 <script setup lang="ts">
+import { useLatestLoad } from '@/composables/useLatestLoad'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, computed, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -308,14 +312,13 @@ import {
   Key,
   Menu
 } from '@element-plus/icons-vue'
-import { getRoles, createRole, updateRole, deleteRole, deleteRoles, saveRolePermissions, getRoleById, updateRoleStatus,saveRoleMenus } from '@/api/role'
+import { getRolePage, createRole, updateRole, deleteRole, deleteRoles, saveRolePermissions, getRoleById, updateRoleStatus,saveRoleMenus } from '@/api/role'
 import { hasPermission } from '@/utils/permission'
 import type { Role, Permission, MenuItem as MenuType } from '@/types'
 
 const { t } = useI18n()
 
 // 响应式数据
-const loading = ref(false)
 const roles = ref<Role[]>([])
 const permissions = ref<Permission[]>([])
 const menus = ref<MenuType[]>([])
@@ -433,34 +436,24 @@ const formRules: FormRules = {
 }
 
 // 方法
-const loadRoles = async () => {
-  loading.value = true
-  try {
-    console.log('发送分页参数:', {
+const { loading, load: loadRoles } = useLatestLoad(
+  () => {
+    return getRolePage({
       pageNum: currentPage.value,
       pageSize: pageSize.value,
       name: searchForm.value.name,
       status: searchForm.value.status
     })
-    const result = await getRoles({
-      pageNum: currentPage.value,
-      pageSize: pageSize.value,
-      name: searchForm.value.name,
-      status: searchForm.value.status
-    })
-    console.log('API返回结果:', result)
+  },
+  result => {
     roles.value = result.records
     total.value = result.total
     pages.value = result.pages
     currentPage.value = result.current
     pageSize.value = result.size
-  } catch (error) {
-    console.error('获取角色列表失败:', error)
-    ElMessage.error(t('roleManagement.loadRolesFailed'))
-  } finally {
-    loading.value = false
-  }
-}
+  },
+  () => ElMessage.error(t('roleManagement.loadRolesFailed')),
+)
 
 const handleSearch = () => {
   currentPage.value = 1
@@ -575,7 +568,9 @@ const handleBatchDelete = async () => {
   }
 }
 
+const changingStatus = ref(new Set<Role['id']>())
 const handleStatusChange = async (role: Role) => {
+  changingStatus.value.add(role.id)
   try {
     await updateRoleStatus(role.id, role.status!)
     const statusText = role.status === 'active' ? t('roleManagement.active') : t('roleManagement.inactive')
@@ -585,6 +580,8 @@ const handleStatusChange = async (role: Role) => {
     role.status = role.status === 'active' ? 'inactive' : 'active'
     console.error('状态更新失败:', error)
     ElMessage.error(t('roleManagement.statusUpdateFailed'))
+  } finally {
+    changingStatus.value.delete(role.id)
   }
 }
 
@@ -747,8 +744,9 @@ const handleCurrentChange = (page: number) => {
   loadRoles()
 }
 
-const getRoleTagType = (roleName: string) => {
-  switch (roleName) {
+const getRoleTagType = (roleCode: string) => {
+  switch (roleCode) {
+    case 'superAdmin':
     case 'admin':
       return 'danger'
     case 'user':

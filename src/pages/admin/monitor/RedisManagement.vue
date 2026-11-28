@@ -324,11 +324,12 @@
 </template>
 
 <script setup lang="ts">
+import { useLatestLoad } from '@/composables/useLatestLoad'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Search, Refresh, View, Delete, Plus } from '@element-plus/icons-vue'
-import { getRedisKeys, deleteRedisKey, deleteRedisKeys, createRedisKey } from '../../../api/redis'
+import { getRedisKeyPage, deleteRedisKey, deleteRedisKeys, createRedisKey } from '../../../api/redis'
 import { hasPermission } from '../../../utils/permission'
 import { useI18n } from 'vue-i18n'
 
@@ -366,7 +367,6 @@ interface CreateForm {
 }
 
 // 响应式数据
-const loading = ref(false)
 const redisData = ref<RedisItem[]>([])
 const viewDialogVisible = ref(false)
 const currentRedisItem = ref<RedisItem | null>(null)
@@ -415,30 +415,25 @@ const pagination = reactive<Pagination>({
 })
 
 // 获取Redis数据
-const loadRedisData = async () => {
-  try {
-    loading.value = true
+const { loading, load: loadRedisData } = useLatestLoad(
+  () => {
     const params = {
       pageNum: pagination.current,
       pageSize: pagination.size,
       key: searchForm.key,
       type: searchForm.type
     }
-    console.log('RedisManagement loadRedisData params:', params)
-    const response = await getRedisKeys(params)
+    return getRedisKeyPage(params)
+  },
+  response => {
     redisData.value = response.records
     pagination.total = response.total
     pagination.current = response.current
     pagination.size = response.size
     pagination.pages = response.pages
-    console.log('RedisManagement loadRedisData response:', response)
-  } catch (error: unknown) {
-    console.error('获取Redis数据失败:', error)
-    ElMessage.error(t('redisManagement.messages.loadFailed'))
-  } finally {
-    loading.value = false
-  }
-}
+  },
+  () => ElMessage.error(t('redisManagement.messages.loadFailed')),
+)
 
 // 搜索
 const handleSearch = () => {

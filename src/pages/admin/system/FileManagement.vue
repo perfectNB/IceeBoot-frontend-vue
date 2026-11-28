@@ -53,7 +53,7 @@
               </el-select>
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" @click="loadBucketList">
+              <el-button type="primary" @click="searchBucketList">
                 <el-icon><Search /></el-icon>
                 {{ t('fileManagement.search') }}
               </el-button>
@@ -238,16 +238,16 @@
                 v-model="fileSearchForm.fileType"
                 :placeholder="t('fileManagement.fileTypePlaceholder')"
                 clearable
-                style="width: 150px"
+                filterable
+                allow-create
+                default-first-option
+                style="width: 200px"
               >
-                <el-option :label="t('fileManagement.fileTypeImage')" value="image" />
-                <el-option :label="t('fileManagement.fileTypeDocument')" value="document" />
-                <el-option :label="t('fileManagement.fileTypeVideo')" value="video" />
-                <el-option :label="t('fileManagement.fileTypeAudio')" value="audio" />
+                <el-option v-for="mime in fileTypes" :key="mime" :label="mime" :value="mime" />
               </el-select>
             </el-form-item>
             <el-form-item>
-              <el-button type="primary" @click="loadFileList">
+              <el-button type="primary" @click="searchFileList">
                 <el-icon><Search /></el-icon>
                 {{ t('fileManagement.search') }}
               </el-button>
@@ -291,11 +291,11 @@
           <el-table-column prop="createTime" :label="t('fileManagement.uploadTime')" width="180" />
           <el-table-column :label="t('fileManagement.operation')" width="200" fixed="right">
             <template #default="{ row }">
-              <el-button type="primary" size="small" @click="handleDownloadFile(row)">
+              <el-button type="primary" size="small" v-if="hasPermission('system:file:download:api')" @click="handleDownloadFile(row)">
                 <el-icon><Download /></el-icon>
                 {{ t('fileManagement.download') }}
               </el-button>
-              <el-button type="danger" size="small" @click="handleDeleteFile(row)">
+              <el-button type="danger" size="small" v-if="hasPermission('system:file:delete:api')" @click="handleDeleteFile(row)">
                 <el-icon><Delete /></el-icon>
                 {{ t('fileManagement.delete') }}
               </el-button>
@@ -305,7 +305,7 @@
 
         <!-- 批量操作 -->
         <div class="batch-operations" v-if="selectedFiles.length > 0">
-          <el-button type="danger" @click="handleBatchDeleteFiles">
+          <el-button type="danger" v-if="hasPermission('system:file:delete:api')" @click="handleBatchDeleteFiles">
             <el-icon><Delete /></el-icon>
             {{ t('fileManagement.batchDelete', { count: selectedFiles.length }) }}
           </el-button>
@@ -381,6 +381,7 @@
 </template>
 
 <script setup lang="ts">
+import { useLatestLoad } from '@/composables/useLatestLoad'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -405,15 +406,15 @@ import {
   Microphone
 } from '@element-plus/icons-vue'
 import {
-  getBucketList,
+  getBucketPage,
   createBucket,
   updateBucket,
   deleteBuckets,
-  getFileList,
+  getFilePage,
   uploadFile,
   deleteFiles,
   downloadAndSaveFile,
-  getOSSProviders,
+  getOssProviders,
   type OssBucket,
   type OssFile,
   type CreateBucketData,
@@ -421,15 +422,14 @@ import {
   type BucketQueryParams,
   type FileQueryParams,
   type UploadFileParams,
-  type OSSProvider,
-  type OSSKey
+  type OssProvider,
+  type OssKey
 } from '@/api/oss'
 import { hasPermission } from '@/utils/permission'
 
 const { t } = useI18n()
 
 // 存储桶相关状态
-const bucketLoading = ref(false)
 const bucketList = ref<OssBucket[]>([])
 const selectedBuckets = ref<OssBucket[]>([])
 const bucketPagination = reactive({
@@ -439,7 +439,7 @@ const bucketPagination = reactive({
 })
 
 // OSS服务商和密钥
-const availableProviders = ref<OSSProvider[]>([])
+const availableProviders = ref<OssProvider[]>([])
 const loadingProviders = ref(false)
 
 // 存储桶搜索表单
@@ -481,7 +481,6 @@ const bucketFormRules: FormRules = {
 
 // 文件相关状态
 const fileDialogVisible = ref(false)
-const fileLoading = ref(false)
 const fileList = ref<OssFile[]>([])
 const selectedFiles = ref<OssFile[]>([])
 const currentBucket = ref<OssBucket | null>(null)
@@ -543,12 +542,15 @@ const getProviderName = (provider: string) => {
   return nameMap[provider] || provider
 }
 
+const fileTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'text/plain',
+  'application/zip', 'video/mp4', 'audio/mpeg']
+
 // 获取文件图标
 const getFileIcon = (fileName: string, fileType: string) => {
   const extension = fileName.split('.').pop()?.toLowerCase() || ''
 
   // 根据文件扩展名或类型返回对应图标
-  if (['jpg', 'jpeg', 'png', 'gif', 'bmp', 'svg', 'webp'].includes(extension) || fileType === 'image') {
+  if (['jpg', 'jpeg', 'png', 'gif', 'bmp', 'svg', 'webp'].includes(extension) || fileType?.split('/')[0] === 'image') {
     return Picture
   }
   if (['doc', 'docx'].includes(extension)) {
@@ -563,16 +565,16 @@ const getFileIcon = (fileName: string, fileType: string) => {
   if (['txt', 'md'].includes(extension)) {
     return Memo
   }
-  if (['pdf'].includes(extension)) {
+  if (extension === 'pdf' || fileType === 'application/pdf') {
     return Reading
   }
-  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(extension)) {
+  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(extension) || fileType === 'application/zip') {
     return Box
   }
-  if (['mp4', 'avi', 'mov', 'wmv', 'flv'].includes(extension) || fileType === 'video') {
+  if (['mp4', 'avi', 'mov', 'wmv', 'flv'].includes(extension) || fileType?.split('/')[0] === 'video') {
     return VideoCamera
   }
-  if (['mp3', 'wav', 'flac', 'aac'].includes(extension) || fileType === 'audio') {
+  if (['mp3', 'wav', 'flac', 'aac'].includes(extension) || fileType?.split('/')[0] === 'audio') {
     return Microphone
   }
 
@@ -588,20 +590,22 @@ const getFileIconColor = (fileType: string) => {
     audio: '#F56C6C',
     archive: 'var(--text-secondary)'
   }
-  return colorMap[fileType] || 'var(--text-regular)'
+  if (fileType === 'application/pdf' || fileType?.startsWith('text/')) return colorMap.document
+  if (fileType === 'application/zip') return colorMap.archive
+  return colorMap[fileType?.split('/')[0]] || 'var(--text-regular)'
 }
 
 // 可用密钥列表
 const availableKeys = computed(() => {
   const provider = availableProviders.value.find(p => p.providerName === bucketForm.provider)
-  return provider?.keys?.filter((k: OSSKey) => k.status === 'active') || []
+  return provider?.keys?.filter((k: OssKey) => k.status === 'active') || []
 })
 
 // 加载OSS服务商列表
-const loadOSSProviders = async () => {
+const loadOssProviders = async () => {
   try {
     loadingProviders.value = true
-    const providers = await getOSSProviders()
+    const providers = await getOssProviders()
     availableProviders.value = providers
   } catch (error) {
     console.error('加载OSS服务商列表失败:', error)
@@ -620,29 +624,26 @@ const handleProviderChange = () => {
 const getKeyDescription = (keyId: number | null, provider: string) => {
   if (!keyId || !provider) return ''
   const providerData = availableProviders.value.find(p => p.providerName === provider)
-  const key = providerData?.keys?.find((k: OSSKey) => k.id === keyId)
+  const key = providerData?.keys?.find((k: OssKey) => k.id === keyId)
   return key?.remark || `密钥${keyId}`
 }
 
 // 加载存储桶列表
-const loadBucketList = async () => {
-  try {
-    bucketLoading.value = true
+const { loading: bucketLoading, load: loadBucketList } = useLatestLoad(
+  () => {
     const params = {
       ...bucketSearchForm,
       pageNum: bucketPagination.pageNum,
       pageSize: bucketPagination.pageSize
     }
-    const result = await getBucketList(params)
+    return getBucketPage(params)
+  },
+  result => {
     bucketList.value = result.records
     bucketPagination.total = result.total
-  } catch (error) {
-    ElMessage.error(t('fileManagement.loadBucketFailed'))
-    console.error('获取存储桶列表失败:', error)
-  } finally {
-    bucketLoading.value = false
-  }
-}
+  },
+  () => ElMessage.error(t('fileManagement.loadBucketFailed')),
+)
 
 // 重置存储桶搜索
 const resetBucketSearch = () => {
@@ -653,6 +654,10 @@ const resetBucketSearch = () => {
     provider: '',
     status: undefined
   })
+  searchBucketList()
+}
+
+const searchBucketList = () => {
   bucketPagination.pageNum = 1
   loadBucketList()
 }
@@ -665,7 +670,7 @@ const handleBucketSelectionChange = (selection: OssBucket[]) => {
 // 新增存储桶
 const handleAddBucket = async () => {
   bucketDialogTitle.value = t('fileManagement.addBucket')
-  await loadOSSProviders()
+  await loadOssProviders()
   resetBucketForm()
   bucketDialogVisible.value = true
 }
@@ -673,7 +678,7 @@ const handleAddBucket = async () => {
 // 编辑存储桶
 const handleEditBucket = async (bucket: OssBucket) => {
   bucketDialogTitle.value = t('fileManagement.editBucketTitle')
-  await loadOSSProviders()
+  await loadOssProviders()
   Object.assign(bucketForm, bucket)
   bucketDialogVisible.value = true
 }
@@ -788,8 +793,10 @@ const resetBucketForm = () => {
 // 查看文件
 const handleViewFiles = (bucket: OssBucket) => {
   currentBucket.value = bucket
-  fileSearchForm.bucketName = bucket.bucketName
-  fileSearchForm.provider = bucket.provider
+  filePagination.pageNum = 1
+  fileList.value = []
+  selectedFiles.value = []
+  Object.assign(fileSearchForm, { bucketName: bucket.bucketName, provider: bucket.provider, fileName: '', originalName: '', fileType: '' })
   fileDialogVisible.value = true
   loadFileList()
 }
@@ -803,27 +810,24 @@ const handleUploadFile = (bucket: OssBucket) => {
 }
 
 // 加载文件列表
-const loadFileList = async () => {
-  if (!currentBucket.value) return
-
-  try {
-    fileLoading.value = true
+const { loading: fileLoading, load: fetchFiles, invalidate: invalidateFileList } = useLatestLoad(
+  () => {
     const params = {
       ...fileSearchForm,
       pageNum: filePagination.pageNum,
       pageSize: filePagination.pageSize,
-      bucketName: currentBucket.value.bucketName
+      bucketName: fileSearchForm.bucketName
     }
-    const result = await getFileList(params)
+    return getFilePage(params)
+  },
+  result => {
     fileList.value = result.records
     filePagination.total = result.total
-  } catch (error) {
-    ElMessage.error(t('fileManagement.loadFilesFailed'))
-    console.error('获取文件列表失败:', error)
-  } finally {
-    fileLoading.value = false
-  }
-}
+  },
+  () => ElMessage.error(t('fileManagement.loadFilesFailed')),
+)
+
+const loadFileList = () => currentBucket.value ? fetchFiles() : Promise.resolve()
 
 // 重置文件搜索
 const resetFileSearch = () => {
@@ -835,6 +839,10 @@ const resetFileSearch = () => {
     fileType: '',
     bucketName: currentBucket.value?.bucketName || ''
   })
+  searchFileList()
+}
+
+const searchFileList = () => {
   filePagination.pageNum = 1
   loadFileList()
 }
@@ -904,6 +912,7 @@ const handleBatchDeleteFiles = async () => {
 
 // 重置文件对话框
 const resetFileDialog = () => {
+  invalidateFileList()
   currentBucket.value = null
   fileList.value = []
   selectedFiles.value = []

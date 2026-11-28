@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import { ElMessage } from 'element-plus'
+import { firstAccessiblePage, menuPath, navigableMenus, resolveMenuPage } from './menu-routes'
 import type { MenuItem } from '@/types'
 import { setSEO, getSEOConfigByPath, getFullUrl } from '@/utils/seo'
 import { t } from '@/locales/useAppI18n'
@@ -12,28 +13,14 @@ const AdminLayout = () => import('@/layouts/AdminLayout.vue')
 // 导入页面组件
 const HomePage = () => import('@/pages/home/HomePage.vue')
 
-// 自动导入 pages 目录下所有 vue 文件
-const modules = import.meta.glob('../pages/**/*.vue')
-
-function getComponentLoader(componentName: string) {
-  const suffix = '/' + componentName.replace(/^\//, '') + '.vue'
-  const key = Object.keys(modules).find(path => path.endsWith(suffix))
-  if (key) return modules[key]
-  console.warn(`未找到菜单组件: ${componentName}`)
-  return null
-}
+const modules = import.meta.glob(['../pages/**/*.vue', '!../pages/**/components/**/*.vue'])
 
 // 将菜单数据转换为路由配置
 function menuToRoute(menu: MenuItem, parentPath = ''): RouteRecordRaw {
-  let fullPath = menu.path
-  if (!fullPath.startsWith('/')) {
-    fullPath = parentPath ? `${parentPath}/${menu.path}`.replace(/\/+/g, '/') : `/${menu.path}`
-  }
-
-  let routePath = fullPath
-  if (parentPath && fullPath.startsWith(parentPath)) {
-    routePath = fullPath.slice(parentPath.length).replace(/^\/+/, '')
-  }
+  const fullPath = menuPath(menu.path, parentPath)
+  const routePath = parentPath && fullPath.startsWith(parentPath + '/')
+    ? fullPath.slice(parentPath.length + 1)
+    : fullPath === parentPath ? '' : fullPath
 
   const route: Partial<RouteRecordRaw> = {
     path: routePath,
@@ -43,7 +30,6 @@ function menuToRoute(menu: MenuItem, parentPath = ''): RouteRecordRaw {
       icon: menu.icon,
       requiresAuth: menu.requiresAuth ?? true,
       permissions: menu.permissions,
-      // hidden: menu.hidden
     }
   }
 
@@ -52,22 +38,20 @@ function menuToRoute(menu: MenuItem, parentPath = ''): RouteRecordRaw {
     route.meta!.link = menu.link
   } else if (menu.component) {
     // 设置组件
-    const loader = getComponentLoader(menu.component)
+    const loader = resolveMenuPage(modules, menu.component)
     if (loader) {
       route.component = loader as RouteRecordRaw['component']
+    } else {
+      route.redirect = '/404'
     }
   }
 
   // 处理子菜单
   if (menu.children && menu.children.length > 0) {
-    route.children = menu.children.map(child => menuToRoute(child, fullPath))
+    route.children = menu.children.filter(child => child.type !== 'link').map(child => menuToRoute(child, fullPath))
 
-    // 如果有子菜单但没有组件，设置重定向到第一个子菜单
-    if (!route.component && route.children.length > 0) {
-      const firstChild = route.children[0]
-      if (firstChild.path) {
-        route.redirect = { name: firstChild.name }
-      }
+    if (!route.component) {
+      route.redirect = firstAccessiblePage(menu.children, useUserStore().hasPermission, fullPath) || '/404'
     }
   }
 
@@ -77,53 +61,47 @@ function menuToRoute(menu: MenuItem, parentPath = ''): RouteRecordRaw {
 // 动态路由是否已加载
 const removeDynamicRoutes: (() => void)[] = []
 let dynamicRoutesLoaded = false
+let routeGeneration = 0
+let pendingRoutes: Promise<void> | undefined
 let firstMenuPath: string | null = null
 
 // 重置动态路由状态（用于登出时清理）
 export function resetDynamicRoutes(): void {
+  routeGeneration++
+  pendingRoutes = undefined
   dynamicRoutesLoaded = false
   firstMenuPath = null
   for (const remove of removeDynamicRoutes.splice(0).reverse()) remove()
-}
-
-function normalizeMenuPath(path: string): string {
-  return path.startsWith('/') ? path : `/${path}`
-}
-
-function resolveFirstMenuPath(menus: MenuItem[]): string | null {
-  for (const menu of menus) {
-    if (menu.type === 'link') {
-      continue
-    }
-    if (menu.children && menu.children.length > 0) {
-      const childPath = resolveFirstMenuPath(menu.children)
-      if (childPath) {
-        return childPath
-      }
-    }
-    if (menu.path) {
-      return normalizeMenuPath(menu.path)
-    }
-  }
-  return null
 }
 
 // 生成动态路由并添加到路由器
 async function loadDynamicRoutes(): Promise<void> {
 
   if (dynamicRoutesLoaded) return
+  if (pendingRoutes) return pendingRoutes
+  const generation = routeGeneration
+  pendingRoutes = installRoutes(generation)
+  try {
+    await pendingRoutes
+  } finally {
+    if (generation === routeGeneration) pendingRoutes = undefined
+  }
+}
 
+async function installRoutes(generation: number): Promise<void> {
   try {
     const userStore = useUserStore()
     let menus = userStore.user?.menus
-    if (!menus || menus.length === 0) {
+    if (!menus) {
       const userInfo = await userStore.getUserInfo()
       menus = userInfo.menus || []
     }
-    firstMenuPath = resolveFirstMenuPath(menus)
+    if (generation !== routeGeneration) return
+    menus = navigableMenus(menus, userStore.hasPermission)
+    firstMenuPath = firstAccessiblePage(menus, userStore.hasPermission)
 
     const getRootPath = (path: string): string => {
-      const normalized = normalizeMenuPath(path).replace(/^\/+/, '')
+      const normalized = menuPath(path).replace(/^\/+/, '')
       const segment = normalized.split('/')[0] || ''
       return segment ? `/${segment}` : '/'
     }
@@ -131,7 +109,7 @@ async function loadDynamicRoutes(): Promise<void> {
     const ensureCommonRoutes = (layoutName: string) => {
       const profileName = `${layoutName}-profile-center`
       if (!router.getRoutes().some(route => route.name === profileName)) {
-        router.addRoute(layoutName, {
+        removeDynamicRoutes.push(router.addRoute(layoutName, {
           path: 'profile-center',
           name: profileName,
           component: () => import('@/pages/self/ProfileCenter.vue'),
@@ -140,21 +118,22 @@ async function loadDynamicRoutes(): Promise<void> {
             requiresAuth: true,
             hideInMenu: true
           }
-        })
+        }))
       }
 
       const messageName = `${layoutName}-message-center`
       if (!router.getRoutes().some(route => route.name === messageName)) {
-        router.addRoute(layoutName, {
+        removeDynamicRoutes.push(router.addRoute(layoutName, {
           path: 'message-center',
           name: messageName,
           component: () => import('@/pages/self/MessageCenter.vue'),
           meta: {
             title: 'router.messageCenter',
+            permissions: ['system:message:list:api'],
             requiresAuth: true,
             hideInMenu: true
           }
-        })
+        }))
       }
     }
 
@@ -170,7 +149,7 @@ async function loadDynamicRoutes(): Promise<void> {
       }
       const segment = rootPath.replace(/^\/+/, '')
       const layoutName = `layout-${segment}`
-      router.addRoute({
+      removeDynamicRoutes.push(router.addRoute({
         path: rootPath,
         name: layoutName,
         component: AdminLayout,
@@ -179,13 +158,14 @@ async function loadDynamicRoutes(): Promise<void> {
           requiresAuth: true,
           layout: true
         }
-      })
+      }))
       ensureCommonRoutes(layoutName)
       return layoutName
     }
 
     menus.forEach(menu => {
-      const fullPath = normalizeMenuPath(menu.path)
+      if (menu.type === 'link') return
+      const fullPath = menuPath(menu.path)
       const rootPath = getRootPath(fullPath)
       const layoutName = ensureLayoutRoute(rootPath)
       if (!layoutName) {
@@ -193,7 +173,7 @@ async function loadDynamicRoutes(): Promise<void> {
         return
       }
       if (fullPath === rootPath && menu.children && menu.children.length > 0) {
-        menu.children.forEach(child => {
+        menu.children.filter(child => child.type !== 'link').forEach(child => {
           removeDynamicRoutes.push(router.addRoute(layoutName, menuToRoute(child, rootPath)))
         })
       } else {
@@ -203,7 +183,7 @@ async function loadDynamicRoutes(): Promise<void> {
 
     dynamicRoutesLoaded = true
   } catch (error) {
-    resetDynamicRoutes()
+    if (generation === routeGeneration) resetDynamicRoutes()
     throw error
   }
 }
@@ -255,7 +235,8 @@ router.beforeEach(async (to, from, next) => {
   const userStore = useUserStore()
 
   if (to.path.startsWith('/error=')) {
-    const errorMessage = decodeURIComponent(to.path.slice('/error='.length))
+    let errorMessage = to.path.slice('/error='.length)
+    try { errorMessage = decodeURIComponent(errorMessage) } catch { /* Keep malformed text readable. */ }
     next({ path: '/', query: { error: errorMessage } })
     return
   }
@@ -294,7 +275,7 @@ router.beforeEach(async (to, from, next) => {
 
   if (token && to.path === '/') {
     if (!firstMenuPath && userStore.user?.menus) {
-      firstMenuPath = resolveFirstMenuPath(userStore.user.menus)
+      firstMenuPath = firstAccessiblePage(userStore.user.menus, userStore.hasPermission)
     }
     if (firstMenuPath) {
       next(firstMenuPath)
@@ -322,10 +303,6 @@ router.beforeEach(async (to, from, next) => {
         await userStore.getUserInfo()
       } catch (error) {
         console.error('获取用户信息失败:', error)
-        // 如果获取用户信息失败，清除token并跳转到首页
-        // userStore.clearToken()
-        // userStore.clearUser()
-        // ElMessage.error('登录状态已过期，请重新登录')
         next('/')
         return
       }
@@ -339,11 +316,7 @@ router.beforeEach(async (to, from, next) => {
 
       if (!hasPermission) {
         ElMessage.error(t('router.noPermission'))
-        if (firstMenuPath) {
-          next(firstMenuPath)
-        } else {
-          next('/')
-        }
+        next(firstMenuPath && to.path !== firstMenuPath ? firstMenuPath : '/404')
         return
       }
     }

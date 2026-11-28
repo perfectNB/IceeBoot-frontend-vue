@@ -4,7 +4,6 @@
       :default-active="activeMenu"
       :collapse="collapsed"
       :unique-opened="true"
-      router
       class="menu"
     >
       <template v-for="menu in menus" :key="menu.id">

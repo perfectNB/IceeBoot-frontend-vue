@@ -120,7 +120,8 @@ import LanguageSwitcher from '@/components/common/LanguageSwitcher.vue'
 import { useUserStore } from '@/stores/user'
 import { isMockEnabled } from '@/config/mock'
 import { exchangeWechatTicket } from '@/api/auth'
-import type { MenuItem } from '@/types'
+import { docsUrl } from '@/config/documentation'
+import { firstAccessiblePage } from '@/router/menu-routes'
 import { useScrollStory } from './composables/useScrollStory'
 
 const AgentCoreScene = defineAsyncComponent(() => import('./components/AgentCoreScene.vue'))
@@ -146,7 +147,6 @@ const showLoginDialog = ref(false)
 const showMockDialog = ref(false)
 const showContactDialog = ref(false)
 const currentYear = new Date().getFullYear()
-const docsUrl = 'https://doc.iceeboot.yxycompany.com'
 const sourceUrl = 'https://gitee.com/woshinibaba438cnmlgb/zboot-backend-java'
 const techStack = ['Spring Boot', 'Vue 3', 'TypeScript', 'AgentScope', 'MySQL']
 const features = [
@@ -227,25 +227,8 @@ function openGitee() {
   showMockDialog.value = false
 }
 
-const normalizeMenuPath = (path: string): string => {
-  return path.startsWith('/') ? path : `/${path}`
-}
-
-const resolveFirstMenuPath = (menus?: MenuItem[]): string | null => {
-  if (!menus || menus.length === 0) return null
-  for (const menu of menus) {
-    if (menu.type === 'link') continue
-    if (menu.children && menu.children.length > 0) {
-      const childPath = resolveFirstMenuPath(menu.children)
-      if (childPath) return childPath
-    }
-    if (menu.path) return normalizeMenuPath(menu.path)
-  }
-  return null
-}
-
 const goToFirstMenu = () => {
-  const target = resolveFirstMenuPath(userStore.user?.menus) || '/404'
+  const target = firstAccessiblePage(userStore.user?.menus || [], userStore.hasPermission) || '/404'
   router.push(target)
 }
 
@@ -289,10 +272,8 @@ const handleWechatCallback = async () => {
   if (!ticket) return
   try {
     const response = await exchangeWechatTicket(ticket)
-    userStore.setAuthTokens(response)
-    userStore.setUser(response.user)
+    userStore.startSession(response)
     await router.replace({ path: '/', query: {}, hash: '' })
-    goToFirstMenu()
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : t('login.loginFailed'))
     showLoginDialog.value = true

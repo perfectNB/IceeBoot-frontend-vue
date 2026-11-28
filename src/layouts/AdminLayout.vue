@@ -51,15 +51,15 @@
             @click="toggleTheme"
             text
             class="theme-btn"
-            :aria-label="isDark ? '切换到日间模式' : '切换到夜间模式'"
-            :title="isDark ? '切换到日间模式' : '切换到夜间模式'"
+            :aria-label="t(isDark ? 'home.lightTheme' : 'home.darkTheme')"
+            :title="t(isDark ? 'home.lightTheme' : 'home.darkTheme')"
           />
 
           <!-- 语言切换 -->
           <LanguageSwitcher />
 
           <!-- 消息中心 -->
-          <el-dropdown @command="handleMessageCommand" class="message-dropdown">
+          <el-dropdown @command="handleMessageCommand" class="message-dropdown" v-if="userStore.hasPermission('system:message:list:api')">
             <div class="message-info">
               <el-badge :value="unreadCount" :hidden="unreadCount === 0" :max="99">
                 <el-button
@@ -80,7 +80,7 @@
                     {{ unreadCount }}
                   </el-tag>
                 </el-dropdown-item>
-                <el-dropdown-item command="markAllRead" :disabled="unreadCount === 0">
+                <el-dropdown-item v-if="userStore.hasPermission('system:message:all-read:api')" command="markAllRead" :disabled="unreadCount === 0">
                   <el-icon><Check /></el-icon>
                   {{ t('layout.markAllRead') }}
                 </el-dropdown-item>
@@ -108,10 +108,6 @@
                   <el-icon><User /></el-icon>
                   {{ t('layout.profileCenter') }}
                 </el-dropdown-item>
-<!--                <el-dropdown-item command="settings">-->
-<!--                  <el-icon><Setting /></el-icon>-->
-<!--                  系统设置-->
-<!--                </el-dropdown-item>-->
                 <el-dropdown-item divided command="logout">
                   <el-icon><SwitchButton /></el-icon>
                   {{ t('layout.logout') }}
@@ -135,7 +131,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, provide, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -153,8 +149,10 @@ import {
 } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { logout } from '@/api/auth'
+import { updateUnreadCount } from './message-count'
+import { navigableMenus } from '@/router/menu-routes'
 import { isDark, toggleTheme } from '@/utils/theme'
-import { getMessageStats, allRead } from '@/api/message'
+import { getMessageStats, markAllAsRead } from '@/api/message'
 import SidebarMenu from '@/components/common/SidebarMenu.vue'
 import LanguageSwitcher from '@/components/common/LanguageSwitcher.vue'
 
@@ -173,9 +171,15 @@ watch(() => route.path, () => { if (mobile.matches) isCollapsed.value = true })
 // 未读消息数量
 const unreadCount = ref(0)
 let unreadTimer: number | undefined
+let unreadRevision = 0
+function setUnreadCount(count: number) {
+  unreadRevision++
+  unreadCount.value = count
+}
+provide(updateUnreadCount, setUnreadCount)
 
 // 菜单数据 - 从user store中获取
-const menus = computed(() => userStore.user?.menus || [])
+const menus = computed(() => navigableMenus(userStore.user?.menus || [], userStore.hasPermission))
 
 // 面包屑导航
 const breadcrumbs = computed(() => {
@@ -204,9 +208,6 @@ const handleUserCommand = (command: string) => {
     case 'profile':
       router.push(getLayoutPath('profile-center'))
       break
-    case 'settings':
-      router.push(getLayoutPath('settings'))
-      break
     case 'logout':
       handleLogout()
       break
@@ -222,8 +223,8 @@ const handleMessageCommand = async (command: string) => {
       break
     case 'markAllRead':
       try {
-        await allRead()
-        unreadCount.value = 0
+        await markAllAsRead()
+        setUnreadCount(0)
         ElMessage.success(t('layout.allMessagesRead'))
       } catch (error) {
         console.error('标记所有消息已读失败:', error)
@@ -235,9 +236,11 @@ const handleMessageCommand = async (command: string) => {
 
 // 加载未读消息数量
 const loadUnreadCount = async () => {
+  if (!userStore.hasPermission('system:message:list:api')) return
+  const revision = ++unreadRevision
   try {
     const stats = await getMessageStats()
-    unreadCount.value = stats.unread
+    if (revision === unreadRevision) unreadCount.value = stats.unread
   } catch (error) {
     console.error('获取未读消息数量失败:', error)
   }

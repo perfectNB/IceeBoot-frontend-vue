@@ -206,7 +206,10 @@ const normalizeAuthUrl = (value?: string): string => {
   cleaned = cleaned.replace(/^`+|`+$/g, '')
   cleaned = cleaned.replace(/^"+|"+$/g, '')
   cleaned = cleaned.replace(/^'+|'+$/g, '')
-  return cleaned.trim()
+  try {
+    const url = new URL(cleaned.trim(), window.location.origin)
+    return ['https:', 'http:'].includes(url.protocol) ? url.href : ''
+  } catch { return '' }
 }
 
 const resolveAuthUrl = (payload: unknown): string => {
@@ -260,7 +263,9 @@ const handleLogin = async () => {
   }
 }
 
+let qrRequest = 0
 const generateQrCode = async () => {
+  const request = ++qrRequest
   // 检查是否为Mock模式
   if (isMockEnabled()) {
     ElMessage.warning(t('login.mockWechatWarning'))
@@ -271,6 +276,7 @@ const generateQrCode = async () => {
   try {
     qrCodeLoading.value = true
     const response = await getWechatAuthUrl()
+    if (request !== qrRequest || !dialogVisible.value || activeTab.value !== 'wechat') return
     const authUrl = resolveAuthUrl(response)
     if (!authUrl) {
       throw new Error(t('login.authUrlEmpty'))
@@ -279,10 +285,11 @@ const generateQrCode = async () => {
     qrCodeMode.value = 'iframe'
     window.location.href = authUrl
   } catch (error) {
+    if (request !== qrRequest) return
     console.error('生成二维码失败:', error)
     ElMessage.error(t('login.generateQrCodeFailed'))
   } finally {
-    qrCodeLoading.value = false
+    if (request === qrRequest) qrCodeLoading.value = false
   }
 }
 
@@ -313,8 +320,9 @@ const resetForm = () => {
 }
 
 // 监听标签页切换
-watch(activeTab, (newTab) => {
-  if (newTab === 'wechat' && !qrCode.value) {
+watch([activeTab, dialogVisible], ([newTab, visible], _, onCleanup) => {
+  onCleanup(() => { qrRequest++; qrCodeLoading.value = false })
+  if (visible && newTab === 'wechat' && !qrCode.value) {
     generateQrCode()
   }
 })

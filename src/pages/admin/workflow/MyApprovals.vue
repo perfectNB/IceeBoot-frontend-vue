@@ -6,7 +6,7 @@
 </template>
 <script setup lang="ts">
 import { defineAsyncComponent } from 'vue'
-import ApprovalWorkspace from './ApprovalWorkspace.vue'
-import ApprovalDesk from './ApprovalDesk.vue'
+import ApprovalWorkspace from './components/ApprovalWorkspace.vue'
+import ApprovalDesk from './components/ApprovalDesk.vue'
 const LegacyWorkflowTasks = defineAsyncComponent(() => import('./LegacyWorkflowTasks.vue'))
 </script>

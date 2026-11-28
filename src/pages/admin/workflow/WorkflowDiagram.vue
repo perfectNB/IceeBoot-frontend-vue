@@ -10,7 +10,7 @@ import './approval.css'
 import { computed, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { hasPermission } from '@/utils/permission'
-import ApprovalCatalog from './ApprovalCatalog.vue'
+import ApprovalCatalog from './components/ApprovalCatalog.vue'
 const route = useRoute()
 const legacy = computed(
   () =>

@@ -4,7 +4,7 @@
   <el-empty v-else :description="'没有访问权限：' + label" />
 </template>
 <script setup lang="ts">
-import './approval.css'
+import '../approval.css'
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { hasPermission } from '@/utils/permission'

@@ -239,7 +239,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
-import { canOpenWorkflowPage } from './approvalNavigation'
+import { canOpenWorkflowPage } from '../approvalNavigation'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { approvalApi } from '@/api/approval'

@@ -66,7 +66,7 @@
 
 <script setup lang="ts">
 import { hasPermission } from '@/utils/permission'
-import WorkflowRunPicker from './WorkflowRunPicker.vue'
+import WorkflowRunPicker from './components/WorkflowRunPicker.vue'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'

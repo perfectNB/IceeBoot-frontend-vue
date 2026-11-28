@@ -51,7 +51,7 @@ import { reactive, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, Refresh } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
-import { completeTask, getCandidateTasks, getUserTasks, myWorkflowTasks, claimWorkflowTask, type TaskCompleteDTO, type TaskItem } from '@/api'
+import { completeTask, getCandidateTasks, getUserTasks, getMyWorkflowTasks, claimWorkflowTask, type TaskCompleteDTO, type TaskItem } from '@/api'
 
 import { useUserStore } from '@/stores/user'
 import { hasPermission } from '@/utils/permission'
@@ -82,7 +82,7 @@ async function loadMyTasks() {
   listTitle.value = t('bpmnDesign.myTasks')
   reload = loadMyTasks
   loadingTasks.value = true
-  try { tasks.value = await myWorkflowTasks() }
+  try { tasks.value = await getMyWorkflowTasks() }
   catch { ElMessage.error(t('workflowTasks.queryTasksFailed')) }
   finally { loadingTasks.value = false }
 }

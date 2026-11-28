@@ -127,11 +127,11 @@
         <el-table-column :label="t('permissionManagement.status')" width="80">
           <template #default="{ row }">
             <el-switch
-              v-model="row.status"
+              :model-value="row.status"
               :disabled="!hasPermission('system:permission:edit') || changingStatus.has(row.id)"
               :active-value="'active'"
               :inactive-value="'inactive'"
-              @change="handleStatusChange(row)"
+              @change="handleStatusChange(row, $event)"
             />
           </template>
         </el-table-column>
@@ -197,8 +197,8 @@
             check-strictly
             :render-after-expand="false"
             style="width: 100%"
-            node-key="value"
-            :props="treeSelectProps"
+            node-key="id"
+            :props="{ label: 'name', value: 'id', children: 'children' }"
           />
         </el-form-item>
         <el-form-item :label="t('permissionManagement.permissionName')" prop="name">
@@ -257,6 +257,8 @@
 </template>
 
 <script setup lang="ts">
+import { filterTree, parentMenuTree, treeRowFields } from './management-tree'
+import { useLatestLoad } from '@/composables/useLatestLoad'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -280,7 +282,6 @@ const { t } = useI18n()
 const userStore = useUserStore()
 
 // 响应式数据
-const loading = ref(false)
 const permissions = ref<Permission[]>([])
 const selectedPermissions = ref<Permission[]>([])
 const tableRef = ref()
@@ -322,76 +323,16 @@ const dialogTitle = computed(() => {
 })
 
 const filteredPermissions = computed(() => {
-  const filterTree = (nodes: Permission[]): Permission[] => {
-    return nodes.filter(node => {
-      let matches = true
-
-      // 按名称搜索
-      if (searchForm.value.name) {
-        matches = matches && (
-          node.name.toLowerCase().includes(searchForm.value.name.toLowerCase()) ||
-          node.code.toLowerCase().includes(searchForm.value.name.toLowerCase())
-        )
-      }
-
-      // 按类型搜索
-      if (searchForm.value.type) {
-        matches = matches && node.type === searchForm.value.type
-      }
-
-      // 按状态搜索
-      if (searchForm.value.status) {
-        matches = matches && node.status === searchForm.value.status
-      }
-
-      // 如果有子节点，递归过滤
-      if (node.children && node.children.length > 0) {
-        const filteredChildren = filterTree(node.children)
-        if (filteredChildren.length > 0) {
-          return true
-        }
-      }
-
-      return matches
-    }).map(node => {
-      if (node.children && node.children.length > 0) {
-        return {
-          ...node,
-          children: filterTree(node.children)
-        }
-      }
-      return node
-    })
-  }
-
-  return filterTree(permissions.value)
+  const { name, type, status } = searchForm.value
+  const keyword = name.trim().toLowerCase()
+  if (!keyword && !type && !status) return permissions.value
+  return filterTree(permissions.value, permission =>
+    (!keyword || permission.name.toLowerCase().includes(keyword) || permission.code.toLowerCase().includes(keyword)) &&
+    (!type || permission.type === type) && (!status || permission.status === status))
 })
 
-interface TreeSelectOption {
-  value: string | number
-  label: string
-  disabled?: boolean
-  children?: TreeSelectOption[]
-}
-
-const parentPermissionOptions = computed(() => {
-  const buildOptions = (nodes: Permission[], level = 0): TreeSelectOption[] => {
-    return nodes.map(node => ({
-      value: node.id,
-      label: node.name,
-      disabled: isEdit.value && node.id === formData.value.id,
-      children: node.children && node.children.length > 0 ? buildOptions(node.children, level + 1) : undefined
-    }))
-  }
-
-  return buildOptions(permissions.value.filter(p => p.type === 'menu'))
-})
-
-const treeSelectProps = {
-  children: 'children',
-  label: 'label',
-  value: 'value'
-}
+const parentPermissionOptions = computed(() =>
+  parentMenuTree(permissions.value, isEdit.value ? formData.value.id : undefined))
 
 // 表单验证规则
 const formRules: FormRules = {
@@ -418,16 +359,11 @@ const formRules: FormRules = {
 }
 
 // 方法
-const loadPermissions = async () => {
-  try {
-    loading.value = true
-    permissions.value = await getAllPermissions()
-  } catch {
-    ElMessage.error(t('permissionManagement.loadPermissionsFailed'))
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, load: loadPermissions } = useLatestLoad(
+  getAllPermissions,
+  result => { permissions.value = result },
+  () => ElMessage.error(t('permissionManagement.loadPermissionsFailed')),
+)
 
 // 权限检查
 const hasPermission = (permission: string) => {
@@ -550,7 +486,7 @@ const handleEdit = (permission: Permission) => {
   isEdit.value = true
   isCreateChild.value = false
   parentPermission.value = null
-  formData.value = { ...permission }
+  formData.value = treeRowFields(permission)
   dialogVisible.value = true
   nextTick(() => {
     formRef.value?.clearValidate()
@@ -583,8 +519,8 @@ const handleTypeChange = () => {
 }
 
 const handleSubmit = async () => {
+  if (!await formRef.value?.validate().catch(() => false)) return
   try {
-    await formRef.value?.validate()
     submitting.value = true
 
     const parentIdToExpand = formData.value.parentId
@@ -636,15 +572,15 @@ const handleDelete = async (permission: Permission) => {
 }
 
 const changingStatus = ref(new Set<Permission['id']>())
-const handleStatusChange = async (permission: Permission) => {
+const handleStatusChange = async (permission: Permission, status: unknown) => {
+  if (status !== 'active' && status !== 'inactive') return
   changingStatus.value.add(permission.id)
   try {
-    await updatePermission(permission.id, { status: permission.status })
+    await updatePermission(permission.id, { ...treeRowFields(permission), status })
+    await loadPermissions()
     ElMessage.success(t('permissionManagement.statusUpdateSuccess'))
   } catch {
     ElMessage.error(t('permissionManagement.statusUpdateFailed'))
-    // 恢复原状态
-    permission.status = permission.status === 'active' ? 'inactive' : 'active'
   } finally {
     changingStatus.value.delete(permission.id)
   }

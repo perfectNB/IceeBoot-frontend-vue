@@ -98,14 +98,15 @@
       <section class="finale-section" data-scene="finale"><div class="finale-art"><AgentCoreScene kind="hero" :label="t('home.scene_hero')" :progress="prefersReducedMotion ? .45 : sceneProgress.finale || 0" :reduced-motion="prefersReducedMotion" :dark="isDark" /></div><div class="launch-width finale-content"><p class="eyebrow">MAKE IT YOURS.</p><h2>{{ t('home.calloutTitle') }}<span>{{ t('home.calloutHighlight') }}</span></h2><p>{{ t('home.calloutDescription') }}</p><button class="launch-button primary" @click="handleExperience">{{ t(isLoggedIn ? 'home.console' : 'home.experience') }}<el-icon aria-hidden="true"><ArrowRight /></el-icon></button></div></section>
     </main>
 
-    <footer class="launch-footer"><div class="launch-width"><div class="footer-main"><a class="brand" href="#"><img class="brand-symbol" src="@/assets/logo.png" alt="" width="32" height="32">IceeBoot.</a><p>{{ t('home.footerDescription') }}</p><div class="footer-links"><a :href="sourceUrl" target="_blank" rel="noopener noreferrer">Gitee<el-icon aria-hidden="true"><TopRight /></el-icon></a><a :href="docsUrl" target="_blank" rel="noopener noreferrer">{{ t('home.docs') }}</a><button @click="showContactDialog = true">{{ t('home.contactUs') }}</button><button v-if="isLoggedIn" @click="handleLogout">{{ t('home.logoutBtn') }}</button></div></div><div class="footer-bottom"><span>© {{ currentYear }} IceeBoot</span><a href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">京ICP备2024086986号-2</a></div></div></footer>
-    <LoginDialog v-model="showLoginDialog" :paused="prefersReducedMotion" @success="handleLoginSuccess" />
+    <footer class="launch-footer"><div class="launch-width"><div class="footer-main"><a class="brand" href="#"><img class="brand-symbol" src="@/assets/logo.png" alt="" width="32" height="32">IceeBoot.</a><p>{{ t('home.footerDescription') }}</p><div class="footer-links"><a :href="sourceUrl" target="_blank" rel="noopener noreferrer">Gitee<el-icon aria-hidden="true"><TopRight /></el-icon></a><a :href="docsUrl" target="_blank" rel="noopener noreferrer">{{ t('home.docs') }}</a><button @click="showContactDialog = true">{{ t('home.contactUs') }}</button><button v-if="isLoggedIn" @click="handleLogout">{{ t('home.logoutBtn') }}</button></div></div><div class="footer-bottom"><span>© {{ currentYear }} IceeBoot</span><a v-if="SITE_CONFIG.registration" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">{{ SITE_CONFIG.registration }}</a></div></div></footer>
+    <LoginDialog v-model="showLoginDialog" :paused="prefersReducedMotion" @success="handleLoginSuccess" @wechat-redirect="rememberWechatRedirect" />
     <el-dialog v-model="showMockDialog" :title="t('home.mockTitle')" width="min(400px, calc(100vw - 32px))" align-center><p>{{ t('home.mockContent') }}</p><template #footer><el-button @click="showMockDialog = false">{{ t('home.mockDismiss') }}</el-button><el-button type="primary" @click="openGitee">{{ t('home.getSource') }}</el-button></template></el-dialog>
     <el-dialog v-model="showContactDialog" :title="t('home.contactUs')" width="min(560px, calc(100vw - 32px))" align-center><div class="contact-grid"><figure v-for="platform in socialPlatforms" :key="platform.name"><img :src="platform.qrCode" :alt="t('home.contactQr', { name: platform.name })" loading="lazy" width="144" height="144" /><figcaption>{{ platform.name }}</figcaption></figure></div></el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
+import { SITE_CONFIG } from '@/config/seo.config'
 import { ref, computed, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useMediaQuery } from '@vueuse/core'
@@ -119,9 +120,8 @@ import LoginDialog from '@/components/common/LoginDialog.vue'
 import LanguageSwitcher from '@/components/common/LanguageSwitcher.vue'
 import { useUserStore } from '@/stores/user'
 import { isMockEnabled } from '@/config/mock'
-import { exchangeWechatTicket } from '@/api/auth'
+import { logout, exchangeWechatTicket } from '@/api/auth'
 import { docsUrl } from '@/config/documentation'
-import { firstAccessiblePage } from '@/router/menu-routes'
 import { useScrollStory } from './composables/useScrollStory'
 
 const AgentCoreScene = defineAsyncComponent(() => import('./components/AgentCoreScene.vue'))
@@ -143,7 +143,7 @@ function layerStyle(name: string) {
   return sharedStage.value ? { '--weight': layerWeight(name) } : undefined
 }
 const isLoggedIn = computed(() => !!userStore.getToken())
-const showLoginDialog = ref(false)
+const showLoginDialog = ref(Boolean(route.query.redirect))
 const showMockDialog = ref(false)
 const showContactDialog = ref(false)
 const currentYear = new Date().getFullYear()
@@ -228,8 +228,7 @@ function openGitee() {
 }
 
 const goToFirstMenu = () => {
-  const target = firstAccessiblePage(userStore.user?.menus || [], userStore.hasPermission) || '/404'
-  router.push(target)
+  void router.replace({ path: '/', force: true })
 }
 
 const handleLogout = async () => {
@@ -239,7 +238,7 @@ const handleLogout = async () => {
       cancelButtonText: t('common.cancel'),
       type: 'warning',
     })
-    userStore.logout()
+    try { await logout() } finally { userStore.logout() }
     ElMessage.success(t('home.logoutSuccess'))
   } catch { /* cancelled */ }
 }
@@ -256,7 +255,25 @@ const resolveSingleQueryValue = (value: unknown): string => {
 
 const handleLoginSuccess = () => {
   showLoginDialog.value = false
-  goToFirstMenu()
+  if (typeof route.query.redirect === 'string') void router.replace({ path: '/', query: { redirect: route.query.redirect }, force: true })
+  else goToFirstMenu()
+}
+
+const wechatRedirectKey = 'iceeboot.wechat.returnPath'
+function rememberWechatRedirect() {
+  try {
+    const path = route.query.redirect
+    if (typeof path === 'string') sessionStorage.setItem(wechatRedirectKey, path)
+    else sessionStorage.removeItem(wechatRedirectKey)
+  } catch { /* Login can continue when tab storage is unavailable. */ }
+}
+
+function takeWechatRedirect() {
+  try {
+    const path = sessionStorage.getItem(wechatRedirectKey)
+    sessionStorage.removeItem(wechatRedirectKey)
+    return path ? { redirect: path } : {}
+  } catch { return {} }
 }
 
 const handleWechatCallback = async () => {
@@ -264,20 +281,21 @@ const handleWechatCallback = async () => {
   if (errorMessage) {
     ElMessage.error(errorMessage)
     showLoginDialog.value = true
-    await router.replace({ path: '/', query: {}, hash: '' })
+    await router.replace({ path: '/', query: takeWechatRedirect(), hash: '' })
     return
   }
   const fragmentTicket = new URLSearchParams(route.hash.replace(/^#/, '')).get('ticket')
   const ticket = fragmentTicket || resolveSingleQueryValue(route.query.ticket)
   if (!ticket) return
+  const query = takeWechatRedirect()
   try {
     const response = await exchangeWechatTicket(ticket)
     userStore.startSession(response)
-    await router.replace({ path: '/', query: {}, hash: '' })
+    await router.replace({ path: '/', query, hash: '' })
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : t('login.loginFailed'))
     showLoginDialog.value = true
-    await router.replace({ path: '/', query: {}, hash: '' })
+    await router.replace({ path: '/', query, hash: '' })
   }
 }
 

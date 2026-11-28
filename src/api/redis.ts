@@ -1,3 +1,4 @@
+import type { PageResult } from '@/types'
 import { request } from '@/utils/request'
 import { isMockEnabled } from '@/config/mock'
 import { MockRedisService } from '@/mock/services/redis'
@@ -18,15 +19,7 @@ export interface RedisQueryParams {
   [key: string]: unknown
 }
 
-export interface RedisResponse {
-  records: RedisKey[]
-  total: number
-  current: number
-  size: number
-  pages: number
-  hasPrevious: boolean
-  hasNext: boolean
-}
+export type RedisResponse = PageResult<RedisKey>
 
 export interface CreateRedisKeyParams {
   key: string

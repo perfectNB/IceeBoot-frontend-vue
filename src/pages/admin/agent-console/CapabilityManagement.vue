@@ -15,12 +15,18 @@ import './console.scss'
 const route = useRoute()
 const catalog = {
   skills: { kind: 'SKILL', title: '技能', icon: Collection, example: 'report_analysis', nameExample: '报告分析助手', description: '把使用说明、脚本和参考资料整理成可复用的 Skill。', hint: '说明 Agent 什么时候使用这项技能，以及如何完成任务。' },
-  tools: { kind: 'TOOL', title: '工具', icon: Tools, example: 'search_orders', nameExample: '查询订单', description: '将 HTTP 接口或 E2B 执行命令开放为 Agent 可调用的工具。', hint: '工具的用途和参数越清楚，Agent 越容易正确调用。' },
+  tools: { kind: 'TOOL', title: '工具', icon: Tools, example: 'search_orders', nameExample: '查询订单', description: '将 HTTP 接口或沙箱命令开放为 Agent 可调用的工具。', hint: '工具的用途和参数越清楚，Agent 越容易正确调用。' },
   mcps: { kind: 'MCP', title: 'MCP 服务', icon: Connection, example: 'project_docs', nameExample: '项目文档服务', description: '接入远程 MCP 服务，按工具名称明确开放范围。', hint: '准备好服务地址，以及允许调用的远端工具名称。' },
-  sandboxes: { kind: 'SANDBOX', title: '沙箱模板', icon: Files, example: 'python_workspace', nameExample: 'Python 数据分析环境', description: '登记阿里云 E2B 模板，为不同 Agent 选择合适的执行环境。', hint: '填写已有的 E2B 模板，不需要在这里填写平台密钥。' },
+  sandboxes: { kind: 'SANDBOX', title: '沙箱模板', icon: Files, example: 'python_workspace', nameExample: 'Python 数据分析环境', description: '登记沙箱供应商和模板，为不同 Agent 选择合适的执行环境。', hint: '填写所选供应商的模板标识，不需要在这里填写平台密钥。' },
   knowledge: { kind: 'KNOWLEDGE', title: '知识库连接', icon: Document, example: 'product_knowledge', nameExample: '产品文档检索', description: '把已有知识库的 HTTP 检索接口挂载给 Agent 使用。', hint: '这里连接检索服务；文档上传和索引由知识库服务管理。' },
 } satisfies Record<string, { kind: CapabilityKind; title: string; icon: unknown; example: string; nameExample: string; description: string; hint: string }>
 const page = computed(() => catalog[route.path.split('/').pop() as keyof typeof catalog] || catalog.skills)
+const canManage = (operation: 'create' | 'update' | 'delete') =>
+  hasPermission('ai:capability:write') && hasPermission(`ai:${page.value.kind.toLowerCase()}:${operation}:api`)
+const sandboxProviders: Record<string, string> = {
+  'aliyun-e2b': '阿里云 E2B',
+  'e2b-compatible': 'E2B 兼容服务',
+}
 const all = ref<Capability[]>([])
 const loading = ref(false)
 const visible = ref(false)
@@ -61,7 +67,7 @@ function empty(): Capability {
     skill: { content: '# 使用说明\n\n## 何时使用\n说明适合处理的问题。\n\n## 执行步骤\n1. 理解用户需求。\n2. 按需使用工具或配套资源。\n3. 整理并返回结果。', resources: {}, toolIds: [] },
     tool: { kind: 'HTTP', url: '', method: 'POST', headers: {}, inputSchema: { type: 'object', properties: {} }, script: '', projectApi: false, permissionCode: '' },
     mcp: { url: '', headers: {}, allowedTools: [] },
-    sandbox: { templateId: '', timeoutSeconds: 600 },
+    sandbox: { provider: 'aliyun-e2b', templateId: '', timeoutSeconds: 600 },
   }
 }
 const form = ref<Capability>(empty())
@@ -98,7 +104,7 @@ const rules = computed<FormRules>(() => ({
     },
   }],
   'tool.permissionCode': [{ required: true, whitespace: true, message: '请填写目标接口的权限码', trigger: 'blur' }],
-  'tool.script': [{ required: true, whitespace: true, message: '请填写在 E2B 中执行的命令', trigger: 'blur' }],
+  'tool.script': [{ required: true, whitespace: true, message: '请填写在沙箱中执行的命令', trigger: 'blur' }],
   'mcp.url': [{ required: true, message: '请填写 MCP 服务地址', trigger: 'blur' }, endpointRule()],
   'mcp.allowedTools': [{
     required: true, trigger: 'change',
@@ -108,7 +114,8 @@ const rules = computed<FormRules>(() => ({
       done()
     },
   }],
-  'sandbox.templateId': [{ required: true, whitespace: true, message: '请填写已有的 E2B 模板 ID 或名称', trigger: 'blur' }],
+  'sandbox.provider': [{ required: true, max: 64, message: '请选择供应商或填写已注册的编码（最多 64 字符）', trigger: 'change' }],
+  'sandbox.templateId': [{ required: true, whitespace: true, message: '请填写已有的沙箱模板 ID 或名称', trigger: 'blur' }],
   'sandbox.timeoutSeconds': [{ required: true, type: 'number', min: 60, max: 3600, message: '请选择 60–3600 秒的存活时间', trigger: 'change' }],
 }))
 let loadVersion = 0
@@ -118,8 +125,8 @@ async function load() {
   loading.value = true
   try {
     const [current, skillTools] = await Promise.all([
-      agentConsole.capabilities(kind),
-      kind === 'SKILL' ? agentConsole.capabilities('TOOL') : Promise.resolve([]),
+      agentConsole.getCapabilities(kind),
+      kind === 'SKILL' && hasPermission('ai:tool:list:api') ? agentConsole.getCapabilities('TOOL').catch(() => []) : Promise.resolve([]),
     ])
     if (version === loadVersion) all.value = [...current, ...skillTools]
   } finally {
@@ -172,16 +179,19 @@ watch(() => page.value.kind, () => {
 <template>
   <main class="agent-console capability-page admin-page">
     <AdminPageHeader :title="page.title" :description="page.description">
-      <el-button v-if="page.kind === 'SKILL' && (hasPermission('ai:skill:import:archive:api') || hasPermission('ai:skill:import:github:api'))" @click="importVisible = true">导入技能</el-button><el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button><el-button v-if="hasPermission('ai:capability:write')" type="primary" :icon="Plus" @click="edit()">新建{{ page.title }}</el-button>
+      <el-button v-if="page.kind === 'SKILL' && (hasPermission('ai:skill:import:archive:api') || hasPermission('ai:skill:import:github:api'))" @click="importVisible = true">{{ $t('workbench.importSkills') }}</el-button><el-button :icon="Refresh" :loading="loading" @click="load">{{ $t('common.refresh') }}</el-button><el-button v-if="canManage('create')" type="primary" :icon="Plus" @click="edit()">{{ $t('workbench.create') }}{{ page.title }}</el-button>
     </AdminPageHeader>
     <section class="console-panel capability-panel" :aria-label="`${page.title}列表`">
-      <div class="list-toolbar"><span class="list-count">全部{{ page.title }} <strong>{{ rows.length }}</strong></span><el-input v-model="keyword" :prefix-icon="Search" placeholder="搜索名称、编码或说明" clearable aria-label="搜索能力配置" /></div>
+      <div class="list-toolbar"><span class="list-count">{{ $t('workbench.all') }}{{ page.title }} <strong>{{ rows.length }}</strong></span><el-input v-model="keyword" :prefix-icon="Search" :placeholder="$t('workbench.searchNamesCodesOrDescriptions')" clearable :aria-label="$t('workbench.searchCapabilities')" /></div>
       <el-table v-loading="loading" :data="filteredRows">
-        <el-table-column label="名称" min-width="190"><template #default="{ row }"><div class="resource-name"><strong>{{ row.name }}</strong><span>{{ row.code }}</span></div></template></el-table-column>
-        <el-table-column prop="description" label="说明" min-width="270" show-overflow-tooltip />
-        <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'" effect="plain">{{ row.enabled ? '已启用' : '已停用' }}</el-tag></template></el-table-column>
-        <el-table-column v-if="hasPermission('ai:capability:write')" label="操作" width="136" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="edit(row)">编辑</el-button><el-button link type="danger" @click="remove(row)">删除</el-button></template></el-table-column>
-        <template #empty><div class="resource-empty"><el-icon aria-hidden="true"><component :is="page.icon" /></el-icon><strong>{{ keyword ? '没有找到匹配的配置' : `还没有${page.title}` }}</strong><p>{{ keyword ? '试试其他名称或编码。' : page.hint }}</p><el-button v-if="!keyword && hasPermission('ai:capability:write')" :icon="Plus" plain @click="edit()">新建{{ page.title }}</el-button></div></template>
+        <el-table-column :label="$t('workbench.name')" min-width="190"><template #default="{ row }"><div class="resource-name"><strong>{{ row.name }}</strong><span>{{ row.code }}</span></div></template></el-table-column>
+        <el-table-column v-if="page.kind === 'SANDBOX'" :label="$t('workbench.sandboxProvider')" min-width="150">
+          <template #default="{ row }">{{ sandboxProviders[row.sandbox.provider] ?? row.sandbox.provider }}</template>
+        </el-table-column>
+        <el-table-column prop="description" :label="$t('workbench.description')" min-width="270" show-overflow-tooltip />
+        <el-table-column :label="$t('common.status')" width="100"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'" effect="plain">{{ row.enabled ? '已启用' : '已停用' }}</el-tag></template></el-table-column>
+        <el-table-column v-if="canManage('update') || canManage('delete')" :label="$t('common.action')" width="136" fixed="right"><template #default="{ row }"><el-button v-if="canManage('update')" link type="primary" @click="edit(row)">{{ $t('common.edit') }}</el-button><el-button v-if="canManage('delete')" link type="danger" @click="remove(row)">{{ $t('common.delete') }}</el-button></template></el-table-column>
+        <template #empty><div class="resource-empty"><el-icon aria-hidden="true"><component :is="page.icon" /></el-icon><strong>{{ keyword ? '没有找到匹配的配置' : `还没有${page.title}` }}</strong><p>{{ keyword ? '试试其他名称或编码。' : page.hint }}</p><el-button v-if="!keyword && hasPermission('ai:capability:write')" :icon="Plus" plain @click="edit()">{{ $t('workbench.create') }}{{ page.title }}</el-button></div></template>
       </el-table>
     </section>
 
@@ -191,41 +201,47 @@ watch(() => page.value.kind, () => {
       <template #header><div class="dialog-heading"><span class="dialog-symbol" aria-hidden="true"><el-icon><component :is="page.icon" /></el-icon></span><div><h2>{{ form.id ? '编辑' : '新建' }}{{ page.title }}</h2><p>{{ page.hint }}</p></div></div></template>
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" class="capability-form" :disabled="saving" @submit.prevent="save">
         <section class="form-section">
-          <header class="section-title"><span>01</span><div><h3>基础信息</h3><p>为这项能力设置清楚的名称和用途。</p></div></header>
-          <div class="form-grid"><el-form-item label="名称" prop="name"><el-input v-model="form.name" maxlength="120" :placeholder="`例如：${page.nameExample}`" show-word-limit /></el-form-item><el-form-item label="唯一编码" prop="code"><el-input v-model="form.code" :disabled="!!form.id" :placeholder="`例如 ${page.example}`" spellcheck="false" /><p class="field-help">字母开头，创建后不可修改。</p></el-form-item></div>
-          <el-form-item label="用途说明"><el-input v-model="form.description" type="textarea" :rows="2" maxlength="2000" show-word-limit :placeholder="form.kind === 'SANDBOX' ? '例如：预装 Python 和常用数据分析依赖，适合处理 CSV 报表。' : '描述适合解决什么问题、何时使用，以及需要注意的限制。'" /><p class="field-help">{{ form.kind === 'SANDBOX' ? '帮助你为智能体选择合适的运行环境。' : '这段说明帮助 Agent 判断何时调用这项能力。' }}</p></el-form-item>
-          <div class="enable-row"><div><strong>启用{{ page.title }}</strong><p>新发布的 Agent 只能挂载已启用的能力。</p></div><el-switch v-model="form.enabled" :aria-label="`启用${page.title}`" /></div>
+          <header class="section-title"><span>01</span><div><h3>{{ $t('workbench.basicInformation') }}</h3><p>{{ $t('workbench.giveThisCapabilityANameAndDescribeWhenToUseIt') }}</p></div></header>
+          <div class="form-grid"><el-form-item :label="$t('workbench.name')" prop="name"><el-input v-model="form.name" maxlength="120" :placeholder="`例如：${page.nameExample}`" show-word-limit /></el-form-item><el-form-item :label="$t('workbench.uniqueCode')" prop="code"><el-input v-model="form.code" :disabled="!!form.id" :placeholder="`例如 ${page.example}`" spellcheck="false" /><p class="field-help">{{ $t('workbench.startWithALetterTheCodeIsPermanentAfterCreation') }}</p></el-form-item></div>
+          <el-form-item :label="$t('workbench.purpose')"><el-input v-model="form.description" type="textarea" :rows="2" maxlength="2000" show-word-limit :placeholder="form.kind === 'SANDBOX' ? '例如：预装 Python 和常用数据分析依赖，适合处理 CSV 报表。' : '描述适合解决什么问题、何时使用，以及需要注意的限制。'" /><p class="field-help">{{ form.kind === 'SANDBOX' ? '帮助你为智能体选择合适的运行环境。' : '这段说明帮助 Agent 判断何时调用这项能力。' }}</p></el-form-item>
+          <div class="enable-row"><div><strong>{{ $t('workbench.enable') }}{{ page.title }}</strong><p>{{ $t('workbench.newAgentReleasesCanOnlyUseEnabledCapabilities') }}</p></div><el-switch v-model="form.enabled" :aria-label="`启用${page.title}`" /></div>
         </section>
 
         <template v-if="form.kind === 'SKILL' && form.skill">
-          <section class="form-section"><header class="section-title"><span>02</span><div><h3>技能说明</h3><p>使用 Markdown 描述触发条件、执行步骤和预期结果。</p></div></header><el-form-item label="SKILL.md" prop="skill.content"><el-input v-model="form.skill.content" type="textarea" :rows="12" maxlength="100000" class="monospace-input" aria-label="Skill 使用说明" placeholder="# 技能名称&#10;&#10;## 何时使用&#10;说明适合处理的问题。&#10;&#10;## 执行步骤&#10;1. ..." /><p class="field-help">SKILL.md 是技能入口，配套资源可通过下方相对路径引用。</p></el-form-item></section>
-          <section class="form-section"><header class="section-title"><span>03</span><div><h3>配套资源 <small>可选</small></h3><p>逐个添加脚本和参考文档，无需维护整块 JSON。</p></div></header><KeyValueField v-model="form.skill.resources" label="资源" multiline key-label="相对路径" value-label="文件内容" key-placeholder="scripts/analyze.py 或 references/guide.md" value-placeholder="填写脚本或参考文档的完整内容" empty-text="还没有配套资源；仅有使用说明的 Skill 也可以保存。" :key-pattern="resourcePathPattern" invalid-key-message="请使用相对路径，不含 .. 或反斜线；SKILL.md 在上方填写。" :max-entries="500" @valid="validFields.resources = $event" /><p class="section-note">最多 500 个配套资源，UTF-8 内容总量不超过 20MB。执行 Python、Shell 等脚本时，需要给使用本技能的 Agent 启用 E2B 沙箱。</p>
-            <el-collapse v-model="advanced" class="advanced-options"><el-collapse-item name="tools" :title="`关联工具（可选，已选 ${form.skill.toolIds.length} 项）`"><el-form-item label="随技能一起挂载的工具"><el-select v-model="form.skill.toolIds" multiple filterable placeholder="选择技能需要调用的工具"><el-option v-for="tool in tools" :key="tool.id" :label="`${tool.name} · ${tool.code}`" :value="tool.id!" /></el-select><p class="field-help">只显示已启用的工具。关联关系会随 Agent 发布固定为快照。</p></el-form-item></el-collapse-item></el-collapse>
+          <section class="form-section"><header class="section-title"><span>02</span><div><h3>{{ $t('workbench.capabilities.skillInstructions') }}</h3><p>{{ $t('workbench.capabilities.describeTriggersStepsAndExpectedResultsIn') }}</p></div></header><el-form-item label="SKILL.md" prop="skill.content"><el-input v-model="form.skill.content" type="textarea" :rows="12" maxlength="100000" class="monospace-input" :aria-label="$t('workbench.capabilities.skillUsageInstructions')" :placeholder="$t('workbench.capabilities.skillNameWhenToUseItDescribe')" /><p class="field-help">{{ $t('workbench.capabilities.skillMdIsTheEntryPointUse') }}</p></el-form-item></section>
+          <section class="form-section"><header class="section-title"><span>03</span><div><h3>{{ $t('workbench.capabilities.supportingResources') }} <small>{{ $t('workbench.optional') }}</small></h3><p>{{ $t('workbench.capabilities.addScriptsAndReferencesIndividually') }}</p></div></header><KeyValueField v-model="form.skill.resources" :label="$t('workbench.resources')" multiline key-label="相对路径" value-label="文件内容" key-placeholder="scripts/analyze.py 或 references/guide.md" value-placeholder="填写脚本或参考文档的完整内容" empty-text="还没有配套资源；仅有使用说明的 Skill 也可以保存。" :key-pattern="resourcePathPattern" invalid-key-message="请使用相对路径，不含 .. 或反斜线；SKILL.md 在上方填写。" :max-entries="500" @valid="validFields.resources = $event" /><p class="section-note">{{ $t('workbench.capabilities.eachSkillSupportsUpTo500Resources') }}</p>
+            <el-collapse v-model="advanced" class="advanced-options"><el-collapse-item name="tools" :title="`关联工具（可选，已选 ${form.skill.toolIds.length} 项）`"><el-form-item :label="$t('workbench.capabilities.toolsAttachedWithTheSkill')"><el-select v-model="form.skill.toolIds" multiple filterable :placeholder="$t('workbench.capabilities.selectTheToolsThisSkillCalls')"><el-option v-for="tool in tools" :key="tool.id" :label="`${tool.name} · ${tool.code}`" :value="tool.id!" /></el-select><p class="field-help">{{ $t('workbench.capabilities.onlyEnabledToolsAppearHerePublishingAn') }}</p></el-form-item></el-collapse-item></el-collapse>
           </section>
         </template>
 
         <template v-if="(form.kind === 'TOOL' || form.kind === 'KNOWLEDGE') && form.tool">
-          <section class="form-section"><header class="section-title"><span>02</span><div><h3>{{ form.kind === 'KNOWLEDGE' ? '检索接口' : '执行配置' }}</h3><p>{{ form.kind === 'KNOWLEDGE' ? '接入已有服务，Agent 会在需要资料时发起检索。' : '选择调用 HTTP 接口，或在 Agent 的 E2B 沙箱中运行命令。' }}</p></div></header>
-            <el-form-item v-if="form.kind === 'TOOL'" label="执行方式"><el-radio-group v-model="form.tool.kind" class="execution-kind"><el-radio-button value="HTTP">HTTP 接口</el-radio-button><el-radio-button value="SCRIPT">E2B 脚本</el-radio-button></el-radio-group></el-form-item>
+          <section class="form-section"><header class="section-title"><span>02</span><div><h3>{{ form.kind === 'KNOWLEDGE' ? '检索接口' : '执行配置' }}</h3><p>{{ form.kind === 'KNOWLEDGE' ? '接入已有服务，Agent 会在需要资料时发起检索。' : '选择调用 HTTP 接口，或在 Agent 的沙箱中运行命令。' }}</p></div></header>
+            <el-form-item v-if="form.kind === 'TOOL'" :label="$t('workbench.capabilities.executionMethod')"><el-radio-group v-model="form.tool.kind" class="execution-kind"><el-radio-button value="HTTP">{{ $t('workbench.capabilities.httpEndpoint') }}</el-radio-button><el-radio-button value="SCRIPT">{{ $t('workbench.capabilities.sandboxScript') }}</el-radio-button></el-radio-group></el-form-item>
             <HttpToolFields
               v-if="form.tool.kind === 'HTTP'"
               v-model="form.tool"
               :knowledge="form.kind === 'KNOWLEDGE'"
               @valid-headers="validFields.headers = $event"
             />
-            <template v-else><el-form-item label="沙箱执行命令" prop="tool.script"><el-input v-model="form.tool.script" type="textarea" :rows="5" maxlength="100000" class="monospace-input" placeholder="python3 scripts/analyze.py" aria-label="沙箱执行命令" /></el-form-item><p class="section-note">参数以 JSON 从标准输入传入。命令在使用此工具的 Agent 所配置的 E2B 中执行，请确保模板内具备所需依赖和脚本。</p></template>
+            <template v-else><el-form-item :label="$t('workbench.sandboxCommand')" prop="tool.script"><el-input v-model="form.tool.script" type="textarea" :rows="5" maxlength="100000" class="monospace-input" placeholder="python3 scripts/analyze.py" :aria-label="$t('workbench.sandboxCommand')" /></el-form-item><p class="section-note">{{ $t('workbench.capabilities.argumentsArriveAsJSONOnStandardInput') }}</p></template>
           </section>
-          <section class="form-section"><header class="section-title"><span>03</span><div><h3>输入参数</h3><p>描述 Agent 调用时需要填写的字段，不需要参数时保留默认对象。</p></div></header><el-form-item label="参数定义（JSON Schema）" prop="tool.inputSchema"><JsonField v-model="form.tool.inputSchema" label="工具输入参数定义" :rows="6" :example="schemaExample" hint="顶层 type 使用 object" @valid="validFields.json = $event" /></el-form-item></section>
+          <section class="form-section"><header class="section-title"><span>03</span><div><h3>{{ $t('workbench.inputParameters') }}</h3><p>{{ $t('workbench.capabilities.describeTheFieldsTheAgentMustSupply') }}</p></div></header><el-form-item :label="$t('workbench.capabilities.parameterDefinitionJSONSchema')" prop="tool.inputSchema"><JsonField v-model="form.tool.inputSchema" :label="$t('workbench.capabilities.toolInputSchema')" :rows="6" :example="schemaExample" hint="顶层 type 使用 object" @valid="validFields.json = $event" /></el-form-item></section>
         </template>
 
         <template v-if="form.kind === 'MCP' && form.mcp">
-          <section class="form-section"><header class="section-title"><span>02</span><div><h3>连接服务</h3><p>当前使用 Streamable HTTP 连接远程 MCP 服务。</p></div></header><el-form-item label="Streamable HTTP 地址" prop="mcp.url"><el-input v-model="form.mcp.url" placeholder="https://mcp.example.com/mcp" spellcheck="false" /></el-form-item><el-collapse v-model="advanced" class="advanced-options"><el-collapse-item name="headers" :title="`认证请求头（可选，${Object.keys(form.mcp.headers).length} 项）`"><KeyValueField v-model="form.mcp.headers" label="请求头" key-placeholder="Authorization 或 X-API-Key" value-placeholder="填写服务要求的凭据" empty-text="服务无需认证时，可不填写。" secret @valid="validFields.headers = $event" /></el-collapse-item></el-collapse></section>
-          <section class="form-section"><header class="section-title"><span>03</span><div><h3>工具白名单</h3><p>只开放明确列出的工具，不会自动开放服务内的全部工具。</p></div></header><el-form-item label="允许使用的远端工具名称" prop="mcp.allowedTools"><el-input v-model="mcpNames" type="textarea" :rows="4" placeholder="search_documents&#10;read_document" aria-label="MCP 工具白名单，每行一个工具名" spellcheck="false" @update:model-value="syncMcpNames" /><p class="field-help">每行一个名称，也支持逗号分隔。填写服务真实的工具名，不支持 *。</p></el-form-item><div v-if="form.mcp.allowedTools.length" class="tool-tags"><el-tag v-for="name in form.mcp.allowedTools" :key="name" :closable="!saving" effect="plain" @close="removeMcpName(name)">{{ name }}</el-tag></div><p class="section-note">注册后，工具名称会带上当前 MCP 服务编码的前缀，以区分不同服务。</p></section>
+          <section class="form-section"><header class="section-title"><span>02</span><div><h3>{{ $t('workbench.capabilities.serviceConnection') }}</h3><p>{{ $t('workbench.capabilities.connectToRemoteMCPServersUsingStreamable') }}</p></div></header><el-form-item :label="$t('workbench.capabilities.streamableHTTPURL')" prop="mcp.url"><el-input v-model="form.mcp.url" placeholder="https://mcp.example.com/mcp" spellcheck="false" /></el-form-item><el-collapse v-model="advanced" class="advanced-options"><el-collapse-item name="headers" :title="`认证请求头（可选，${Object.keys(form.mcp.headers).length} 项）`"><KeyValueField v-model="form.mcp.headers" :label="$t('workbench.requestHeaders')" key-placeholder="Authorization 或 X-API-Key" value-placeholder="填写服务要求的凭据" empty-text="服务无需认证时，可不填写。" secret @valid="validFields.headers = $event" /></el-collapse-item></el-collapse></section>
+          <section class="form-section"><header class="section-title"><span>03</span><div><h3>{{ $t('workbench.capabilities.allowedTools') }}</h3><p>{{ $t('workbench.capabilities.onlyTheToolsListedHereWillBe') }}</p></div></header><el-form-item :label="$t('workbench.capabilities.allowedRemoteToolNames')" prop="mcp.allowedTools"><el-input v-model="mcpNames" type="textarea" :rows="4" placeholder="search_documents&#10;read_document" :aria-label="$t('workbench.capabilities.mcpToolNamesOnePerLine')" spellcheck="false" @update:model-value="syncMcpNames" /><p class="field-help">{{ $t('workbench.capabilities.enterActualToolNamesSeparatedByCommas') }}</p></el-form-item><div v-if="form.mcp.allowedTools.length" class="tool-tags"><el-tag v-for="name in form.mcp.allowedTools" :key="name" :closable="!saving" effect="plain" @close="removeMcpName(name)">{{ name }}</el-tag></div><p class="section-note">{{ $t('workbench.capabilities.registeredToolNamesIncludeTheMCPService') }}</p></section>
         </template>
 
-        <section v-if="form.kind === 'SANDBOX' && form.sandbox" class="form-section"><header class="section-title"><span>02</span><div><h3>E2B 模板</h3><p>登记已有模板，随后在 Agent 的沙箱设置中选择使用。</p></div></header><el-form-item label="阿里云 E2B 模板 ID / 名称" prop="sandbox.templateId"><el-input v-model="form.sandbox.templateId" placeholder="填写已发布的 E2B 模板 ID 或名称" spellcheck="false" /><p class="field-help">模板决定预装的软件、运行时和系统依赖。这里的唯一编码仅用于管理，不是 E2B 模板 ID。</p></el-form-item><el-form-item label="沙箱存活时间" prop="sandbox.timeoutSeconds"><div class="timeout-control"><el-input-number v-model="form.sandbox.timeoutSeconds" :min="60" :max="3600" :step="60" controls-position="right" /><span>秒 <span class="timeout-note">默认 600 秒（10 分钟）</span></span></div><p class="field-help">可配置 60–3600 秒。为任务预留足够的执行时间。</p></el-form-item><div class="template-note"><el-icon aria-hidden="true"><Files /></el-icon><div><strong>平台连接由服务端统一配置</strong><p>E2B 的 API 地址、Domain 和 Key 不在这里填写。不同 Agent 可以选择不同模板，并配置各自的环境变量。</p></div></div></section>
+        <section v-if="form.kind === 'SANDBOX' && form.sandbox" class="form-section"><header class="section-title"><span>02</span><div><h3>{{ $t('workbench.sandboxTemplate') }}</h3><p>{{ $t('workbench.capabilities.registerAnExistingTemplateThenSelectIt') }}</p></div></header>
+          <el-form-item :label="$t('workbench.sandboxProvider')" prop="sandbox.provider">
+            <el-select v-model="form.sandbox.provider" filterable allow-create default-first-option :placeholder="$t('workbench.capabilities.chooseAProviderOrEnterARegistered')">
+              <el-option v-for="(label, code) in sandboxProviders" :key="code" :label="label" :value="code" />
+            </el-select>
+          </el-form-item>
+          <el-form-item :label="$t('workbench.capabilities.providerTemplateIDOrName')" prop="sandbox.templateId"><el-input v-model="form.sandbox.templateId" :placeholder="$t('workbench.capabilities.enterAPublishedSandboxTemplateIDOr')" spellcheck="false" /><p class="field-help">{{ $t('workbench.capabilities.theTemplateDefinesInstalledSoftwareRuntimesAnd') }}</p></el-form-item><el-form-item :label="$t('workbench.capabilities.sandboxLifetime')" prop="sandbox.timeoutSeconds"><div class="timeout-control"><el-input-number v-model="form.sandbox.timeoutSeconds" :min="60" :max="3600" :step="60" controls-position="right" /><span>{{ $t('workbench.capabilities.seconds') }} <span class="timeout-note">{{ $t('workbench.capabilities.default600Seconds10Minutes') }}</span></span></div><p class="field-help">{{ $t('workbench.capabilities.choose603600SecondsAllowEnoughTime') }}</p></el-form-item><div class="template-note"><el-icon aria-hidden="true"><Files /></el-icon><div><strong>{{ $t('workbench.capabilities.theServerManagesPlatformConnections') }}</strong><p>{{ $t('workbench.capabilities.theServerConfiguresEachProviderSEndpoint') }}</p></div></div></section>
       </el-form>
-      <template #footer><div class="capability-footer"><span class="save-note">保存配置后，重新发布挂载它的 Agent 生效。</span><div><el-button :disabled="saving" @click="visible = false">取消</el-button><el-button type="primary" :loading="saving" :disabled="!validForm" @click="save">保存{{ page.title }}</el-button></div></div></template>
+      <template #footer><div class="capability-footer"><span class="save-note">{{ $t('workbench.capabilities.republishAgentsUsingThisConfigurationToApply') }}</span><div><el-button :disabled="saving" @click="visible = false">{{ $t('common.cancel') }}</el-button><el-button type="primary" :loading="saving" :disabled="!validForm" @click="save">{{ $t('common.save') }}{{ page.title }}</el-button></div></div></template>
     </el-dialog>
   </main>
 </template>

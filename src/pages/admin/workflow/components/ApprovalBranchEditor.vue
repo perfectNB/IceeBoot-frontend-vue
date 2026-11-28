@@ -7,24 +7,24 @@
     @close="emit('close')"
   >
     <div class="branch-editor">
-      <h3>当以下条件全部满足</h3>
+      <h3>{{ $t('workbench.approval.whenAllConditionsBelowAreMet') }}</h3>
       <div v-for="(c, i) in conditions" :key="i" class="condition">
-        <el-select v-model="c.field" aria-label="判断字段" placeholder="选择字段" @change="c.operator = 'eq'">
+        <el-select v-model="c.field" :aria-label="$t('workbench.conditionField')" :placeholder="$t('workbench.approval.chooseField')" @change="c.operator = 'eq'">
           <el-option v-for="f in fields" :key="f.key" :label="f.label || f.key" :value="f.key" />
         </el-select>
         <el-select
           v-if="fields.find((f) => f.key === c.field)?.type === 'number'"
           v-model="c.operator"
-          aria-label="比较方式"
+          :aria-label="$t('workbench.approval.comparison')"
         >
           <el-option v-for="(label, op) in comparisons" :key="op" :value="op" :label="label" />
         </el-select>
-        <span v-else>等于</span>
-        <el-input v-model="c.value" aria-label="比较值" placeholder="填写值" maxlength="2000" />
+        <span v-else>{{ $t('workbench.approval.equals') }}</span>
+        <el-input v-model="c.value" :aria-label="$t('workbench.approval.comparisonValue')" :placeholder="$t('workbench.approval.enterAValue')" maxlength="2000" />
         <el-button
           text
           :icon="Close"
-          aria-label="移除条件"
+          :aria-label="$t('workbench.approval.removeCondition')"
           :disabled="conditions.length === 1"
           @click="conditions.splice(i, 1)"
         />
@@ -36,49 +36,49 @@
           :disabled="!fields.length"
           @click="conditions.push({ field: unused?.key || fields[0].key, value: '', operator: 'eq' })"
         >
-          ＋ 添加条件
+          {{ $t('workbench.approval.addCondition') }}
         </el-button>
-        <el-button link @click="addingField = true">新建判断字段</el-button>
+        <el-button link @click="addingField = true">{{ $t('workbench.approval.createDecisionField') }}</el-button>
       </div>
       <div v-if="addingField" class="new-field">
         <label>
-          显示名称
-          <el-input v-model="fieldLabel" placeholder="例如 状态" maxlength="120" />
+          {{ $t('workbench.approval.displayName') }}
+          <el-input v-model="fieldLabel" :placeholder="$t('workbench.approval.forExampleStatus')" maxlength="120" />
         </label>
         <label>
-          字段名
-          <el-input v-model="fieldKey" placeholder="例如 state" maxlength="64" />
+          {{ $t('workbench.approval.fieldName') }}
+          <el-input v-model="fieldKey" :placeholder="$t('workbench.approval.forExampleState')" maxlength="64" />
         </label>
         <label>
-          字段类型
+          {{ $t('workbench.memoryPolicy.fieldType') }}
           <el-select v-model="fieldType">
-            <el-option label="文本" value="text" />
-            <el-option label="数字" value="number" />
+            <el-option :label="$t('workbench.text')" value="text" />
+            <el-option :label="$t('workbench.number')" value="number" />
           </el-select>
         </label>
-        <el-button @click="addField">使用此字段</el-button>
+        <el-button @click="addField">{{ $t('workbench.approval.useThisField') }}</el-button>
       </div>
-      <h3>交给谁审批</h3>
+      <h3>{{ $t('workbench.approval.whoShouldApprove') }}</h3>
       <el-radio-group v-model="destination">
-        <el-radio-button value="existing">已有节点</el-radio-button>
-        <el-radio-button value="new">新建节点</el-radio-button>
+        <el-radio-button value="existing">{{ $t('workbench.approval.existingNode') }}</el-radio-button>
+        <el-radio-button value="new">{{ $t('workbench.approval.newNode') }}</el-radio-button>
       </el-radio-group>
       <el-select
         v-if="destination === 'existing'"
         v-model="target"
-        aria-label="目标节点"
-        placeholder="选择目标节点"
+        :aria-label="$t('workbench.approval.destinationNode')"
+        :placeholder="$t('workbench.approval.selectDestination')"
       >
         <el-option v-for="n in targets" :key="n.id" :label="n.name" :value="n.id" />
       </el-select>
       <div v-else class="node-fields">
         <label>
-          节点名称
-          <el-input v-model="nodeName" maxlength="120" placeholder="例如 财务复核" />
+          {{ $t('workbench.approval.nodeName') }}
+          <el-input v-model="nodeName" maxlength="120" :placeholder="$t('workbench.approval.forExampleFinanceReview')" />
         </label>
         <label>
-          办理角色
-          <el-select v-model="nodeRole" filterable placeholder="选择角色">
+          {{ $t('workbench.approval.assignedRoles') }}
+          <el-select v-model="nodeRole" filterable :placeholder="$t('workbench.approval.selectRole')">
             <el-option v-for="r in roles" :key="r.code" :label="r.name" :value="r.code" />
           </el-select>
         </label>
@@ -86,8 +86,8 @@
       <p v-if="error" role="alert" class="error">{{ error }}</p>
     </div>
     <template #footer>
-      <el-button @click="emit('close')">取消</el-button>
-      <el-button type="primary" @click="confirm">保存分支</el-button>
+      <el-button @click="emit('close')">{{ $t('common.cancel') }}</el-button>
+      <el-button type="primary" @click="confirm">{{ $t('workbench.approval.saveBranch') }}</el-button>
     </template>
   </el-dialog>
 </template>

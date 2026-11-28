@@ -60,7 +60,7 @@ async function load() {
   const version = ++loadVersion
   loading.value = true
   try {
-    const result = await agentConsole.models()
+    const result = await agentConsole.getModels()
     if (version === loadVersion) rows.value = result
   } finally {
     if (version === loadVersion) loading.value = false
@@ -144,87 +144,87 @@ onMounted(load)
 </script>
 <template>
   <main class="agent-console model-workbench admin-page">
-    <AdminPageHeader title="模型连接" :count="rows.length" description="管理供应商、模型和自定义接入地址，供智能体与业务接口复用。">
-      <el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button>
-      <el-button v-if="hasPermission('ai:model:write')" type="primary" :icon="Plus" @click="edit()">新建连接</el-button>
+    <AdminPageHeader :title="$t('workbench.modelConnections')" :count="rows.length" :description="$t('workbench.models.manageProvidersModelsAndCustomEndpointsFor')">
+      <el-button :icon="Refresh" :loading="loading" @click="load">{{ $t('common.refresh') }}</el-button>
+      <el-button v-if="hasPermission('ai:model:write') && hasPermission('ai:model:create:api')" type="primary" :icon="Plus" @click="edit()">{{ $t('workbench.newConnection') }}</el-button>
     </AdminPageHeader>
     <div class="console-stats">
-      <div><span>已配置连接</span><strong>{{ rows.length }}</strong></div>
-      <div><span>启用连接</span><strong>{{ enabledCount }}</strong></div>
-      <div><span>接入供应商</span><strong>{{ providerCount }}</strong></div>
-      <p>连接可重复使用；每个智能体都可以选择自己的运行模型。</p>
+      <div><span>{{ $t('workbench.models.configuredConnections') }}</span><strong>{{ rows.length }}</strong></div>
+      <div><span>{{ $t('workbench.enableConnection') }}</span><strong>{{ enabledCount }}</strong></div>
+      <div><span>{{ $t('workbench.models.connectedProviders') }}</span><strong>{{ providerCount }}</strong></div>
+      <p>{{ $t('workbench.models.reuseAConnectionAcrossAgentsOrChoose') }}</p>
     </div>
     <section class="console-panel model-list-panel">
       <div class="console-toolbar">
-        <el-input v-model="keyword" :prefix-icon="Search" clearable placeholder="搜索连接名称、模型或供应商" aria-label="搜索模型连接" class="model-search" />
-        <el-select v-model="providerFilter" aria-label="按供应商筛选" class="provider-filter"><el-option label="全部供应商" value="all" /><el-option v-for="provider in providers" :key="provider" :label="provider" :value="provider" /></el-select>
-        <span class="toolbar-caption">{{ filtered.length }} 个连接</span>
+        <el-input v-model="keyword" :prefix-icon="Search" clearable :placeholder="$t('workbench.models.searchConnectionsModelsOrProviders')" :aria-label="$t('workbench.models.searchModelConnections')" class="model-search" />
+        <el-select v-model="providerFilter" :aria-label="$t('workbench.models.filterByProvider')" class="provider-filter"><el-option :label="$t('workbench.models.allProviders')" value="all" /><el-option v-for="provider in providers" :key="provider" :label="provider" :value="provider" /></el-select>
+        <span class="toolbar-caption">{{ filtered.length }} {{ $t('workbench.models.connections') }}</span>
       </div>
       <el-table v-loading="loading" :data="filtered" class="console-resource-table">
         <template #empty>
           <el-empty :description="rows.length ? '没有匹配的模型连接' : '连接你的第一个模型'" :image-size="90">
             <p class="field-help">{{ rows.length ? '尝试其他关键词或供应商。' : '准备接入地址、实际模型名称和 API Key，即可开始配置。' }}</p>
-            <el-button v-if="!rows.length && hasPermission('ai:model:write')" type="primary" :icon="Plus" @click="edit()">新建连接</el-button>
+            <el-button v-if="!rows.length && hasPermission('ai:model:write') && hasPermission('ai:model:create:api')" type="primary" :icon="Plus" @click="edit()">{{ $t('workbench.newConnection') }}</el-button>
           </el-empty>
         </template>
-        <el-table-column label="连接 / 模型" min-width="220"><template #default="{ row }"><div class="model-identity"><span class="provider-mark">{{ row.provider.slice(0, 2) }}</span><div><strong>{{ row.name }}</strong><span>{{ row.model }}</span></div></div></template></el-table-column>
-        <el-table-column prop="provider" label="供应商" width="130" />
-        <el-table-column label="接入地址" min-width="220" show-overflow-tooltip><template #default="{ row }"><span class="model-endpoint">{{ row.baseUrl }}</span></template></el-table-column>
-        <el-table-column label="协议" min-width="150"><template #default="{ row }"><span class="protocol-caption">{{ protocolLabels[row.protocol] || row.protocol }}</span></template></el-table-column>
-        <el-table-column label="状态" width="95"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'" effect="light">{{ row.enabled ? '已启用' : '已禁用' }}</el-tag></template></el-table-column>
-        <el-table-column label="操作" width="175" fixed="right"><template #default="{ row }">
-          <el-button v-if="hasPermission('ai:model:invoke')" link type="primary" :disabled="!row.enabled" @click="test(row)">测试</el-button>
-          <el-button v-if="hasPermission('ai:model:write')" link type="primary" @click="edit(row)">编辑</el-button>
-          <el-button v-if="hasPermission('ai:model:write')" link type="danger" @click="remove(row)">删除</el-button>
+        <el-table-column :label="$t('workbench.models.connectionModel')" min-width="220"><template #default="{ row }"><div class="model-identity"><span class="provider-mark">{{ row.provider.slice(0, 2) }}</span><div><strong>{{ row.name }}</strong><span>{{ row.model }}</span></div></div></template></el-table-column>
+        <el-table-column prop="provider" :label="$t('workbench.provider')" width="130" />
+        <el-table-column :label="$t('workbench.models.endpoint')" min-width="220" show-overflow-tooltip><template #default="{ row }"><span class="model-endpoint">{{ row.baseUrl }}</span></template></el-table-column>
+        <el-table-column :label="$t('workbench.models.protocol')" min-width="150"><template #default="{ row }"><span class="protocol-caption">{{ protocolLabels[row.protocol] || row.protocol }}</span></template></el-table-column>
+        <el-table-column :label="$t('common.status')" width="95"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'" effect="light">{{ row.enabled ? '已启用' : '已禁用' }}</el-tag></template></el-table-column>
+        <el-table-column :label="$t('common.action')" width="175" fixed="right"><template #default="{ row }">
+          <el-button v-if="hasPermission('ai:model:invoke')" link type="primary" :disabled="!row.enabled" @click="test(row)">{{ $t('workbench.test') }}</el-button>
+          <el-button v-if="hasPermission('ai:model:write') && hasPermission('ai:model:update:api')" link type="primary" @click="edit(row)">{{ $t('common.edit') }}</el-button>
+          <el-button v-if="hasPermission('ai:model:write') && hasPermission('ai:model:delete:api')" link type="danger" @click="remove(row)">{{ $t('common.delete') }}</el-button>
         </template></el-table-column>
       </el-table>
-      <div class="table-maintenance"><p>API Key 加密存储，列表不会展示真实密钥。</p><el-button v-if="hasPermission('ai:secret:rotate')" link :loading="rotating" @click="rotateSecrets">轮换存储密文</el-button></div>
+      <div class="table-maintenance"><p>{{ $t('workbench.models.apiKeysAreEncryptedAtRestAnd') }}</p><el-button v-if="hasPermission('ai:secret:rotate')" link :loading="rotating" @click="rotateSecrets">{{ $t('workbench.models.rotateStoredCiphertext') }}</el-button></div>
     </section>
     <el-dialog v-model="visible" :title="form.id ? '编辑模型连接' : '新建模型连接'" width="min(820px,94vw)" class="agent-settings model-settings" :close-on-click-modal="false" destroy-on-close>
-      <div class="settings-overview compact-overview"><div><span class="overview-kicker">模型接入配置</span><h2>{{ form.name || '连接你的模型' }}</h2><p>填好连接信息即可使用，模型参数可按需调整。</p></div><el-tag type="info">{{ form.provider }}</el-tag></div>
+      <div class="settings-overview compact-overview"><div><span class="overview-kicker">{{ $t('workbench.models.modelConnectionSettings') }}</span><h2>{{ form.name || '连接你的模型' }}</h2><p>{{ $t('workbench.models.enterConnectionDetailsAndAdjustOptionalModel') }}</p></div><el-tag type="info">{{ form.provider }}</el-tag></div>
       <el-form ref="formRef" :model="form" label-position="top">
-        <div class="form-section-label"><span>01</span><div><h3>连接信息</h3><p>为连接起一个容易辨认的名称，并选择实际使用的协议。</p></div></div>
+        <div class="form-section-label"><span>01</span><div><h3>{{ $t('workbench.models.connectionDetails') }}</h3><p>{{ $t('workbench.models.chooseADescriptiveNameAndTheProtocol') }}</p></div></div>
         <div class="form-grid">
-          <el-form-item label="连接名称" prop="name" :rules="[{ required: true, whitespace: true, message: '请填写连接名称', trigger: 'blur' }]"><el-input v-model="form.name" maxlength="120" placeholder="例如：开发环境 · 主模型" /></el-form-item>
-          <el-form-item label="供应商" required><el-select v-model="form.provider" @change="providerChanged"><el-option v-for="provider in providers" :key="provider" :value="provider" :label="provider" /></el-select></el-form-item>
+          <el-form-item :label="$t('workbench.models.connectionName')" prop="name" :rules="[{ required: true, whitespace: true, message: '请填写连接名称', trigger: 'blur' }]"><el-input v-model="form.name" maxlength="120" :placeholder="$t('workbench.models.forExampleDevelopmentPrimaryModel')" /></el-form-item>
+          <el-form-item :label="$t('workbench.provider')" required><el-select v-model="form.provider" @change="providerChanged"><el-option v-for="provider in providers" :key="provider" :value="provider" :label="provider" /></el-select></el-form-item>
         </div>
-        <el-form-item label="接口协议" required><el-select v-model="form.protocol">
+        <el-form-item :label="$t('workbench.models.apiProtocol')" required><el-select v-model="form.protocol">
           <el-option v-if="form.provider === 'CLAUDE'" label="Anthropic" value="ANTHROPIC" /><el-option v-else-if="form.provider === 'GEMINI'" label="Gemini" value="GEMINI" />
-          <template v-else><el-option label="OpenAI Chat Completions / 兼容接口" value="OPENAI_CHAT" /><el-option v-if="form.provider === 'GPT'" label="OpenAI Responses" value="OPENAI_RESPONSES" /></template>
-        </el-select><p class="field-help">按服务提供方的接口协议选择；兼容接口也可以填写自己的代理地址。</p></el-form-item>
-        <el-form-item label="接入地址 · Base URL" prop="baseUrl" :rules="[{ required: true, message: '请填写接入地址', trigger: 'blur' }, { pattern: /^https?:\/\//, message: '请填写以 https:// 或 http:// 开头的地址', trigger: 'blur' }]"><el-input v-model="form.baseUrl" type="url" placeholder="选择供应商后自动填入，也可填写自定义地址" /><p class="field-help">选择供应商后自动填入官方地址，可修改为代理或其他地域地址；不要填写单次请求的完整接口地址。</p></el-form-item>
-        <div class="form-section-label"><span>02</span><div><h3>模型与凭据</h3><p>使用接入服务提供的模型标识和 API Key。</p></div></div>
+          <template v-else><el-option :label="$t('workbench.models.openaiChatCompletionsCompatibleEndpoint')" value="OPENAI_CHAT" /><el-option v-if="form.provider === 'GPT'" label="OpenAI Responses" value="OPENAI_RESPONSES" /></template>
+        </el-select><p class="field-help">{{ $t('workbench.models.chooseTheProviderSProtocolCompatibleEndpoints') }}</p></el-form-item>
+        <el-form-item :label="$t('workbench.models.endpointBaseURL')" prop="baseUrl" :rules="[{ required: true, message: '请填写接入地址', trigger: 'blur' }, { pattern: /^https?:\/\//, message: '请填写以 https:// 或 http:// 开头的地址', trigger: 'blur' }]"><el-input v-model="form.baseUrl" type="url" :placeholder="$t('workbench.models.filledFromProviderDefaultsOrEnterA')" /><p class="field-help">{{ $t('workbench.models.selectingAProviderFillsItsBaseURL') }}</p></el-form-item>
+        <div class="form-section-label"><span>02</span><div><h3>{{ $t('workbench.models.modelAndCredentials') }}</h3><p>{{ $t('workbench.models.useTheModelIDAndAPIKey') }}</p></div></div>
         <div class="form-grid">
-          <el-form-item label="模型名称" prop="model" :rules="[{ required: true, whitespace: true, message: '请填写实际模型名称', trigger: 'blur' }]"><el-input v-model="form.model" placeholder="填写服务提供方的实际模型名称" /><p class="field-help">这是请求中的模型标识，不是上方的连接名称。</p></el-form-item>
+          <el-form-item :label="$t('workbench.models.modelName')" prop="model" :rules="[{ required: true, whitespace: true, message: '请填写实际模型名称', trigger: 'blur' }]"><el-input v-model="form.model" :placeholder="$t('workbench.models.enterTheProviderSModelID')" /><p class="field-help">{{ $t('workbench.models.thisIDIdentifiesTheModelInAPI') }}</p></el-form-item>
           <el-form-item label="API Key" prop="apiKey" :rules="[{ required: true, message: '请填写 API Key', trigger: 'blur' }]"><el-input v-model="form.apiKey" type="password" show-password autocomplete="new-password" :placeholder="form.id ? '保留星号表示不修改' : '填写此连接使用的 API Key'" /><p class="field-help">{{ form.id ? '保留 ******** 表示继续使用原密钥；输入新值会替换。' : '保存后加密存储，后续编辑只显示脱敏占位符。' }}</p></el-form-item>
         </div>
-        <div class="setting-switch-row"><div><strong>启用连接</strong><p>启用后，智能体可以选择此连接作为运行模型。</p></div><el-switch v-model="form.enabled" aria-label="启用模型连接" /></div>
+        <div class="setting-switch-row"><div><strong>{{ $t('workbench.enableConnection') }}</strong><p>{{ $t('workbench.models.enableThisConnectionToMakeItAvailable') }}</p></div><el-switch v-model="form.enabled" :aria-label="$t('workbench.models.enableModelConnection')" /></div>
         <el-collapse v-model="advanced" class="advanced-settings">
-          <el-collapse-item title="默认模型参数 · 可选" name="generation">
-            <p class="field-help advanced-intro">智能体默认继承这里的参数，也可以在智能体设置中单独覆盖。思考能力取决于实际模型，不保证返回思考过程。</p>
+          <el-collapse-item :title="$t('workbench.models.defaultModelParametersOptional')" name="generation">
+            <p class="field-help advanced-intro">{{ $t('workbench.models.agentsInheritTheseValuesAndCanOverride') }}</p>
             <div class="form-grid">
-              <el-form-item label="上下文窗口"><el-input-number v-model="form.contextWindow" :min="1024" :step="1024" /><p class="field-help">填写模型实际支持的上下文 Token 数。</p></el-form-item>
-              <el-form-item label="最大输出 Token"><el-input-number v-model="form.generation.maxTokens" :min="1" :max="1048576" /></el-form-item>
-              <el-form-item label="温度"><el-input-number :model-value="form.generation.temperature" :min="0" :max="2" :step="0.1" placeholder="模型默认值" @change="form.generation.temperature = $event" /></el-form-item>
-              <el-form-item label="思考模式"><el-switch v-model="form.generation.thinking" aria-label="默认开启思考模式" /></el-form-item>
-              <el-form-item label="思考强度"><el-select v-model="form.generation.reasoningEffort" clearable placeholder="模型默认值"><el-option v-for="effort in ['low', 'medium', 'high']" :key="effort" :label="effort" :value="effort" /></el-select></el-form-item>
-              <el-form-item label="思考预算"><el-input-number :model-value="form.generation.thinkingBudget" :min="1024" :step="1024" placeholder="可选" @change="form.generation.thinkingBudget = $event" /></el-form-item>
+              <el-form-item :label="$t('workbench.models.contextWindow')"><el-input-number v-model="form.contextWindow" :min="1024" :step="1024" /><p class="field-help">{{ $t('workbench.models.enterTheContextLengthSupportedByThe') }}</p></el-form-item>
+              <el-form-item :label="$t('workbench.maximumOutputTokens')"><el-input-number v-model="form.generation.maxTokens" :min="1" :max="1048576" /></el-form-item>
+              <el-form-item :label="$t('workbench.temperature')"><el-input-number :model-value="form.generation.temperature" :min="0" :max="2" :step="0.1" :placeholder="$t('workbench.modelDefault')" @change="form.generation.temperature = $event" /></el-form-item>
+              <el-form-item :label="$t('workbench.thinkingMode')"><el-switch v-model="form.generation.thinking" :aria-label="$t('workbench.models.enableReasoningByDefault')" /></el-form-item>
+              <el-form-item :label="$t('workbench.reasoningEffort')"><el-select v-model="form.generation.reasoningEffort" clearable :placeholder="$t('workbench.modelDefault')"><el-option v-for="effort in ['low', 'medium', 'high']" :key="effort" :label="effort" :value="effort" /></el-select></el-form-item>
+              <el-form-item :label="$t('workbench.thinkingBudget')"><el-input-number :model-value="form.generation.thinkingBudget" :min="1024" :step="1024" :placeholder="$t('workbench.optional')" @change="form.generation.thinkingBudget = $event" /></el-form-item>
             </div>
           </el-collapse-item>
-          <el-collapse-item title="供应商扩展参数 · 高级" name="extra">
-            <p class="field-help advanced-intro">仅在接入服务明确要求时填写，通常保留空对象即可。</p>
-            <el-form-item label="扩展参数 JSON"><JsonField :model-value="form.generation.extra || {}" label="供应商扩展参数" :rows="5" @update:model-value="form.generation.extra = $event" @valid="jsonValid = $event" /></el-form-item>
+          <el-collapse-item :title="$t('workbench.models.providerParametersAdvanced')" name="extra">
+            <p class="field-help advanced-intro">{{ $t('workbench.models.enterProviderSpecificOptionsOnlyWhenRequired') }}</p>
+            <el-form-item :label="$t('workbench.models.extraParametersJSON')"><JsonField :model-value="form.generation.extra || {}" :label="$t('workbench.models.additionalProviderParameters')" :rows="5" @update:model-value="form.generation.extra = $event" @valid="jsonValid = $event" /></el-form-item>
           </el-collapse-item>
         </el-collapse>
       </el-form>
-      <template #footer><div class="settings-footer"><div class="footer-state"><strong>保存连接后可进行测试</strong><span>已有智能体需重新发布才会使用修改后的配置</span></div><span class="spacer" /><el-button @click="visible = false">取消</el-button><el-button type="primary" :loading="saving" :disabled="!jsonValid" @click="save">保存连接</el-button></div></template>
+      <template #footer><div class="settings-footer"><div class="footer-state"><strong>{{ $t('workbench.models.saveTheConnectionToTestIt') }}</strong><span>{{ $t('workbench.models.republishExistingAgentsToApplyConnectionChanges') }}</span></div><span class="spacer" /><el-button @click="visible = false">{{ $t('common.cancel') }}</el-button><el-button type="primary" :loading="saving" :disabled="!jsonValid" @click="save">{{ $t('workbench.models.saveConnection') }}</el-button></div></template>
     </el-dialog>
     <el-dialog v-model="testVisible" :title="`测试连接 · ${selected?.name || ''}`" width="min(760px,94vw)" class="agent-settings" :close-on-click-modal="!testing">
       <div class="test-context"><el-tag type="info">{{ selected?.provider }}</el-tag><span>{{ selected?.model }}</span></div>
-      <p class="field-help">这会发起一次真实模型调用。测试只使用当前连接，不装配智能体工具。</p>
-      <el-form label-position="top"><el-form-item label="测试输入"><el-input v-model="input" type="textarea" :rows="4" :disabled="testing" placeholder="输入一段简单的问题，检查接入配置是否可用。" /></el-form-item></el-form>
+      <p class="field-help">{{ $t('workbench.models.thisSendsARealModelRequestUsing') }}</p>
+      <el-form label-position="top"><el-form-item :label="$t('workbench.models.testInput')"><el-input v-model="input" type="textarea" :rows="4" :disabled="testing" :placeholder="$t('workbench.models.askAShortQuestionToCheckThe')" /></el-form-item></el-form>
       <el-button type="primary" :loading="testing" :disabled="!input.trim()" @click="invoke">{{ testing ? '模型响应中' : '发送测试请求' }}</el-button>
-      <p v-if="testing" role="status" class="field-help">正在等待模型返回，请保持窗口开启。</p>
+      <p v-if="testing" role="status" class="field-help">{{ $t('workbench.models.waitingForTheModelKeepThisWindow') }}</p>
       <pre v-if="output" class="agent-output">{{ output }}</pre>
     </el-dialog>
   </main>

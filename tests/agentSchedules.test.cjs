@@ -16,7 +16,7 @@ function panel(api = {}) {
       if (name === 'vue') return { ...vue, onBeforeUnmount: fn => unmount.push(fn) }
       if (name === '@element-plus/icons-vue') return {}
       if (name === 'element-plus') return { ElMessage: { success() {} }, ElMessageBox: { confirm: async () => {} } }
-      if (name === '@/api/agentConsole') return { agentConsole: { schedules: async () => [], ...api } }
+      if (name === '@/api/agentConsole') return { agentConsole: { getSchedules: async () => [], ...api } }
       if (name === '@/utils/permission') return { hasPermission: () => true }
       throw Error(name)
     },
@@ -68,8 +68,8 @@ test('editing sends only request fields and keeps published cron semantics', asy
 test('late task and history responses cannot overwrite newer selections', async () => {
   let finishOld, finishTasks, loads = 0
   const { s } = panel({
-    schedules: async () => ++loads === 1 ? new Promise(resolve => finishTasks = resolve) : [{ id: 2 }],
-    scheduleExecutions: async id => id === 1 ? new Promise(resolve => finishOld = resolve) : [{ id: 'new' }],
+    getSchedules: async () => ++loads === 1 ? new Promise(resolve => finishTasks = resolve) : [{ id: 2 }],
+    getScheduleExecutions: async id => id === 1 ? new Promise(resolve => finishOld = resolve) : [{ id: 'new' }],
   })
   const oldLoad = s.load(); await s.load(); finishTasks([{ id: 1 }]); await oldLoad
   assert.equal(s.tasks.value[0].id, 2)
@@ -79,7 +79,7 @@ test('late task and history responses cannot overwrite newer selections', async 
 
 test('unmounted panel ignores pending results', async () => {
   let finish
-  const { s, unmount } = panel({ schedules: async () => new Promise(resolve => finish = resolve) })
+  const { s, unmount } = panel({ getSchedules: async () => new Promise(resolve => finish = resolve) })
   const pending = s.load(); unmount(); finish([{ id: 1 }]); await pending
   assert.equal(s.tasks.value.length, 0)
 })
@@ -87,7 +87,7 @@ test('unmounted panel ignores pending results', async () => {
 
 test('cancel targets the linked run and refreshes that schedule history', async () => {
   let cancelled, reloaded
-  const { s } = panel({ cancelRun: async id => cancelled = id, scheduleExecutions: async id => { reloaded = id; return [] } })
+  const { s } = panel({ cancelRun: async id => cancelled = id, getScheduleExecutions: async id => { reloaded = id; return [] } })
   s.historyTask.value = { id: 12 }
   await s.stop({ id: 'occurrence', runId: 'root-run' })
   assert.equal(cancelled, 'root-run'); assert.equal(reloaded, 12)

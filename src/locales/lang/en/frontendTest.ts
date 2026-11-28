@@ -1,4 +1,5 @@
 export default {
+  exampleSetup: 'Try this CRUD example in mock mode. Set VITE_STUDENT_EXAMPLE_API after connecting your student API.',
   pageTitle: 'Student management example',
   pageDescription: 'Code generation example. Try it in Mock mode, or provide /api/v1/student on your backend.',
   addStudent: 'Add Student',

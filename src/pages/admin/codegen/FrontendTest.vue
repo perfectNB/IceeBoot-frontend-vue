@@ -1,5 +1,6 @@
 <template>
-  <div class="student-management admin-page">
+  <el-result v-if="!exampleEnabled" icon="info" :title="t('frontendTest.pageTitle')" :sub-title="t('frontendTest.exampleSetup')" />
+  <div v-else class="student-management admin-page">
     <AdminPageHeader :title="t('frontendTest.pageTitle')" :description="t('frontendTest.pageDescription')">
       <el-button type="primary" :icon="Plus" @click="handleCreate">
         {{ t('frontendTest.addStudent') }}
@@ -163,6 +164,7 @@
 
 <script setup lang="ts">
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
+import { isMockEnabled } from '@/config/mock'
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -330,6 +332,7 @@ const handleSubmit = async () => {
 
 // 批量删除
 const handleBatchDelete = async () => {
+  const ids = selectedRows.value.map(item => item.id)
   if (selectedRows.value.length === 0) {
     ElMessage.warning(t('frontendTest.selectDataWarning'))
     return
@@ -337,7 +340,7 @@ const handleBatchDelete = async () => {
 
   try {
     await ElMessageBox.confirm(
-      t('frontendTest.batchDeleteMessage', { count: selectedRows.value.length }),
+      t('frontendTest.batchDeleteMessage', { count: ids.length }),
       t('frontendTest.batchDeleteConfirm'),
       {
         confirmButtonText: t('frontendTest.confirm'),
@@ -347,7 +350,7 @@ const handleBatchDelete = async () => {
     )
 
     // 批量删除
-    await deleteStudents(selectedRows.value.map(item => item.id))
+    await deleteStudents(ids)
 
     ElMessage.success(t('frontendTest.batchDeleteSuccess'))
     await loadData()
@@ -403,8 +406,9 @@ const handleCurrentChange = (page: number) => {
 }
 
 // 组件挂载
+const exampleEnabled = isMockEnabled() || import.meta.env.VITE_STUDENT_EXAMPLE_API === 'true'
 onMounted(() => {
-  loadData()
+  if (exampleEnabled) loadData()
 })
 </script>
 

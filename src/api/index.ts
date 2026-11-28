@@ -98,6 +98,8 @@ export {
   updateSmsKeyStatus,
   updateSMSKeyStatus,
   sendSms,
+  getSmsStatus,
+  getSmsBalance,
   querySmsStatus,
   querySmsBalance
 } from './sms'
@@ -111,6 +113,7 @@ export {
   deleteEmailKey,
   updateEmailKeyStatus,
   sendEmail,
+  getEmailStatus,
   queryEmailStatus
 } from './email'
 

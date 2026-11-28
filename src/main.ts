@@ -3,7 +3,6 @@ import { createPinia } from 'pinia'
 
 // Element Plus - 优化加载
 import ElementPlus from 'element-plus'
-import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 // 主题样式在首屏前加载，避免深色页面混入亮色组件。
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
@@ -31,7 +30,6 @@ import { initPerformanceMonitoring } from './utils/performance'
 // SEO初始化
 import { initSEO } from './utils/seo'
 import { setupPWA } from './pwa'
-import { setupVersionGuard } from './versionGuard'
 
 const app = createApp(App)
 
@@ -50,12 +48,6 @@ if (import.meta.env.PROD) {
   setupPWA()
 }
 
-setupVersionGuard()
-
-// 注册 Element Plus 图标
-for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
-  app.component(key, component)
-}
 
 // 使用插件
 app.use(createPinia())

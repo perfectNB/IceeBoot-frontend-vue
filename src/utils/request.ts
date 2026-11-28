@@ -90,7 +90,7 @@ const refreshTokens = async (): Promise<LoginResponse | null> => {
   const userStore = useUserStore()
   const version = userStore.sessionVersion
   const assertCurrent = () => {
-    if (version !== userStore.sessionVersion) throw new Error(t('request.loginExpiredShort'))
+    if (version !== userStore.sessionVersion || userStore.sameIdentity?.() === false) throw new Error(t('request.loginExpiredShort'))
   }
   const currentRefreshToken = userStore.getRefreshToken()
   if (!currentRefreshToken) {
@@ -205,8 +205,13 @@ service.interceptors.response.use(
       throw new Error(t('request.loginExpiredShort'))
     }
     if (response.config.responseType === 'blob' && response.data instanceof Blob) {
-      if (!String(response.headers['content-type'] || '').includes('json')) return response
-      response.data = JSON.parse(await response.data.text()) as ApiResponse<unknown>
+      if (/^attachment\b/i.test(String(response.headers['content-disposition'] || '')) || !String(response.headers['content-type'] || '').includes('json')) return response
+      // Object storage can serve a JSON document without exposing Content-Disposition.
+      let payload: ApiResponse<unknown> | null
+      try { payload = JSON.parse(await response.data.text()) } catch { return response }
+      if (!payload || typeof payload !== 'object' || !(payload.success === false ||
+        (typeof payload.code === 'number' && payload.code !== 0 && payload.code !== 200 && typeof payload.message === 'string'))) return response
+      response.data = payload
     }
     response.data = normalizeApiResponse(response.data) as ApiResponse<unknown>
     const { data } = response
@@ -344,7 +349,7 @@ export const request = {
     if (expires && expires - Date.now() <= refreshThresholdMs && !(await ensureFreshToken())) {
       throw new Error(t('request.loginExpiredShort'))
     }
-    if (version !== userStore.sessionVersion) throw new Error(t('request.loginExpiredShort'))
+    if (version !== userStore.sessionVersion || userStore.sameIdentity?.() === false) throw new Error(t('request.loginExpiredShort'))
     const token = userStore.getToken()
     const controller = new AbortController()
     let idle: ReturnType<typeof setTimeout> | undefined
@@ -370,7 +375,7 @@ export const request = {
         throw new Error(payload?.message || (response.status === 403 ? t('request.forbidden') : '无法建立流式连接'))
       }
       await readEventStream<T>(response.body, event => {
-        if (version !== userStore.sessionVersion) throw new Error(t('request.loginExpiredShort'))
+        if (version !== userStore.sessionVersion || userStore.sameIdentity?.() === false) throw new Error(t('request.loginExpiredShort'))
         resetDeadline()
         onEvent(event)
       })

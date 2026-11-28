@@ -1,4 +1,5 @@
 export default {
+  exampleSetup: '此 CRUD 示例可在 Mock 模式体验。接入自己的学生接口后，可通过 VITE_STUDENT_EXAMPLE_API 启用。',
   pageTitle: '学生管理示例',
   pageDescription: '代码生成示例。Mock 模式可直接体验，连接真实服务时请先实现 /api/v1/student。',
   addStudent: '新增学生',

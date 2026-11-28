@@ -48,7 +48,8 @@ function editThenCreate(source, probe, entity, apiPath) {
     ['create' + entity]: async data => requests.push(['POST', { ...data }]),
     ['update' + entity]: async (id, data) => requests.push(['PUT', id, { ...data }]),
   }
-  const page = load(source + '\nexport const probe = ' + probe, {
+  const page = load(source.replace("import.meta.env.VITE_STUDENT_EXAMPLE_API", "'false'") + '\nexport const probe = ' + probe, {
+    '@/config/mock': { isMockEnabled: () => true },
     vue: { ...vue, onMounted() {} }, 'element-plus': { ElMessage: { success() {} } },
     'vue-i18n': { useI18n: () => ({ t: key => key }) }, '@element-plus/icons-vue': {}, [apiPath]: api,
   }).probe
@@ -144,4 +145,18 @@ test('student and generated CRUD enforce the writable payload at the HTTP bounda
     await api['update' + entity](2, row)
     assert.deepEqual(calls, [['POST', route, values], ['PUT', route, { ...values, id: 2 }]])
   }
+})
+
+test('generated writes accept keyword field names and preserve string primary keys', async () => {
+  const calls = []
+  const api = load(generateApiCode(config, [{ ...fields[0], canAddEdit: true, englishName: 'default' }], ['create', 'delete']), {
+    '@/utils/request': { request: {
+      post: async (_url, data) => calls.push(JSON.stringify(data)),
+      delete: async (_url, _params, options) => calls.push(JSON.stringify(options.data)),
+    } },
+    '@/config/mock': { isMockEnabled: () => false }, '@/mock/services/inspection': {},
+  })
+  await api.createInspection({ default: 0 })
+  await api.deleteInspections(['90071992547409931', 'order-a'])
+  assert.deepEqual(calls, ['{"default":0}', '["90071992547409931","order-a"]'])
 })

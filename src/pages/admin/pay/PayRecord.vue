@@ -124,7 +124,7 @@
                 {{ t('payRecord.detailButton') }}
               </el-button>
               <el-button v-if="row.payStatus === 2 && ['PENDING','FAILED'].includes(row.businessStatus) && hasPermission('pay:record:retry-business:api')"
-                link type="primary" :loading="retrying === row.id" @click="retry(row)">重试发放权益</el-button>
+                link type="primary" :disabled="retrying != null" :loading="retrying === row.id" @click="retry(row)">重试发放权益</el-button>
             </div>
           </template>
         </el-table-column>
@@ -346,9 +346,13 @@ const handleReset = () => {
 }
 
 // 查看详情
+let detailRequest = 0
 const handleView = async (row: PayRecordVO) => {
+  const request = ++detailRequest
   try {
-    currentRecord.value = await getPayRecordDetail(row.id)
+    const record = await getPayRecordDetail(row.id)
+    if (request !== detailRequest) return
+    currentRecord.value = record
     detailDialogVisible.value = true
   } catch (error) {
     console.error('获取支付记录详情失败:', error)
@@ -360,12 +364,17 @@ const businessStates: Record<string, string> = { PENDING: '待发放', PROCESSIN
 const businessLabel = (value?: string) => businessStates[value || ''] || '未记录'
 
 async function retry(row: PayRecordVO) {
+  if (retrying.value != null) return
+  const request = detailRequest
   retrying.value = row.id
   try {
     if (await retryPaymentBusiness(row.id)) ElMessage.success('权益已发放')
     else ElMessage.warning('权益尚未发放，请查看订单详情')
     await loadRecords()
-    if (detailDialogVisible.value) currentRecord.value = await getPayRecordDetail(row.id)
+    if (detailDialogVisible.value && request === detailRequest && currentRecord.value?.id === row.id) {
+      const record = await getPayRecordDetail(row.id)
+      if (request === detailRequest && detailDialogVisible.value) currentRecord.value = record
+    }
   } catch {
     ElMessage.error('重试失败，请刷新订单确认状态')
   } finally {

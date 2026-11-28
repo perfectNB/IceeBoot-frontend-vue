@@ -4,7 +4,7 @@ export function generateTypesCode(config: ConfigForm, fields: FieldConfig[]): st
   const entity = config.fileName
   const declare = (field: FieldConfig) => `  ${field.englishName}${field.required ? '' : '?'}: ${fieldType(field)}`
   return `export interface ${entity} {
-  id: number
+  id: string | number
 ${fields.map(declare).join('\n')}
   createTime: string
   updateTime: string

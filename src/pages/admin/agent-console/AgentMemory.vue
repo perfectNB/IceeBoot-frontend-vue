@@ -35,30 +35,30 @@ onBeforeUnmount(() => { alive = false; generation++ })
 
 <template>
   <main class="agent-console general-profiles admin-page">
-    <AdminPageHeader title="通用画像" description="统一配置提取规则，按用户管理画像内容。每位用户的记忆独立保存。" />
+    <AdminPageHeader :title="$t('workbench.profiles.generalProfiles')" :description="$t('workbench.profiles.setSharedExtractionRulesAndManageEach')" />
     <section class="profiles-workspace">
       <el-tabs v-model="tab" class="profiles-tabs">
-        <el-tab-pane v-if="canList" label="用户画像" name="profiles" />
-        <el-tab-pane v-if="canPolicy" label="统一画像策略" name="policy" />
+        <el-tab-pane v-if="canList" :label="$t('workbench.profiles.userProfile')" name="profiles" />
+        <el-tab-pane v-if="canPolicy" :label="$t('workbench.profiles.generalProfilePolicy')" name="policy" />
       </el-tabs>
       <div v-show="tab === 'profiles' && canList" class="profiles-layout">
         <aside class="users-panel">
-          <div class="users-heading"><h2>全部用户 <span>{{ total }}</span></h2><el-button link type="primary" :loading="loading" @click="load">刷新</el-button></div>
-          <el-input v-model="keyword" placeholder="搜索账号或昵称" aria-label="搜索画像用户" clearable :prefix-icon="Search" maxlength="100" @keyup.enter="search" @clear="search"><template #append><el-button :icon="Search" aria-label="搜索" @click="search" /></template></el-input>
+          <div class="users-heading"><h2>{{ $t('workbench.allUsers') }} <span>{{ total }}</span></h2><el-button link type="primary" :loading="loading" @click="load">{{ $t('common.refresh') }}</el-button></div>
+          <el-input v-model="keyword" :placeholder="$t('workbench.profiles.searchByAccountOrNickname')" :aria-label="$t('workbench.profiles.searchProfileUsers')" clearable :prefix-icon="Search" maxlength="100" @keyup.enter="search" @clear="search"><template #append><el-button :icon="Search" :aria-label="$t('workbench.search')" @click="search" /></template></el-input>
           <p v-if="error" class="load-error" role="alert">{{ error }}</p>
-          <div v-loading="loading" class="users-list" aria-label="画像用户列表">
-            <button v-for="user in users" :key="user.userId" type="button" class="user-row" :aria-pressed="selected?.userId === user.userId" @click="selected = user"><span class="user-avatar">{{ (user.nickname || user.username).slice(0, 1) }}</span><span class="user-label"><strong>{{ user.nickname || user.username }}</strong><span>{{ user.username }}</span></span><el-tag v-if="user.status !== 'active'" type="info" size="small">已停用</el-tag></button>
-            <el-empty v-if="!users.length && !loading" description="没有匹配的用户" :image-size="70" />
+          <div v-loading="loading" class="users-list" :aria-label="$t('workbench.profiles.profileUsers')">
+            <button v-for="user in users" :key="user.userId" type="button" class="user-row" :aria-pressed="selected?.userId === user.userId" @click="selected = user"><span class="user-avatar">{{ (user.nickname || user.username).slice(0, 1) }}</span><span class="user-label"><strong>{{ user.nickname || user.username }}</strong><span>{{ user.username }}</span></span><el-tag v-if="user.status !== 'active'" type="info" size="small">{{ $t('workbench.disabled') }}</el-tag></button>
+            <el-empty v-if="!users.length && !loading" :description="$t('workbench.profiles.noMatchingUsers')" :image-size="70" />
           </div>
           <el-pagination small layout="prev, pager, next" :total="total" :page-size="20" :pager-count="5" :current-page="page" @current-change="changePage" />
         </aside>
         <section class="profile-detail">
-          <template v-if="selected"><header class="profile-owner"><div><h2>{{ selectedName }} 的通用画像</h2><p>账号 {{ selected.username }} · 用户 ID {{ selected.userId }}</p></div><el-tag effect="plain">按用户隔离</el-tag></header><MemoryProfile v-if="hasPermission('ai:memory:user-read:api')" :key="selected.userId" scope="USER" :agent="0" :user-id="selected.userId" /><el-empty v-else description="当前账号没有查看用户画像内容的权限" /></template>
-          <el-empty v-else description="从左侧选择一位用户，查看其通用画像" :image-size="110" />
+          <template v-if="selected"><header class="profile-owner"><div><h2>{{ selectedName }} {{ $t('workbench.profiles.generalProfile') }}</h2><p>{{ $t('workbench.profiles.account') }} {{ selected.username }} {{ $t('workbench.profiles.userID') }} {{ selected.userId }}</p></div><el-tag effect="plain">{{ $t('workbench.profiles.privateToEachUser') }}</el-tag></header><MemoryProfile v-if="hasPermission('ai:memory:user-read:api')" :key="selected.userId" scope="USER" :agent="0" :user-id="selected.userId" /><el-empty v-else :description="$t('workbench.profiles.yourAccountCannotViewProfileContents')" /></template>
+          <el-empty v-else :description="$t('workbench.profiles.selectAUserToSeeTheirGeneral')" :image-size="110" />
         </section>
       </div>
-      <section v-if="policyOpened && canPolicy" v-show="tab === 'policy'" class="platform-policy"><div class="platform-policy-heading"><h2>所有用户共用的提取规则</h2><p>字段定义和提取规则统一配置；画像内容仍按用户分别保存，不会共享给其他用户。</p></div><MemoryPolicyEditor scope="USER" :agent="0" /></section>
-      <el-empty v-if="!canList && !canPolicy" description="当前账号没有通用画像管理权限" />
+      <section v-if="policyOpened && canPolicy" v-show="tab === 'policy'" class="platform-policy"><div class="platform-policy-heading"><h2>{{ $t('workbench.profiles.extractionRulesForAllUsers') }}</h2><p>{{ $t('workbench.profiles.fieldDefinitionsAndExtractionRulesApplyTo') }}</p></div><MemoryPolicyEditor scope="USER" :agent="0" /></section>
+      <el-empty v-if="!canList && !canPolicy" :description="$t('workbench.profiles.yourAccountCannotManageGeneralProfiles')" />
     </section>
   </main>
 </template>

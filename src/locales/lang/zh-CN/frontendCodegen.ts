@@ -56,6 +56,7 @@ export default {
   importJsonPlaceholder: '请输入JSON格式的字段配置',
   cancel: '取消',
   import: '导入',
+  invalidOperations: '请至少选择一种操作。编辑、删除和详情需要同时生成列表。',
   invalidFields: '文件名须为英文字母开头的字母或数字；字段名须为唯一的英文标识符，且不能使用 id、时间或分页等内置字段。',
   fileNameRequired: '请输入文件名',
   fieldRequired: '请至少添加一个字段',

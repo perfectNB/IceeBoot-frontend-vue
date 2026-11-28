@@ -11,13 +11,13 @@
         v-model="search"
         class="catalog-search"
         :prefix-icon="Search"
-        aria-label="搜索流程名称"
-        placeholder="搜索流程名称"
+        :aria-label="$t('workbench.searchWorkflowNames')"
+        :placeholder="$t('workbench.searchWorkflowNames')"
         clearable
         @input="scheduleSearch"
         @keyup.enter="searchNow"
       />
-      <el-button v-else :icon="Refresh" @click="load">刷新</el-button>
+      <el-button v-else :icon="Refresh" @click="load">{{ $t('common.refresh') }}</el-button>
     </AdminPageHeader>
     <div class="approval-panel">
       <form v-if="!diagram" class="definition-filters" role="search" @submit.prevent="searchNow">
@@ -25,17 +25,17 @@
           v-model="search"
           clearable
           :prefix-icon="Search"
-          aria-label="流程名称"
-          placeholder="搜索流程名称"
+          :aria-label="$t('workbench.workflowName')"
+          :placeholder="$t('workbench.searchWorkflowNames')"
           @clear="searchNow"
         />
-        <el-select v-model="filterStatus" aria-label="流程状态" @change="searchNow">
-          <el-option label="全部状态" value="all" />
-          <el-option v-if="manageDrafts" label="草稿" value="draft" />
-          <el-option label="已发布" value="published" />
-          <el-option label="已停用" value="stopped" />
+        <el-select v-model="filterStatus" :aria-label="$t('workbench.approval.workflowStatus')" @change="searchNow">
+          <el-option :label="$t('workbench.allStatuses')" value="all" />
+          <el-option v-if="manageDrafts" :label="$t('workbench.approval.draft')" value="draft" />
+          <el-option :label="$t('workbench.approval.published')" value="published" />
+          <el-option :label="$t('workbench.disabled')" value="stopped" />
         </el-select>
-        <el-button type="primary" native-type="submit">查询</el-button>
+        <el-button type="primary" native-type="submit">{{ $t('workbench.search') }}</el-button>
       </form>
       <el-empty
         v-if="!rows.length"
@@ -54,22 +54,22 @@
           <el-tag :type="row.stopped ? 'info' : row.version ? 'success' : 'warning'" effect="light">
             {{ row.stopped ? '已停用 · v' + row.version : row.version ? '已发布 v' + row.version : '草稿' }}
           </el-tag>
-          <el-tag v-if="row.changed" type="warning" effect="plain">有未发布修改</el-tag>
+          <el-tag v-if="row.changed" type="warning" effect="plain">{{ $t('workbench.approval.unpublishedChanges') }}</el-tag>
         </div>
         <div class="row-actions">
           <template v-if="!diagram">
             <el-button
               v-if="row.version && (manageDrafts || can('published'))"
               @click="openTemplate(row, 'published')"
-              >查看流程</el-button
+              >{{ $t('workbench.approval.viewWorkflow') }}</el-button
             >
             <el-button
               v-if="manageDrafts && (!row.version || row.changed)"
               @click="openTemplate(row, 'draft')"
-              >预览草稿</el-button
+              >{{ $t('workbench.approval.previewDraft') }}</el-button
             >
             <el-button v-if="manageDrafts && can('save')" :icon="EditPen" @click="openTemplate(row, 'edit')"
-              >修改流程</el-button
+              >{{ $t('workbench.approval.editWorkflow') }}</el-button
             >
           </template>
           <el-button
@@ -77,12 +77,12 @@
             type="primary"
             :icon="Position"
             @click="openTemplate(row, 'start')"
-            >发起审批</el-button
+            >{{ $t('workbench.requestApproval') }}</el-button
           >
         </div>
       </article>
       <footer class="catalog-footer">
-        <span>共 {{ total }} 个流程</span>
+        <span>{{ $t('workbench.approval.totalOf') }} {{ total }} {{ $t('workbench.approval.workflows') }}</span>
         <el-pagination
           :current-page="page"
           :page-size="size"
@@ -99,7 +99,7 @@
     <el-dialog
       :model-value="!!application"
       @close="application = undefined"
-      title="发起审批"
+      :title="$t('workbench.requestApproval')"
       width="min(540px,94vw)"
       destroy-on-close
       :close-on-click-modal="false"
@@ -119,8 +119,8 @@
         </p>
       </template>
       <template #footer
-        ><el-button @click="application = undefined">取消</el-button
-        ><el-button type="primary" :loading="busy" @click="submit">提交申请</el-button></template
+        ><el-button @click="application = undefined">{{ $t('common.cancel') }}</el-button
+        ><el-button type="primary" :loading="busy" @click="submit">{{ $t('workbench.submitRequest') }}</el-button></template
       >
     </el-dialog>
     <ApprovalPreview

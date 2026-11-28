@@ -12,7 +12,7 @@ function load(file, imports = {}, extra = {}) {
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   })
-  const context = { exports: {}, require: name => {
+  const context = { URL, exports: {}, require: name => {
     assert.ok(name in imports, 'Unexpected import: ' + name)
     return imports[name]
   }, console: {warn() {}}, ...extra }

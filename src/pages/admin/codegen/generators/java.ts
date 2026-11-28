@@ -25,7 +25,7 @@ export function validJavaConfig(config: JavaConfig, fields: JavaField[]) {
   return validName(config.moduleName) && config.packageName.split('.').every(validName)
     && (!config.tableName || identifier.test(config.tableName)) && fields.length > 0
     && fields.every(f => validName(f.fieldName)) && fields.filter(f => f.primaryKey).length <= 1
-    && new Set(fields.map(f => f.fieldName)).size === fields.length
+    && new Set(fields.map(f => cap(f.fieldName))).size === fields.length
 }
 
 function cap(value: string) { return value[0].toUpperCase() + value.slice(1) }

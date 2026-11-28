@@ -7,14 +7,14 @@ export function generateMockServiceCode(configForm: ConfigForm, fields: FieldCon
  * Mock${entityName}服务
  */
 
-import type { ${entityName}, ${entityName}CreateData, PageParams, PageResult } from '@/types'
+import type { ${entityName}, ${entityName}CreateData, PageResult } from '@/types'
 import { mock${entityName}s } from '../data/${entityName.toLowerCase()}'
 import { mockLog, mockDelay } from '@/config/mock'
 
 export class Mock${entityName}Service {
 
   // 获取${entityName}列表
-  static async get${entityName}List(params: PageParams): Promise<PageResult<${entityName}>> {
+  static async get${entityName}List(params: Record<string, string | number | boolean | undefined> & { pageNum?: number; pageSize?: number }): Promise<PageResult<${entityName}>> {
     await mockDelay()
     mockLog('获取${entityName}列表', params)
 
@@ -26,7 +26,7 @@ export class Mock${entityName}Service {
       return value == null || value === '' || String(row[key] ?? '').toLowerCase().includes(String(value).toLowerCase())
     }))
     if (params.keyword && searchable.length) {
-      const term = params.keyword.toLowerCase()
+      const term = String(params.keyword).toLowerCase()
       filteredList = filteredList.filter(row => searchable.some(key => String(row[key] ?? '').toLowerCase().includes(term)))
     }
 
@@ -60,11 +60,11 @@ export class Mock${entityName}Service {
   }
 
   // 根据ID获取${entityName}
-  static async get${entityName}ById(id: number): Promise<${entityName}> {
+  static async get${entityName}ById(id: string | number): Promise<${entityName}> {
     await mockDelay()
     mockLog('根据ID获取${entityName}', { id })
 
-    const item = mock${entityName}s.find(r => r.id === id)
+    const item = mock${entityName}s.find(r => String(r.id) === String(id))
     if (!item) {
       throw new Error('${entityName}不存在')
     }
@@ -78,7 +78,7 @@ export class Mock${entityName}Service {
     mockLog('创建${entityName}', data)
 
     const newItem: ${entityName} = {
-      id: Math.max(0, ...mock${entityName}s.map(r => Number(r.id))) + 1,
+      id: Math.max(0, ...mock${entityName}s.map(r => Number(r.id)).filter(Number.isSafeInteger)) + 1,
 ${fields.map(field => {
         const value = fieldDefault(field, true)
         return `      ${field.englishName}: ${field.canAddEdit ? `data.${field.englishName} ?? ${value}` : value}`
@@ -92,11 +92,11 @@ ${fields.map(field => {
   }
 
   // 更新${entityName}
-  static async update${entityName}(id: number, data: ${entityName}CreateData): Promise<${entityName}> {
+  static async update${entityName}(id: string | number, data: ${entityName}CreateData): Promise<${entityName}> {
     await mockDelay()
     mockLog('更新${entityName}', { id, data })
 
-    const index = mock${entityName}s.findIndex(r => r.id === id)
+    const index = mock${entityName}s.findIndex(r => String(r.id) === String(id))
     if (index === -1) {
       throw new Error('${entityName}不存在')
     }
@@ -113,12 +113,12 @@ ${fields.map(field => {
   }
 
   // 删除${entityName}（批量删除）
-  static async delete${entityName}s(ids: number[]): Promise<boolean> {
+  static async delete${entityName}s(ids: (string | number)[]): Promise<boolean> {
     await mockDelay()
     mockLog('批量删除${entityName}', { ids })
 
     ids.forEach(id => {
-      const index = mock${entityName}s.findIndex(r => r.id === id)
+      const index = mock${entityName}s.findIndex(r => String(r.id) === String(id))
       if (index !== -1) {
         mock${entityName}s.splice(index, 1)
       }
@@ -127,11 +127,11 @@ ${fields.map(field => {
   }
 
   // 删除单个${entityName}（兼容性保留）
-  static async delete${entityName}(id: number): Promise<boolean> {
+  static async delete${entityName}(id: string | number): Promise<boolean> {
     await mockDelay()
     mockLog('删除${entityName}', { id })
 
-    const index = mock${entityName}s.findIndex(r => r.id === id)
+    const index = mock${entityName}s.findIndex(r => String(r.id) === String(id))
     if (index === -1) {
       throw new Error('${entityName}不存在')
     }

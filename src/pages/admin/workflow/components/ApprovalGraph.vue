@@ -1,5 +1,5 @@
 <template>
-  <div class="graph-scroll" aria-label="审批流程图">
+  <div class="graph-scroll" :aria-label="$t('workbench.approval.approvalWorkflowDiagram')">
     <div class="graph" :style="{ width: layout.width + 'px', height: layout.height + 'px' }">
       <svg :width="layout.width" :height="layout.height" aria-hidden="true">
         <path

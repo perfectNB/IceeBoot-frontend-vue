@@ -214,7 +214,7 @@ export const sendEmail = async (data: EmailSendDTO): Promise<EmailResponse> => {
   return await request.post<EmailResponse>('/api/v1/emails/send', data as Record<string, unknown>)
 }
 
-export const queryEmailStatus = async (data: EmailStatusQuery): Promise<EmailResponse> => {
+export const getEmailStatus = async (data: EmailStatusQuery): Promise<EmailResponse> => {
   if (isMockEnabled()) {
     return {
       success: true,
@@ -229,3 +229,6 @@ export const queryEmailStatus = async (data: EmailStatusQuery): Promise<EmailRes
 
 /** @deprecated 请使用 createEmailKey。 */
 export const addEmailKey = createEmailKey
+
+/** @deprecated Use getEmailStatus. */
+export const queryEmailStatus = getEmailStatus

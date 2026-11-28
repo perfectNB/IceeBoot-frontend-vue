@@ -7,8 +7,8 @@
         <el-button v-if="hasPermission('workflow:task:my:api')" :icon="Refresh" @click="loadMyTasks">{{ t('bpmnDesign.myTasks') }}</el-button>
       </div>
       <div class="panel-tools">
-        <el-button v-if="hasPermission('workflow:task:user:api')" link @click="handleLoadUserTasks">我的办理任务</el-button>
-        <el-button v-if="hasPermission('workflow:task:candidate:api')" link @click="handleLoadCandidateTasks">我的候选任务</el-button>
+        <el-button v-if="hasPermission('workflow:task:user:api')" link @click="handleLoadUserTasks">{{ $t('workbench.approval.myAssignedTasks') }}</el-button>
+        <el-button v-if="hasPermission('workflow:task:candidate:api')" link @click="handleLoadCandidateTasks">{{ $t('workbench.approval.myCandidateTasks') }}</el-button>
       </div>
 
       <el-table :data="tasks" v-loading="loadingTasks" :empty-text="t('bpmnDesign.noTasks')" style="width: 100%">
@@ -19,8 +19,8 @@
         <el-table-column :label="t('workflowTasks.operation')" width="200" fixed="right">
           <template #default="{ row }">
             <el-button v-if="isMine(row) && hasPermission('workflow:task:complete:api')" type="primary" size="small" :icon="Check" @click="openCompleteDialog(row)">{{ t('workflowTasks.complete') }}</el-button>
-            <el-button v-if="!row.assignee && hasPermission('workflow:task:claim:api')" link type="primary" @click="claim(row, false)">认领</el-button>
-            <el-button v-if="isMine(row) && hasPermission('workflow:task:unclaim:api')" link @click="claim(row, true)">取消认领</el-button>
+            <el-button v-if="!row.assignee && hasPermission('workflow:task:claim:api')" link type="primary" @click="claim(row, false)">{{ $t('workbench.approval.claim') }}</el-button>
+            <el-button v-if="isMine(row) && hasPermission('workflow:task:unclaim:api')" link @click="claim(row, true)">{{ $t('workbench.approval.releaseClaim') }}</el-button>
           </template>
         </el-table-column>
       </el-table>

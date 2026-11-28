@@ -4,10 +4,10 @@ import { isMockEnabled } from '@/config/mock'
 import { MockUserService } from '@/mock/services/user'
 
 // 创建用户数据接口
-export interface CreateUserData extends Partial<User> {
-  password?: string
-  [key: string]: unknown
+export type UpdateUserData = Partial<Pick<User, 'username' | 'nickname' | 'avatar' | 'email' | 'phone' | 'status'>> & {
+  roleIds?: string[]
 }
+export type CreateUserData = UpdateUserData & { username: string; password?: string }
 
 // 获取用户列表
 export type UserListItem = Omit<User, 'permissions' | 'menus'>
@@ -18,7 +18,7 @@ export const getUserPage = async (params: PageParams): Promise<PageResult<UserLi
     return await MockUserService.getUserPage(params)
   } else {
     // 调用真实API
-    return await request.get<PageResult<UserListItem>>('/api/v1/users', params)
+    return await request.get<PageResult<UserListItem>>('/api/v1/users', params, { skipErrorMessage: true })
   }
 }
 
@@ -45,7 +45,7 @@ export const createUser = async (data: CreateUserData): Promise<void> => {
 }
 
 // 更新用户
-export const updateUser = async (id: string | number, data: Partial<User>): Promise<void> => {
+export const updateUser = async (id: string | number, data: UpdateUserData): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
     await MockUserService.updateUser(Number(id), data)

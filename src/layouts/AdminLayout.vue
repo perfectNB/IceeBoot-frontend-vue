@@ -39,7 +39,7 @@
               :key="item.path"
               :to="item.path"
             >
-              {{ item.title }}
+              {{ item.title?.startsWith('router.') ? t(item.title) : item.title }}
             </el-breadcrumb-item>
           </el-breadcrumb>
         </div>
@@ -121,9 +121,10 @@
       <!-- 内容区域 -->
       <main class="content">
         <router-view v-slot="{ Component }">
-          <transition name="page" mode="out-in">
-            <component :is="Component" />
-          </transition>
+          <div class="route-content">
+            <keep-alive><component v-if="route.meta.keepAlive" :is="Component" :key="route.path" /></keep-alive>
+            <transition name="page" mode="out-in"><component v-if="!route.meta.keepAlive" :is="Component" /></transition>
+          </div>
         </router-view>
       </main>
     </div>
@@ -225,6 +226,7 @@ const handleMessageCommand = async (command: string) => {
       try {
         await markAllAsRead()
         setUnreadCount(0)
+        window.dispatchEvent(new Event('iceeboot:messages-read'))
         ElMessage.success(t('layout.allMessagesRead'))
       } catch (error) {
         console.error('标记所有消息已读失败:', error)
@@ -255,12 +257,12 @@ const handleLogout = () => {
   }).then(async () => {
     try {
       await logout()
+      ElMessage.success(t('layout.logoutSuccess'))
     } catch (error) {
       console.error('退出登录失败:', error)
     } finally {
       userStore.logout()
       router.push('/')
-      ElMessage.success(t('layout.logoutSuccess'))
     }
   }).catch(() => { /* 已取消退出 */ })
 }

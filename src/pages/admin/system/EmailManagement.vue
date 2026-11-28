@@ -3,7 +3,7 @@ import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { getEmailProviders, sendEmail, queryEmailStatus, type EmailProvider, type EmailResponse, type EmailSendDTO, type EmailStatusQuery } from '@/api'
+import { getEmailProviders, sendEmail, getEmailStatus, type EmailProvider, type EmailResponse, type EmailSendDTO, type EmailStatusQuery } from '@/api'
 
 import { Refresh } from '@element-plus/icons-vue'
 import { hasPermission } from '@/utils/permission'
@@ -201,7 +201,7 @@ const handleQueryStatus = async () => {
       provider: statusForm.provider || undefined
     }
     queryingStatus.value = true
-    statusResult.value = await queryEmailStatus(payload)
+    statusResult.value = await getEmailStatus(payload)
     ElMessage.success(t('emailManagement.querySuccess'))
   } catch {
     return

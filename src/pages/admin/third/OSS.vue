@@ -110,6 +110,7 @@
                 :disabled="!hasPermission('third:oss:edit')"
                 :active-value="'active'"
                 :inactive-value="'inactive'"
+                :loading="changingKeys.has(row.id)"
                 @change="handleKeyStatusChange(row)"
               />
             </template>
@@ -352,13 +353,18 @@ const handleDeleteKey = async (key: OssKey) => {
 }
 
 // 密钥状态变更
+const changingKeys = ref(new Set<number>())
 const handleKeyStatusChange = async (key: OssKey) => {
+  if (changingKeys.value.has(key.id)) return
+  changingKeys.value.add(key.id)
   try {
     await updateOssKeyStatus(currentProvider.value!.providerName, key.id, key.status)
     ElMessage.success(t('thirdOss.keyStatusUpdateSuccess'))
   } catch {
     ElMessage.error(t('thirdOss.keyStatusUpdateFailed'))
     key.status = key.status === 'active' ? 'inactive' : 'active'
+  } finally {
+    changingKeys.value.delete(key.id)
   }
 }
 
@@ -385,14 +391,6 @@ const handleSubmitKey = async () => {
       await updateOssKey(keyForm.id, keyData)
       ElMessage.success(t('thirdOss.keyUpdateSuccess'))
 
-      // 重新加载所有服务商数据
-      await loadProviders()
-
-      // 更新当前服务商数据
-      const updatedProvider = providerList.value.find(p => p.providerName === currentProvider.value!.providerName)
-      if (updatedProvider) {
-        currentProvider.value = updatedProvider
-      }
     } else {
       // 新增模式
       const keyData = {

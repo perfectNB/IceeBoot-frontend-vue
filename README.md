@@ -171,6 +171,10 @@ VITE_USE_MOCK=false
 
 首页和后台共用文档地址。自托管文档时，可在构建环境设置 `VITE_DOCS_URL`，例如 `/document/index.html`。
 
+未设置 `VITE_APP_BASE_API` 时，生产构建默认请求同源的 `/iceeboot`。学生 CRUD 示例默认使用 Mock；部署了配套接口后，设置 `VITE_STUDENT_EXAMPLE_API=true` 即可在真实模式使用。生产环境的控制台限制由 `VITE_CONSOLE_PROTECTION=true` 显式启用。
+
+编辑角色授权时，管理账号需要当前角色的授权明细读取权限。保存前会读取 `GET /api/v1/role-menus/role/{roleId}/menus` 或 `GET /api/v1/role-permissions/role/{roleId}/permissions`，以保留树中不可见的授权。
+
 生产构建前在部署环境设置 `VITE_APP_BASE_API`。静态服务器以 `dist/` 为站点根目录，Vue Router 使用 History 模式，直接刷新 `/admin/…` 时应回退到 `index.html`。如果与 API 共用域名，先匹配 API 的反向代理路径，再处理页面回退。
 
 页面缺少菜单时，先确认账号角色及后端菜单授权。列表正常但按钮不可用时，再检查按钮对应的接口权限。修改接口时同步更新真实请求、Mock 服务和测试，尤其要核对权限过滤后的总数与分页。

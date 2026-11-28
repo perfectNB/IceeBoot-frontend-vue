@@ -11,6 +11,7 @@ function demo(transport) {
   const cache = new Map()
   const root = path.resolve(__dirname, '../src')
   const fixtures = {
+    '@/locales': { getLocale: () => 'zh-CN' },
     '@/config/mock': { isMockEnabled: () => !transport, mockDelay: async () => {}, mockLog() {} },
     '@/stores/user': { useUserStore: () => ({ getToken: () => token, hasPermission: () => false }) },
     '@/utils/request': { normalizeApiResponse: value => value, request: transport || new Proxy({}, { get() { throw Error('Unexpected network request') } }) },
@@ -725,11 +726,16 @@ test('all third-party key switches use the Java status endpoint and grouped prov
 
 test('mock menu moves preserve node identity and descendants and invalid edits are atomic', async () => {
   const menus = demo().load('@/api/menu')
-  const parent = await menus.createMenu({ title: 'New root', name: 'NewRoot' })
-  const child = await menus.createMenu({ title: 'Unique child', name: 'Child', parentId: String(parent.id) })
-  const other = await menus.createMenu({ title: 'Other' })
+  const create = async data => {
+    assert.equal(await menus.createMenu(data), undefined)
+    return (await menus.getMenuPage({ title: data.title })).records.find(row => row.title === data.title)
+  }
+  const parent = await create({ title: 'New root', name: 'NewRoot' })
+  const child = await create({ title: 'Unique child', name: 'Child', parentId: String(parent.id) })
+  const other = await create({ title: 'Other' })
   assert.equal((await menus.getMenuPage({ title: 'Unique child' })).records[0].id, child.id)
-  const moved = await menus.updateMenu(parent.id, { title: 'Moved', parentId: other.id, children: [] })
+  await menus.updateMenu(parent.id, { title: 'Moved', parentId: other.id, children: [] })
+  const moved = await menus.getMenuById(parent.id)
   assert.equal(moved.id, parent.id)
   assert.equal(moved.children[0].id, child.id)
   await assert.rejects(menus.updateMenu(parent.id, { parentId: child.id }))
@@ -802,4 +808,24 @@ test('binary OSS download uses the direct Java endpoint and unsupported log purg
   assert.equal(await load('@/api/oss').downloadFile(42), bytes)
   await assert.rejects(load('@/api/log').clearLogs(), /按 ID 删除/)
   assert.deepEqual(calls, ['/api/v1/oss-files/download/direct/42'])
+})
+
+test('mock session reflects edited role grants and drops access when the role is deleted', async () => {
+  const { load, login, auth } = demo()
+  const roles = load('@/api/role')
+  await login('user')
+  const menu = load('@/api/menu')
+  assert.ok((await auth.getCurrentUser()).permissions.includes('dashboard:view'))
+  await roles.saveRoleMenus(3, [])
+  await roles.saveRolePermissions(3, [])
+  await login('user')
+  assert.equal((await menu.getUserMenus()).length, 0)
+  assert.equal((await auth.getCurrentUser()).permissions.length, 0)
+  await roles.saveRolePermissions(3, ['1'])
+  await roles.saveRoleMenus(3, ['1'])
+  assert.deepEqual(Array.from((await auth.getCurrentUser()).permissions), ['dashboard:view'])
+  assert.deepEqual(Array.from(await menu.getUserMenus(), item => item.name), ['Dashboard'])
+  await roles.deleteRole(3)
+  assert.equal((await auth.getCurrentUser()).permissions.length, 0)
+  assert.equal((await menu.getUserMenus()).length, 0)
 })

@@ -368,11 +368,13 @@ const handleSubmit = async () => {
     await formRef.value.validate()
     submitLoading.value = true
 
+    const { name, description, className, cronExpression, status } = formData
+    const payload = { name, description, className, cronExpression, status }
     if (isEdit.value) {
-      await updateTask(formData.id!, formData)
+      await updateTask(formData.id!, payload)
       ElMessage.success(t('taskManagement.messages.updateSuccess'))
     } else {
-      await createTask(formData)
+      await createTask(payload)
       ElMessage.success(t('taskManagement.messages.createSuccess'))
     }
 

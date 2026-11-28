@@ -1,3 +1,4 @@
+import type { PageResult } from '@/types'
 import { request } from '@/utils/request'
 import { isMockEnabled } from '@/config/mock'
 import { MockTaskService } from '@/mock/services/task'
@@ -23,15 +24,7 @@ export interface TaskQueryParams {
   [key: string]: unknown
 }
 
-export interface TaskResponse {
-  records: Task[]
-  total: number
-  current: number
-  size: number
-  pages: number
-  hasPrevious: boolean
-  hasNext: boolean
-}
+export type TaskResponse = PageResult<Task>
 
 // 获取任务列表
 export const getTaskPage = async (params: TaskQueryParams): Promise<TaskResponse> => {
@@ -45,13 +38,13 @@ export const getTaskPage = async (params: TaskQueryParams): Promise<TaskResponse
 }
 
 // 创建任务
-export const createTask = async (data: Omit<Task, 'id'>): Promise<Task> => {
+export const createTask = async (data: Omit<Task, 'id'>): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockTaskService.createTask(data)
+    await MockTaskService.createTask(data)
   } else {
     // 调用真实API
-    return await request.post<Task>('/api/v1/tasks', data)
+    await request.post<void>('/api/v1/tasks', data)
   }
 }
 

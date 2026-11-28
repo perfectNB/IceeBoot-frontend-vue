@@ -1,5 +1,5 @@
 <template>
-  <ApprovalWorkspace label="我的审批" permission="list">
+  <ApprovalWorkspace :label="$t('workbench.myApprovals')" permission="list">
     <ApprovalDesk :inbox="true" />
     <template #legacy><LegacyWorkflowTasks /></template>
   </ApprovalWorkspace>

@@ -2,7 +2,8 @@
  * Mock菜单服务
  */
 
-import type { MenuItem, PageParams, PageResult } from '@/types'
+import { defaultMenuGrant, permissionsForRole } from './grants'
+import type { MenuItem } from '@/types'
 import { demoUserId } from './auth'
 import { mockUsers } from '../data/user'
 import { mockMenus, mockRoles } from '../data'
@@ -33,65 +34,28 @@ let nextMenuId = highestId(mockMenus) + 1
 
 export class MockMenuService {
 
-  static async getMenuPage(params: PageParams): Promise<PageResult<MenuItem>> {
-    const allMenus = await this.getAllMenus()
-    function flatten(rows: MenuItem[]): MenuItem[] {
-      return rows.flatMap(({ children, ...menu }) => [menu, ...flatten(children ?? [])])
-    }
-    let filteredMenus = flatten(allMenus)
-    for (const field of ['title', 'name'] as const) {
-      const value = String(params[field] ?? '').trim().toLowerCase()
-      if (value) filteredMenus = filteredMenus.filter(menu => menu[field].toLowerCase().includes(value))
-    }
-    if (params.type) filteredMenus = filteredMenus.filter(menu => menu.type === params.type)
-    if (params.parentId != null) filteredMenus = filteredMenus.filter(menu => String(menu.parentId ?? 0) === String(params.parentId))
-    filteredMenus.sort((left, right) => (left.sort ?? 0) - (right.sort ?? 0))
-
-    // 关键词搜索
-    if (params.keyword) {
-      const keyword = params.keyword.toLowerCase()
-      filteredMenus = filteredMenus.filter(menu =>
-        menu.title.toLowerCase().includes(keyword) ||
-        menu.name.toLowerCase().includes(keyword) ||
-        menu.path?.toLowerCase().includes(keyword)
-      )
-    }
-
-    // 分页
-    const total = filteredMenus.length
-    const pageNum = params.pageNum || 1
-    const pageSize = params.pageSize || 20
-    const start = (pageNum - 1) * pageSize
-    const end = start + pageSize
-    const records = filteredMenus.slice(start, end)
-    const pages = Math.ceil(total / pageSize)
-
-    return {
-      records,
-      total,
-      current: pageNum,
-      size: pageSize,
-      pages,
-      hasPrevious: pageNum > 1,
-      hasNext: pageNum < pages
-    }
-  }
 
   // 获取用户菜单
-  static async getUserMenus(userId?: number): Promise<MenuItem[]> {
+  static async getUserMenus(): Promise<MenuItem[]> {
     await mockDelay()
-    mockLog('获取用户菜单', { userId })
+    mockLog('获取当前用户菜单')
 
     const user = mockUsers.find(row => Number(row.id) === demoUserId())
     if (!user) return []
-    if (user.roles?.includes('admin')) return structuredClone(mockMenus)
-    const allowed = new Set(user.permissions)
+    const grants = (user.roles || []).flatMap(code => {
+      const role = mockRoles.find(item => item.code === code)
+      const permissions = permissionsForRole(code)
+      if (role?.status === 'inactive' || (!role && !permissions.size)) return []
+      return [{ code, permissions, menus: role?.menus && new Set(role.menus.map(String)) }]
+    })
     function visible(rows: MenuItem[]): MenuItem[] {
       return rows.flatMap(row => {
-        if (row.permissions?.length && !row.permissions.some(code => allowed.has(code))) return []
-        if (!row.children?.length) return [{ ...row }]
-        const children = visible(row.children)
-        return children.length ? [{ ...row, children }] : []
+        const granted = grants.some(role => role.menus
+          ? role.menus.has(String(row.id))
+          : defaultMenuGrant(role.code, row.permissions, role.permissions))
+        const children = visible(row.children || [])
+        if (!granted && !children.length) return []
+        return [{ ...row, children: row.children ? children : undefined }]
       })
     }
     return structuredClone(visible(mockMenus))

@@ -6,13 +6,13 @@ export function generateApiCode(configForm: ConfigForm, fields: FieldConfig[], s
 
   const writeKeys = fields.filter(field => field.canAddEdit).map(field => field.englishName)
   const writeHelper = selectedApis.includes('create') || selectedApis.includes('update')
-    ? `function writableFields({ ${writeKeys.join(', ')} }: ${entityName}CreateData) {\n  return { ${writeKeys.join(', ')} }\n}\n\n`
+    ? `function writableFields(data: ${entityName}CreateData) {\n  return { ${writeKeys.map(key => key + ': data.' + key).join(', ')} }\n}\n\n`
     : ''
 
   const apiMethods = selectedApis.map(api => {
     if (api === 'list') {
       return `// 获取${entityName}列表
-export const get${entityName}Page = async (params: PageParams): Promise<PageResult<${entityName}>> => {
+export const get${entityName}Page = async (params: Record<string, string | number | boolean | undefined> & { pageNum?: number; pageSize?: number }): Promise<PageResult<${entityName}>> => {
   if (isMockEnabled()) {
     // 使用Mock数据
     return await Mock${entityName}Service.get${entityName}List(params)
@@ -39,7 +39,7 @@ export const create${entityName} = async (data: ${entityName}CreateData): Promis
 export const update${entityName} = async (id: string | number, data: ${entityName}CreateData): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    await Mock${entityName}Service.update${entityName}(Number(id), writableFields(data))
+    await Mock${entityName}Service.update${entityName}(id, writableFields(data))
   } else {
     // 调用真实API
     const requestData = { ...writableFields(data), id }
@@ -51,11 +51,11 @@ export const update${entityName} = async (id: string | number, data: ${entityNam
 export const delete${entityName}s = async (ids: (string | number)[]): Promise<boolean> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await Mock${entityName}Service.delete${entityName}s(ids.map(Number))
+    return await Mock${entityName}Service.delete${entityName}s(ids)
   } else {
     // 调用真实API
     await request.delete('/api/v1/${entityNameLower}', {}, {
-      data: ids.map(Number)
+      data: ids
     })
     return true
   }
@@ -70,10 +70,10 @@ export const delete${entityName} = async (id: string | number): Promise<boolean>
 export const get${entityName}ById = async (id: string | number): Promise<${entityName}> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await Mock${entityName}Service.get${entityName}ById(Number(id))
+    return await Mock${entityName}Service.get${entityName}ById(id)
   } else {
     // 调用真实API
-    return await request.get<${entityName}>('/api/v1/${entityNameLower}/' + id)
+    return await request.get<${entityName}>('/api/v1/${entityNameLower}/' + encodeURIComponent(String(id)))
   }
 }`
     }
@@ -81,7 +81,7 @@ export const get${entityName}ById = async (id: string | number): Promise<${entit
   }).filter(Boolean).join('\n\n')
 
   return `import { request } from '@/utils/request'
-import type { ${entityName}, ${entityName}CreateData, PageParams, PageResult } from '@/types'
+import type { ${entityName}, ${entityName}CreateData, PageResult } from '@/types'
 import { isMockEnabled } from '@/config/mock'
 import { Mock${entityName}Service } from '@/mock/services/${entityNameLower}'
 

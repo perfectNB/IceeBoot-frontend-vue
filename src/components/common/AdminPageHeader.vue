@@ -1,16 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import * as icons from '@element-plus/icons-vue'
+import { menuIcon } from '@/utils/menu-icon'
 
 defineProps<{ title?: string; description?: string; count?: number }>()
 const route = useRoute()
-const icon = computed(() => {
-  const name = route.meta.icon
-  return typeof name === 'string' && Object.prototype.hasOwnProperty.call(icons, name)
-    ? icons[name as keyof typeof icons]
-    : icons.Grid
-})
+const icon = computed(() => menuIcon(route.meta.icon))
 </script>
 
 <template>

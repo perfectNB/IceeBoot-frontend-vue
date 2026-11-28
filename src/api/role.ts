@@ -26,60 +26,21 @@ export const getRolePage = async (params: RolePageParams): Promise<PageResult<Ro
 }
 
 // 创建角色
-export const createRole = async (data: Partial<Role>): Promise<Role> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    const mockData = {
-      ...data,
-      id: data.id ? Number(data.id) : undefined
-    }
-    const result = await MockRoleService.createRole(mockData)
-    return {
-      ...result,
-      id: result.id.toString()
-    }
-  } else {
-    // 调用真实API
-    await request.post('/api/v1/roles', data)
-    // 创建成功后返回创建的角色数据，由于接口只返回成功状态，这里返回传入的数据加上一个临时ID
-    return {
-      ...data,
-      id: Date.now(), // 临时ID，实际应该重新获取角色列表
-    } as Role
-  }
+export const createRole = async (data: Partial<Role>): Promise<void> => {
+  if (isMockEnabled()) await MockRoleService.createRole(data)
+  else await request.post<void>('/api/v1/roles', data)
 }
 
-// 更新角色
-export const updateRole = async (id: string | number, data: Partial<Role>): Promise<Role> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    const mockData = {
-      ...data,
-      id: Number(id)
-    }
-    const result = await MockRoleService.updateRole(Number(id), mockData)
-    return {
-      ...result,
-      id: result.id.toString()
-    }
-  } else {
-    // 调用真实API
-    await request.put(`/api/v1/roles/${id}`, data)
-    // 更新成功后返回更新的角色数据
-    return {
-      ...data,
-      id: id,
-    } as Role
-  }
+export const updateRole = async (id: string | number, data: Partial<Role>): Promise<void> => {
+  if (isMockEnabled()) await MockRoleService.updateRole(Number(id), data)
+  else await request.put<void>(`/api/v1/roles/${id}`, data)
 }
 
 // 删除角色（批量删除）
 export const deleteRoles = async (ids: (string | number)[]): Promise<boolean> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    for (const id of ids) {
-      await MockRoleService.deleteRole(Number(id))
-    }
+    await MockRoleService.deleteRoles(ids.map(Number))
     return true
   } else {
     // 调用真实API - 发送ID数组到请求体
@@ -106,25 +67,44 @@ export const getRoleById = async (id: string | number, include?: 'permissions' |
   }
 }
 
+// 保存时只应用本次勾选的差异。关系接口还会返回授权树中不可见的节点。
+async function mergeGrantChanges(roleId: Role['id'], kind: 'menus' | 'permissions', initial: string[], selected: string[]) {
+  let current: (string | number)[]
+  if (isMockEnabled()) {
+    const role = await MockRoleService.getRoleById(Number(roleId))
+    current = role[kind] ?? initial
+  } else {
+    current = await request.get<(string | number)[]>(`/api/v1/role-${kind}/role/${roleId}/${kind}`)
+  }
+  const merged = new Set(current.map(String))
+  const before = new Set(initial)
+  const after = new Set(selected)
+  for (const id of before) if (!after.has(id)) merged.delete(id)
+  for (const id of after) if (!before.has(id)) merged.add(id)
+  return Array.from(merged)
+}
+
 // 保存角色权限
-export const saveRolePermissions = async (roleId: string | number, permissionIds: string[]): Promise<void> => {
+export const saveRolePermissions = async (roleId: string | number, permissionIds: string[], initial?: string[]): Promise<void> => {
+  if (initial) permissionIds = await mergeGrantChanges(roleId, 'permissions', initial, permissionIds)
   if (isMockEnabled()) {
     // 使用Mock数据
     await MockRoleService.saveRolePermissions(Number(roleId), permissionIds)
   } else {
     // 调用真实API
-    await request.post(`/api/v1/roles/${roleId}/permissions`, permissionIds.map(Number))
+    await request.post(`/api/v1/roles/${roleId}/permissions`, permissionIds)
   }
 }
 
 // 保存角色菜单
-export const saveRoleMenus = async (roleId: string | number, menuIds: string[]): Promise<void> => {
+export const saveRoleMenus = async (roleId: string | number, menuIds: string[], initial?: string[]): Promise<void> => {
+  if (initial) menuIds = await mergeGrantChanges(roleId, 'menus', initial, menuIds)
   if (isMockEnabled()) {
     // 使用Mock数据
     await MockRoleService.saveRoleMenus(Number(roleId), menuIds)
   } else {
     // 调用真实API
-    await request.post(`/api/v1/roles/${roleId}/menus`, menuIds.map(Number))
+    await request.post(`/api/v1/roles/${roleId}/menus`, menuIds)
   }
 }
 

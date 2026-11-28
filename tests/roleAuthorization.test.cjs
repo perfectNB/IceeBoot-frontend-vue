@@ -19,7 +19,7 @@ const detail = (id) => ({
   menuTree: [{ id, title: `Menu ${id}`, hasPermission: true }],
 })
 
-function pageWithApi(overrides = {}) {
+function pageWithApi(overrides = {}, listPage = false) {
   const calls = []
   const mounted = []
   const messages = []
@@ -36,11 +36,11 @@ function pageWithApi(overrides = {}) {
     calls.push({ name, args: clean(args) })
     return action(...args)
   }]))
-  const file = fs.readFileSync(path.join(__dirname, '../src/pages/admin/system/RoleManagement.vue'), 'utf8')
-  const source = file.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + `
+  const file = fs.readFileSync(path.join(__dirname, '../src/pages/admin/system', listPage ? 'RoleManagement.vue' : 'components/RoleGrantDialogs.vue'), 'utf8')
+  const source = file.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + (listPage ? '\nexport const __test = {}' : `
 export const __test = {
   handlePermissions, handleMenus, handleSavePermissions, handleSaveMenus,
-  permissionTreeRef, menuTreeRef,
+  permissionTreeRef, menuTreeRef, checkedPermissions,
   get beforePermissionClose() { return typeof beforePermissionClose === 'undefined' ? undefined : beforePermissionClose },
   get beforeMenuClose() { return typeof beforeMenuClose === 'undefined' ? undefined : beforeMenuClose },
   get retryPermissionLoad() { return typeof retryPermissionLoad === 'undefined' ? undefined : retryPermissionLoad },
@@ -57,10 +57,10 @@ export const __test = {
     permissionsSaving: typeof permissionsSaving !== 'undefined' && permissionsSaving.value,
     menusSaving: typeof menusSaving !== 'undefined' && menusSaving.value,
   }),
-}`
+}`)
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   const context = {
-    exports: {},
+    exports: {}, defineExpose() {},
     console: { log() {}, error() {} },
     require(name) {
       if (name === 'vue') return { ...vue, onMounted: (fn) => mounted.push(fn), onBeforeUnmount() {} }
@@ -78,7 +78,7 @@ export const __test = {
 }
 
 test('role page loads only the list before an authorization dialog is opened', async () => {
-  const { mounted, calls } = pageWithApi()
+  const { mounted, calls } = pageWithApi({}, true)
   mounted.forEach((fn) => fn())
   await Promise.resolve()
   assert.deepEqual(calls.map((call) => call.name), ['getRolePage'])
@@ -144,7 +144,7 @@ for (const kind of ['permissions', 'menus']) {
   })
 }
 
-test('a valid empty tree can still be intentionally saved', async () => {
+test('unchanged empty grants do not rewrite authorization', async () => {
   const { page, calls } = pageWithApi({ getRoleById: async () => ({ permissionTree: [], menuTree: [] }) })
   await page.handlePermissions(role(7))
   page.permissionTreeRef.value = { getCheckedKeys: () => [], getHalfCheckedKeys: () => [] }
@@ -152,13 +152,10 @@ test('a valid empty tree can still be intentionally saved', async () => {
   await page.handleMenus(role(7))
   page.menuTreeRef.value = { getCheckedKeys: () => [], getHalfCheckedKeys: () => [] }
   await page.handleSaveMenus()
-  assert.deepEqual(calls.filter((call) => call.name === 'saveRolePermissions' || call.name === 'saveRoleMenus'), [
-    { name: 'saveRolePermissions', args: [7, []] },
-    { name: 'saveRoleMenus', args: [7, []] },
-  ])
+  assert.deepEqual(calls.filter((call) => call.name === 'saveRolePermissions' || call.name === 'saveRoleMenus'), [])
 })
 
-test('permission save is single-flight, keeps half-checked parents and avoids a list reload', async () => {
+test('permission save is single-flight, submits explicitly selected nodes and avoids a list reload', async () => {
   const pending = deferred()
   const { page, calls } = pageWithApi({ saveRolePermissions: () => pending.promise })
   await page.handlePermissions(role(7))
@@ -168,7 +165,7 @@ test('permission save is single-flight, keeps half-checked parents and avoids a 
   await page.handleMenus(role(8))
   assert.deepEqual(calls.filter((call) => call.name === 'getRoleById'), [{ name: 'getRoleById', args: [7, 'permissions'] }])
   assert.equal(page.read().permissionsSaving, true)
-  assert.deepEqual(calls.filter((call) => call.name === 'saveRolePermissions'), [{ name: 'saveRolePermissions', args: [7, ['6', '2']] }])
+  assert.deepEqual(calls.filter((call) => call.name === 'saveRolePermissions'), [{ name: 'saveRolePermissions', args: [7, ['6'], ['7']] }])
   let closed = false
   page.beforePermissionClose?.(() => { closed = true })
   assert.equal(closed, false)
@@ -185,7 +182,7 @@ test('failed menu save keeps the dialog editable and allows a second save', asyn
   let fail = true
   const { page, calls } = pageWithApi({ saveRoleMenus: async () => { if (fail) throw new Error('unavailable') } })
   await page.handleMenus(role(5))
-  page.menuTreeRef.value = { getCheckedKeys: () => [5], getHalfCheckedKeys: () => [1] }
+  page.menuTreeRef.value = { getCheckedKeys: () => [4], getHalfCheckedKeys: () => [1] }
   await page.handleSaveMenus()
   assert.equal(page.read().menuVisible, true)
   assert.equal(page.read().menusSaving, false)
@@ -193,7 +190,7 @@ test('failed menu save keeps the dialog editable and allows a second save', asyn
   await page.handleSaveMenus()
   assert.equal(page.read().menuVisible, false)
   assert.equal(calls.filter((call) => call.name === 'saveRoleMenus').length, 2)
-  assert.deepEqual(calls.filter((call) => call.name === 'saveRoleMenus').map((call) => call.args), [[5, ['5', '1']], [5, ['5', '1']]])
+  assert.deepEqual(calls.filter((call) => call.name === 'saveRoleMenus').map((call) => call.args), [[5, ['4'], ['5']], [5, ['4'], ['5']]])
   assert.equal(calls.filter((call) => call.name === 'getRolePage').length, 0)
 })
 
@@ -230,3 +227,33 @@ test('role detail API scopes the requested tree and keeps the unfiltered call co
     ['/api/v1/roles/7', null],
   ])
 })
+
+test('parent-only and child-only grants round trip independently', async () => {
+  for (const parentGranted of [true, false]) {
+    const { page, calls } = pageWithApi({ getRoleById: async () => ({
+      permissionTree: [{ id: 7, hasPermission: parentGranted, children: [{ id: 8, hasPermission: !parentGranted }] }],
+    }) })
+    await page.handlePermissions(role(1))
+    assert.deepEqual(Array.from(page.checkedPermissions.value), [parentGranted ? '7' : '8'])
+    page.permissionTreeRef.value = { getCheckedKeys: () => page.checkedPermissions.value }
+    await page.handleSavePermissions()
+    assert.equal(calls.some(call => call.name === 'saveRolePermissions'), false)
+  }
+})
+
+for (const kind of ['menus', 'permissions']) {
+  test(`saving ${kind} preserves hidden and newly granted IDs and exact integer strings`, async () => {
+    const calls = []
+    const request = {
+      get: async (url) => { calls.push(url); return ['9007199254740993', 4, 5] },
+      post: async (url, ids) => calls.push([url, Array.from(ids)]),
+    }
+    const source = fs.readFileSync(path.join(__dirname, '../src/api/role.ts'), 'utf8')
+    const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+    const context = { exports: {}, require: (name) => name === '@/utils/request' ? { request } : name === '@/config/mock' ? { isMockEnabled: () => false } : {} }
+    vm.runInNewContext(compiled, context)
+    const save = kind === 'menus' ? context.exports.saveRoleMenus : context.exports.saveRolePermissions
+    await save(7, ['6'], ['4'])
+    assert.deepEqual(calls, [`/api/v1/role-${kind}/role/7/${kind}`, [`/api/v1/roles/7/${kind}`, ['9007199254740993', '5', '6']]])
+  })
+}

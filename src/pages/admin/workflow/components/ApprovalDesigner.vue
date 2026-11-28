@@ -21,41 +21,41 @@
             ><el-button>{{ stopped ? '恢复使用' : '停用模板' }}</el-button></template
           >
         </el-popconfirm>
-        <el-button v-if="blueprint" @click="cancel">返回流程定义</el-button>
-        <el-button v-if="can('save')" @click="openSave(false)">保存草稿</el-button>
+        <el-button v-if="blueprint" @click="cancel">{{ $t('workbench.approval.backToWorkflowDefinitions') }}</el-button>
+        <el-button v-if="can('save')" @click="openSave(false)">{{ $t('workbench.saveDraft') }}</el-button>
         <el-button v-if="can('publish') && can('save')" type="primary" @click="openSave(true)">
-          保存并发布
+          {{ $t('workbench.saveAndPublish') }}
         </el-button>
       </AdminPageHeader>
-      <section class="approval-panel launch-scope" aria-label="可见与发起范围">
+      <section class="approval-panel launch-scope" :aria-label="$t('workbench.visibilityAndInitiators')">
         <header class="scope-heading">
           <span class="scope-icon" aria-hidden="true"><el-icon><User /></el-icon></span>
           <div class="scope-title">
-            <h3>可见与发起范围</h3>
+            <h3>{{ $t('workbench.visibilityAndInitiators') }}</h3>
             <p>{{ restricted ? '拥有任一所选角色的用户可以查找并发起此流程。' : '所有用户都可以查找并发起此流程。' }}</p>
           </div>
           <el-radio-group
             v-model="restricted"
-            aria-label="可见与发起范围"
+            :aria-label="$t('workbench.visibilityAndInitiators')"
             @change="changeAudience"
           >
-            <el-radio-button :value="false">全部用户</el-radio-button>
-            <el-radio-button :value="true">指定角色</el-radio-button>
+            <el-radio-button :value="false">{{ $t('workbench.allUsers') }}</el-radio-button>
+            <el-radio-button :value="true">{{ $t('workbench.approval.specificRoles') }}</el-radio-button>
           </el-radio-group>
         </header>
         <div v-if="restricted" class="scope-roles">
           <div class="role-toolbar">
-            <span>可发起角色 <small>已选 {{ selectedRoles.length }}</small></span>
+            <span>{{ $t('workbench.rolesAllowedToStart') }} <small>{{ $t('workbench.approval.selected') }} {{ selectedRoles.length }}</small></span>
             <el-input
               v-if="roleChoices.length > 6"
               v-model="roleSearch"
               clearable
               :prefix-icon="Search"
-              placeholder="搜索角色"
-              aria-label="搜索可发起角色"
+              :placeholder="$t('workbench.approval.searchRoles')"
+              :aria-label="$t('workbench.approval.searchEligibleInitiatorRoles')"
             />
           </div>
-          <el-checkbox-group v-model="selectedRoles" class="role-choices" aria-label="可发起角色">
+          <el-checkbox-group v-model="selectedRoles" class="role-choices" :aria-label="$t('workbench.rolesAllowedToStart')">
             <el-checkbox v-for="role in visibleRoles" :key="role.code" :value="role.code" border>
               {{ role.name }}
             </el-checkbox>
@@ -71,22 +71,22 @@
         :close-on-click-modal="false"
       >
         <el-form label-position="top" @submit.prevent="save">
-          <el-form-item label="流程名称" required
-            ><el-input v-model="metadata.name" maxlength="120" placeholder="例如 办公用品申领"
+          <el-form-item :label="$t('workbench.workflowName')" required
+            ><el-input v-model="metadata.name" maxlength="120" :placeholder="$t('workbench.approval.forExampleOfficeSuppliesRequest')"
           /></el-form-item>
-          <el-form-item label="流程码" required
+          <el-form-item :label="$t('workbench.approval.workflowCode')" required
             ><el-input
               v-model="metadata.code"
               :disabled="!!revision"
               maxlength="64"
-              placeholder="例如 purchase_review"
+              :placeholder="$t('workbench.approval.forExamplePurchaseReview')"
           /></el-form-item>
-          <el-form-item label="可见与发起范围">
+          <el-form-item :label="$t('workbench.visibilityAndInitiators')">
             <div class="scope-summary">{{ audienceLabel }}</div>
           </el-form-item>
         </el-form>
         <template #footer
-          ><el-button @click="saveDialog = false">取消</el-button
+          ><el-button @click="saveDialog = false">{{ $t('common.cancel') }}</el-button
           ><el-button type="primary" :loading="busy" @click="save">{{
             publishing ? '确认发布' : '确认保存'
           }}</el-button></template
@@ -94,14 +94,14 @@
       </el-dialog>
       <div class="approval-panel">
         <el-tabs v-model="tab">
-          <el-tab-pane label="流程图" name="graph" />
+          <el-tab-pane :label="$t('workbench.approval.workflowDiagram')" name="graph" />
           <el-tab-pane :label="'表单字段 · ' + d.fields.length" name="fields" />
         </el-tabs>
         <div v-if="tab === 'graph'" class="approval-studio">
           <div class="diagram-pane">
             <div class="approval-toolbar">
-              <h3>审批路径</h3>
-              <el-button :icon="Plus" @click="addNode">插入审批节点</el-button>
+              <h3>{{ $t('workbench.approvalPath') }}</h3>
+              <el-button :icon="Plus" @click="addNode">{{ $t('workbench.approval.insertApprovalNode') }}</el-button>
             </div>
             <ApprovalGraph
               :design="d"
@@ -120,35 +120,35 @@
                 <small>{{ node ? '审批节点' : '开始节点' }}</small>
                 <h3>{{ node?.name || '提交申请' }}</h3>
               </div>
-              <el-popconfirm v-if="node" title="移除此节点及关联连线？" @confirm="removeNode">
-                <template #reference><el-button text :icon="Delete" aria-label="移除当前节点" /></template>
+              <el-popconfirm v-if="node" :title="$t('workbench.approval.removeThisNodeAndItsConnections')" @confirm="removeNode">
+                <template #reference><el-button text :icon="Delete" :aria-label="$t('workbench.approval.removeCurrentNode')" /></template>
               </el-popconfirm>
             </header>
             <div v-if="node" class="node-properties">
               <label>
-                节点名称
+                {{ $t('workbench.approval.nodeName') }}
                 <el-input v-model="node.name" maxlength="120" />
               </label>
               <label>
-                办理角色 · 多选会签
+                {{ $t('workbench.approval.assignedRolesJointApproval') }}
                 <el-select
                   :model-value="reviewerRoles(node)"
                   multiple
                   filterable
                   :multiple-limit="50"
-                  placeholder="选择一个或多个角色"
+                  :placeholder="$t('workbench.approval.selectOneOrMoreRoles')"
                   @update:model-value="setReviewers"
                 >
                   <el-option v-for="r in roles" :key="r.code" :label="r.name" :value="r.code" />
                 </el-select>
               </label>
               <p v-if="node.coRoles?.length" class="routing-note">
-                每个角色各派一份待办。全部通过后继续，任一方驳回即结束本轮。
+                {{ $t('workbench.approval.eachRoleReceivesATaskAllMust') }}
               </p>
             </div>
             <div class="rules-heading">
-              <h3>条件分支</h3>
-              <el-button link type="primary" :icon="Plus" @click="editorIndex = -1">添加分支</el-button>
+              <h3>{{ $t('workbench.approval.conditionalBranches') }}</h3>
+              <el-button link type="primary" :icon="Plus" @click="editorIndex = -1">{{ $t('workbench.approval.addBranch') }}</el-button>
             </div>
             <p class="routing-note">
               {{
@@ -163,7 +163,7 @@
                   <span class="rank">{{ i + 1 }}</span>
                   <span class="branch-copy">
                     <strong>{{ branchLabel(d.fields, branch) }}</strong>
-                    <small>转到 {{ targetName(branch.target) }}</small>
+                    <small>{{ $t('workbench.approval.goTo') }} {{ targetName(branch.target) }}</small>
                   </span>
                   <el-icon><EditPen /></el-icon>
                 </button>
@@ -171,11 +171,11 @@
                   <el-button text :icon="MoreFilled" :aria-label="'分支 ' + (i + 1) + ' 更多操作'" />
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item command="up" :disabled="i === 0">提高优先级</el-dropdown-item>
+                      <el-dropdown-item command="up" :disabled="i === 0">{{ $t('workbench.approval.raisePriority') }}</el-dropdown-item>
                       <el-dropdown-item command="down" :disabled="i === exit.branches.length - 1">
-                        降低优先级
+                        {{ $t('workbench.approval.lowerPriority') }}
                       </el-dropdown-item>
-                      <el-dropdown-item command="remove" divided>移除分支</el-dropdown-item>
+                      <el-dropdown-item command="remove" divided>{{ $t('workbench.approval.removeBranch') }}</el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
@@ -183,7 +183,7 @@
             </ol>
             <label class="fallback">
               {{ exit.branches.length ? '都不匹配时' : '下一步' }}
-              <el-select v-model="exit.fallback" clearable placeholder="阻止提交">
+              <el-select v-model="exit.fallback" clearable :placeholder="$t('workbench.approval.blockSubmission')">
                 <el-option v-for="t in targets" :key="t.id" :label="t.name" :value="t.id" />
               </el-select>
             </label>
@@ -191,36 +191,36 @@
         </div>
         <template v-else>
           <div class="approval-toolbar">
-            <h3>申请人填写的字段</h3>
-            <el-button @click="addField">＋ 新增字段</el-button>
+            <h3>{{ $t('workbench.approval.applicantFields') }}</h3>
+            <el-button @click="addField">{{ $t('workbench.approval.addField') }}</el-button>
           </div>
-          <p class="approval-hint">判断字段用于选择审批路径。金额等数字业务字段也可以直接用于分支判断。</p>
-          <el-empty v-if="!d.fields.length" description="还没有表单字段" :image-size="55" />
+          <p class="approval-hint">{{ $t('workbench.approval.decisionFieldsSelectTheApprovalPathNumeric') }}</p>
+          <el-empty v-if="!d.fields.length" :description="$t('workbench.approval.noFormFieldsYet')" :image-size="55" />
           <div v-for="(f, i) in d.fields" :key="i" class="approval-field-row">
             <label>
-              显示名称
-              <el-input v-model="f.label" placeholder="例如 公司名称" />
+              {{ $t('workbench.approval.displayName') }}
+              <el-input v-model="f.label" :placeholder="$t('workbench.approval.forExampleCompanyName')" />
             </label>
             <label>
-              唯一字段名
+              {{ $t('workbench.approval.uniqueFieldName') }}
               <el-input v-model="f.key" placeholder="companyName" />
             </label>
             <label>
-              用途
+              {{ $t('workbench.approval.purpose') }}
               <el-select v-model="f.kind" @change="f.kind === 'routing' && (f.required = true)">
-                <el-option label="业务字段" value="business" />
-                <el-option label="判断字段" value="routing" />
+                <el-option :label="$t('workbench.approval.businessField')" value="business" />
+                <el-option :label="$t('workbench.conditionField')" value="routing" />
               </el-select>
             </label>
             <label>
-              类型
+              {{ $t('common.type') }}
               <el-select v-model="f.type">
-                <el-option label="文本" value="text" />
-                <el-option label="数字" value="number" />
+                <el-option :label="$t('workbench.text')" value="text" />
+                <el-option :label="$t('workbench.number')" value="number" />
               </el-select>
             </label>
-            <el-checkbox v-model="f.required" :disabled="f.kind === 'routing'">必填</el-checkbox>
-            <el-button link type="danger" @click="d.fields.splice(i, 1)">移除</el-button>
+            <el-checkbox v-model="f.required" :disabled="f.kind === 'routing'">{{ $t('workbench.approval.required') }}</el-checkbox>
+            <el-button link type="danger" @click="d.fields.splice(i, 1)">{{ $t('workbench.remove') }}</el-button>
           </div>
         </template>
       </div>

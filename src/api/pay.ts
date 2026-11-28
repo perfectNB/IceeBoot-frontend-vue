@@ -1,3 +1,5 @@
+import type { PageResult } from '@/types'
+export type { PageResult } from '@/types'
 /**
  * 支付管理相关 API
  */
@@ -74,15 +76,7 @@ export interface PayRecordQueryParams {
 /**
  * 分页结果
  */
-export interface PageResult<T> {
-  records: T[]
-  total: number
-  current: number
-  size: number
-  pages: number
-  hasPrevious: boolean
-  hasNext: boolean
-}
+
 
 /**
  * 支付配置查询参数

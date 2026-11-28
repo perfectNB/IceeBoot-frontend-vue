@@ -39,25 +39,25 @@ function clearFilters() {
 }
 </script>
 <template>
-  <AdminPageHeader title="智能体" :count="loading && !agents.length ? undefined : agents.length">
-      <el-button v-if="hasPermission('ai:schedule:read:api')" :icon="Clock" @click="emit('schedules')">定时任务</el-button>
-      <el-button v-if="hasPermission('ai:agent:write')" type="primary" :icon="Plus" @click="emit('edit')">新建智能体</el-button>
+  <AdminPageHeader :title="$t('workbench.directory.agent')" :count="loading && !agents.length ? undefined : agents.length">
+      <el-button v-if="hasPermission('ai:schedule:read:api')" :icon="Clock" @click="emit('schedules')">{{ $t('workbench.directory.scheduledTasks') }}</el-button>
+      <el-button v-if="hasPermission('ai:agent:write') && hasPermission('ai:agent:create:api')" type="primary" :icon="Plus" @click="emit('edit')">{{ $t('workbench.newAgent') }}</el-button>
       <UsageOverviewPopover v-if="hasPermission('ai:run:usage:api')" />
     </AdminPageHeader>
-  <section class="directory" aria-label="智能体列表" :aria-busy="loading">
+  <section class="directory" :aria-label="$t('workbench.directory.agentList')" :aria-busy="loading">
     <div class="directory-tools">
-      <el-radio-group v-model="status" aria-label="按发布状态筛选" size="small">
+      <el-radio-group v-model="status" :aria-label="$t('workbench.directory.filterByReleaseStatus')" size="small">
         <el-radio-button v-for="item in statuses" :key="item.value" :value="item.value">{{ item.label }}</el-radio-button>
       </el-radio-group>
       <div class="search-tools">
-        <el-input v-model="keyword" :prefix-icon="Search" clearable placeholder="搜索名称、编码或职责" aria-label="搜索智能体" />
-        <el-button :icon="Refresh" :loading="loading" aria-label="刷新智能体列表" title="刷新" @click="emit('refresh')" />
+        <el-input v-model="keyword" :prefix-icon="Search" clearable :placeholder="$t('workbench.directory.searchNameCodeOrResponsibility')" :aria-label="$t('workbench.directory.searchAgents')" />
+        <el-button :icon="Refresh" :loading="loading" :aria-label="$t('workbench.directory.refreshAgentList')" :title="$t('common.refresh')" @click="emit('refresh')" />
       </div>
     </div>
     <div v-if="failed" role="alert" class="load-error">
-      智能体列表加载失败。<el-button link type="primary" @click="emit('refresh')">重试</el-button>
+      {{ $t('workbench.directory.couldNotLoadAgents') }}<el-button link type="primary" @click="emit('refresh')">{{ $t('workbench.retry') }}</el-button>
     </div>
-    <p v-if="loading && !agents.length" class="directory-state" role="status">正在加载智能体…</p>
+    <p v-if="loading && !agents.length" class="directory-state" role="status">{{ $t('workbench.directory.loadingAgents') }}</p>
     <ul v-else-if="rows.length" class="directory-list">
       <li v-for="agent in rows" :key="agent.draft.id" class="agent-card admin-lift">
         <div class="identity">
@@ -70,30 +70,30 @@ function clearFilters() {
         <p v-if="agent.draft.description" class="description" :title="agent.draft.description">{{ agent.draft.description }}</p>
         <div class="runtime">
           <span class="model">{{ modelNames.get(agent.draft.modelConfigId) || (agent.draft.modelConfigId ? '模型 #' + agent.draft.modelConfigId : '未选择模型') }}</span>
-          <span class="metadata">{{ agent.draft.sandboxEnabled ? 'E2B 沙箱' : '接口与工具' }} · 调用 {{ agent.callCount }} 次</span>
-          <span v-if="agent.draft.childAgentIds?.length" class="children"><el-icon aria-hidden="true"><Share /></el-icon>含 {{ agent.draft.childAgentIds.length }} 个子智能体</span>
+          <span class="metadata">{{ agent.draft.sandboxEnabled ? '沙箱' : '接口与工具' }} {{ $t('workbench.directory.calls') }} {{ agent.callCount }} {{ $t('workbench.runs.times') }}</span>
+          <span v-if="agent.draft.childAgentIds?.length" class="children"><el-icon aria-hidden="true"><Share /></el-icon>{{ $t('workbench.directory.includes') }} {{ agent.draft.childAgentIds.length }} {{ $t('workbench.directory.childAgents') }}</span>
         </div>
-        <section class="token-totals" aria-label="已记录的累计模型用量">
-          <h3>累计 Token</h3>
+        <section class="token-totals" :aria-label="$t('workbench.directory.recordedCumulativeModelUsage')">
+          <h3>{{ $t('workbench.directory.totalTokens') }}</h3>
           <dl>
-            <div><dt>输入</dt><dd>{{ agent.totalInputTokens?.toLocaleString() ?? '—' }}</dd></div>
-            <div><dt>输出</dt><dd>{{ agent.totalOutputTokens?.toLocaleString() ?? '—' }}</dd></div>
-            <div title="只合计可确认的缓存读取量"><dt>已确认命中</dt><dd>{{ agent.totalCachedTokens?.toLocaleString() ?? '—' }}</dd></div>
+            <div><dt>{{ $t('workbench.input') }}</dt><dd>{{ agent.totalInputTokens?.toLocaleString() ?? '—' }}</dd></div>
+            <div><dt>{{ $t('workbench.output') }}</dt><dd>{{ agent.totalOutputTokens?.toLocaleString() ?? '—' }}</dd></div>
+            <div :title="$t('workbench.directory.includesOnlyConfirmedCacheReads')"><dt>{{ $t('workbench.directory.confirmedHits') }}</dt><dd>{{ agent.totalCachedTokens?.toLocaleString() ?? '—' }}</dd></div>
           </dl>
         </section>
         <footer class="card-footer">
           <span class="release" :class="{ published: agent.activeVersion > 0 }">{{ agent.activeVersion ? '已发布 v' + agent.activeVersion : '未发布' }}</span>
           <div class="card-actions">
-            <el-button v-if="hasPermission('ai:agent:write')" :icon="Setting" @click="emit('edit', agent)">配置</el-button>
-            <el-button v-if="hasPermission('ai:agent:invoke')" class="chat-button" type="primary" :icon="ChatDotRound"
-              :disabled="!agent.activeVersion" @click="emit('run', agent)">开始对话</el-button>
+            <el-button v-if="hasPermission('ai:agent:write')" :icon="Setting" @click="emit('edit', agent)">{{ $t('workbench.configure') }}</el-button>
+            <el-button v-if="hasPermission('ai:agent:invoke') && hasPermission('ai:agent:invoke:api')" class="chat-button" type="primary" :icon="ChatDotRound"
+              :disabled="!agent.activeVersion" @click="emit('run', agent)">{{ $t('workbench.startConversation') }}</el-button>
           </div>
         </footer>
       </li>
     </ul>
     <el-empty v-else-if="!failed" :image-size="64" :description="agents.length ? '没有匹配的智能体' : '尚未创建智能体'">
-      <el-button v-if="agents.length" @click="clearFilters">清除筛选</el-button>
-      <el-button v-else-if="hasPermission('ai:agent:write')" type="primary" @click="emit('edit')">新建智能体</el-button>
+      <el-button v-if="agents.length" @click="clearFilters">{{ $t('workbench.directory.clearFilters') }}</el-button>
+      <el-button v-else-if="hasPermission('ai:agent:write') && hasPermission('ai:agent:create:api')" type="primary" @click="emit('edit')">{{ $t('workbench.newAgent') }}</el-button>
     </el-empty>
   </section>
 </template>

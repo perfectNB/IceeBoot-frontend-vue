@@ -1,3 +1,4 @@
+import type { PageResult } from '@/types'
 import { request } from '@/utils/request'
 import { isMockEnabled } from '@/config/mock'
 import { MockLogService } from '@/mock/services/log'
@@ -24,15 +25,7 @@ export interface LogQueryParams {
   [key: string]: unknown
 }
 
-export interface LogResponse {
-  records: LogItem[]
-  total: number
-  current: number
-  size: number
-  pages: number
-  hasPrevious: boolean
-  hasNext: boolean
-}
+export type LogResponse = PageResult<LogItem>
 
 // 获取日志列表
 export const getLogPage = async (params: LogQueryParams): Promise<LogResponse> => {

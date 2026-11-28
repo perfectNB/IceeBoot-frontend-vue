@@ -27,6 +27,7 @@ function menuToRoute(menu: MenuItem, parentPath = ''): RouteRecordRaw {
     name: menu.name,
     meta: {
       title: menu.title,
+      keepAlive: menu.keepAlive === true,
       icon: menu.icon,
       requiresAuth: menu.requiresAuth ?? true,
       permissions: menu.permissions,
@@ -98,7 +99,7 @@ async function installRoutes(generation: number): Promise<void> {
     }
     if (generation !== routeGeneration) return
     menus = navigableMenus(menus, userStore.hasPermission)
-    firstMenuPath = firstAccessiblePage(menus, userStore.hasPermission)
+    firstMenuPath = firstAccessiblePage(menus, userStore.hasPermission, '', name => !!resolveMenuPage(modules, name))
 
     const getRootPath = (path: string): string => {
       const normalized = menuPath(path).replace(/^\/+/, '')
@@ -163,6 +164,10 @@ async function installRoutes(generation: number): Promise<void> {
       return layoutName
     }
 
+    if (!firstMenuPath) {
+      ensureLayoutRoute('/account')
+      firstMenuPath = '/account/profile-center'
+    }
     menus.forEach(menu => {
       if (menu.type === 'link') return
       const fullPath = menuPath(menu.path)
@@ -173,6 +178,8 @@ async function installRoutes(generation: number): Promise<void> {
         return
       }
       if (fullPath === rootPath && menu.children && menu.children.length > 0) {
+        const landing = firstAccessiblePage(menu.children, userStore.hasPermission, rootPath, name => !!resolveMenuPage(modules, name))
+        if (landing) removeDynamicRoutes.push(router.addRoute(layoutName, { path: '', redirect: landing }))
         menu.children.filter(child => child.type !== 'link').forEach(child => {
           removeDynamicRoutes.push(router.addRoute(layoutName, menuToRoute(child, rootPath)))
         })
@@ -252,7 +259,7 @@ router.beforeEach(async (to, from, next) => {
 
   const token = userStore.getToken()
   if (!token && to.path !== '/') {
-    next('/')
+    next({ path: '/', query: { redirect: to.fullPath } })
     return
   }
 
@@ -274,6 +281,11 @@ router.beforeEach(async (to, from, next) => {
   }
 
   if (token && to.path === '/') {
+    const redirect = to.query.redirect
+    if (typeof redirect === 'string' && /^\/(?![\/\\])/.test(redirect)) {
+      const target = router.resolve(redirect)
+      if (target.path !== '/' && target.matched.length) { next(target.fullPath); return }
+    }
     if (!firstMenuPath && userStore.user?.menus) {
       firstMenuPath = firstAccessiblePage(userStore.user.menus, userStore.hasPermission)
     }

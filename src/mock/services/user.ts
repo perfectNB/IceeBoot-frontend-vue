@@ -1,3 +1,4 @@
+import { effectiveUser } from './grants'
 /**
  * Mock用户服务
  */
@@ -7,7 +8,7 @@ import { mockUsers, mockLoginUsers, mockRoles } from '../data'
 import { mockLog, mockDelay } from '@/config/mock'
 
 function roleCodes(items: NonNullable<User['roleIds']>) {
-  const ids = new Set(items.map(item => String(typeof item === 'object' ? item.id : item)))
+  const ids = new Set(items.map(String))
   return mockRoles.filter(role => ids.has(String(role.id))).map(role => role.code)
 }
 
@@ -23,7 +24,7 @@ export class MockUserService {
       throw new Error('用户不存在')
     }
     
-    return user
+    return effectiveUser(user)
   }
   
   /** @deprecated 请使用 getUserById。 */

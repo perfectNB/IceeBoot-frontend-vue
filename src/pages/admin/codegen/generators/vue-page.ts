@@ -20,6 +20,7 @@ function fieldControl(field: FieldConfig, model: string, search = false): string
 
 export function generateVueCode(config: ConfigForm, fields: FieldConfig[], selected: string[]): string {
   const entity = config.fileName
+  const permission = (action: string) => `hasPermission('${entity.toLowerCase()}:${action}')`
   const list = selected.includes('list')
   const create = selected.includes('create')
   const update = selected.includes('update')
@@ -41,8 +42,8 @@ export function generateVueCode(config: ConfigForm, fields: FieldConfig[], selec
   const templates = [`<template>
   <div class="admin-page">
     <AdminPageHeader :title="title" :description="description">`]
-  if (create) templates.push('      <el-button type="primary" @click="openEditor()">新增</el-button>')
-  if (remove && list) templates.push('      <el-button type="danger" :disabled="!selection.length" @click="removeRows(selection)">批量删除</el-button>')
+  if (create) templates.push(`      <el-button v-if="${permission('create')}" type="primary" @click="openEditor()">新增</el-button>`)
+  if (remove && list) templates.push(`      <el-button v-if="${permission('delete')}" type="danger" :disabled="!selection.length" @click="removeRows(selection)">批量删除</el-button>`)
   templates.push('    </AdminPageHeader>')
   if (list) {
     if (searchable.length) templates.push(`    <el-form ref="searchRef" :model="search" inline @submit.prevent="searchPage">
@@ -56,14 +57,14 @@ ${formItems(searchable, 'search')}
     if (remove) templates.push('      <el-table-column type="selection" width="48" />')
     for (const f of fields.filter(f => f.showInTable)) {
       templates.push(`      <el-table-column prop="${f.englishName}" label="${attribute(f.chineseName)}"${f.formType === 'switch' ? `>
-        <template #default="{ row }"><el-switch :model-value="row.${f.englishName}"${update && f.canAddEdit ? ` @change="changeStatus(row, '${f.englishName}', $event === true)"` : ' disabled'} /></template>
+        <template #default="{ row }"><el-switch :model-value="row.${f.englishName}"${update && f.canAddEdit ? ` :disabled="changingRows.has(row.id) || !${permission('update')}" @change="changeStatus(row, '${f.englishName}', $event === true)"` : ' disabled'} /></template>
       </el-table-column>` : ' />'}`)
     }
     if (update || remove || detail) {
       templates.push('      <el-table-column label="操作"><template #default="{ row }">')
-      if (detail) templates.push('        <el-button link @click="showDetail(row.id)">详情</el-button>')
-      if (update) templates.push('        <el-button link @click="openEditor(row)">编辑</el-button>')
-      if (remove) templates.push('        <el-button link type="danger" @click="removeRows([row])">删除</el-button>')
+      if (detail) templates.push(`        <el-button v-if="${permission('detail')}" link @click="showDetail(row.id)">详情</el-button>`)
+      if (update) templates.push(`        <el-button v-if="${permission('update')}" link @click="openEditor(row)">编辑</el-button>`)
+      if (remove) templates.push(`        <el-button v-if="${permission('delete')}" link type="danger" @click="removeRows([row])">删除</el-button>`)
       templates.push('      </template></el-table-column>')
     }
     templates.push(`    </el-table>
@@ -91,6 +92,7 @@ import AdminPageHeader from '@/components/common/AdminPageHeader.vue'`]
   if (editor || list && searchable.length) script.push("import type { FormInstance } from 'element-plus'")
   if (remove && list) script.push("import { ElMessageBox } from 'element-plus'")
   if (editor || list) script.push(`import type { ${[entity, editor && `${entity}CreateData`, list && searchable.length && `${entity}SearchForm`].filter(Boolean).join(', ')} } from '@/types'`)
+  if (create || update || remove || detail) script.push("import { hasPermission } from '@/utils/permission'")
   if (imports.length) script.push(`import { ${imports.join(', ')} } from '@/api/${entity.toLowerCase()}'`)
   script.push(`const title = ${title}\nconst description = ${desc}`)
   if (list) {
@@ -128,7 +130,7 @@ ${entries.join(',\n')}
   }
 }
 const editing = ref(false)
-const editingId = ref<number | null>(null)
+const editingId = ref<string | number | null>(null)
 const saving = ref(false)
 const formRef = ref<FormInstance>()
 const form = ref(writableFields())
@@ -154,9 +156,16 @@ ${create && update ? `    if (editingId.value === null) await create${entity}(fo
   }
 }`)
     const switches = editable.filter(f => f.formType === 'switch' && f.showInTable)
-    if (list && update && switches.length) script.push(`async function changeStatus(row: ${entity}, field: ${switches.map(f => literal(f.englishName)).join(' | ')}, value: boolean) {
-  await update${entity}(row.id, { ...writableFields(row), [field]: value })
-  await loadPage()
+    if (list && update && switches.length) script.push(`const changingRows = ref(new Set<string | number>())
+async function changeStatus(row: ${entity}, field: ${switches.map(f => literal(f.englishName)).join(' | ')}, value: boolean) {
+  if (changingRows.value.has(row.id)) return
+  changingRows.value.add(row.id)
+  try {
+    await update${entity}(row.id, { ...writableFields(row), [field]: value })
+    await loadPage()
+  } finally {
+    changingRows.value.delete(row.id)
+  }
 }`)
   }
   if (list && remove) script.push(`const selection = ref<${entity}[]>([])
@@ -171,8 +180,12 @@ async function removeRows(items: ${entity}[]) {
 }`)
   if (list && detail) script.push(`const details = ref<${entity}>()
 const detailVisible = ref(false)
-async function showDetail(id: number) {
-  details.value = await get${entity}ById(id)
+let detailRequest = 0
+async function showDetail(id: string | number) {
+  const request = ++detailRequest
+  const record = await get${entity}ById(id)
+  if (request !== detailRequest) return
+  details.value = record
   detailVisible.value = true
 }`)
   script.push('</script>')

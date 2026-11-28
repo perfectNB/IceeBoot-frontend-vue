@@ -51,7 +51,7 @@ export const getWechatQrCode = (config?: AuthRequestConfig) => {
 
 export const getWechatAuthUrl = (config?: AuthRequestConfig) => {
   if (isMockEnabled()) return Promise.reject(new Error('演示模式请使用账号登录'))
-  return request.get<{ url?: string; authUrl?: string; link?: string; data?: string; result?: string }>('/api/v1/auth/wechat/auth-url', undefined, publicAuthConfig(config))
+  return request.get<string>('/api/v1/auth/wechat/auth-url', undefined, publicAuthConfig(config))
 }
 
 export const exchangeWechatTicket = (ticket: string, config?: AuthRequestConfig) => {
@@ -62,7 +62,7 @@ export const exchangeWechatTicket = (ticket: string, config?: AuthRequestConfig)
 // 检查微信登录状态
 export const checkWechatLogin = (scene: string, config?: AuthRequestConfig) => {
   if (isMockEnabled()) return Promise.reject(new Error('演示模式请使用账号登录'))
-  return request.get<LoginResponse>(`/api/v1/auth/wechat/check/${scene}`, undefined, publicAuthConfig(config))
+  return request.get<{ loggedIn: boolean; ticket?: string }>(`/api/v1/auth/wechat/check/${scene}`, undefined, publicAuthConfig(config))
 }
 
 /** @deprecated 请使用 getCurrentUser。 */

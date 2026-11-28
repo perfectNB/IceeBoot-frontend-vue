@@ -3,7 +3,7 @@ import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { getSmsProviders, sendSms, querySmsStatus, querySmsBalance, type SmsProvider, type SmsResponse, type SmsSendDTO, type SmsStatusQuery, type SmsBalanceQuery } from '@/api'
+import { getSmsProviders, sendSms, getSmsStatus, getSmsBalance, type SmsProvider, type SmsResponse, type SmsSendDTO, type SmsStatusQuery, type SmsBalanceQuery } from '@/api'
 
 import { Refresh } from '@element-plus/icons-vue'
 import { hasPermission } from '@/utils/permission'
@@ -195,7 +195,7 @@ const handleQueryStatus = async () => {
       provider: statusForm.provider || undefined
     }
     queryingStatus.value = true
-    statusResult.value = await querySmsStatus(payload)
+    statusResult.value = await getSmsStatus(payload)
     ElMessage.success(t('smsManagement.querySuccess'))
   } catch {
     return
@@ -213,7 +213,7 @@ const handleQueryBalance = async () => {
       provider: balanceForm.provider || undefined
     }
     queryingBalance.value = true
-    balanceResult.value = await querySmsBalance(payload)
+    balanceResult.value = await getSmsBalance(payload)
     ElMessage.success(t('smsManagement.balanceQuerySuccess'))
   } catch {
     return

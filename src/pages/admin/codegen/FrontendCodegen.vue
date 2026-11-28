@@ -304,6 +304,10 @@ const generateCode = () => {
     ElMessage.error(t('frontendCodegen.invalidFields'))
     return
   }
+  if (!selectedApis.value.length || (!selectedApis.value.includes('list') && selectedApis.value.some(api => ['update', 'delete', 'detail'].includes(api)))) {
+    ElMessage.warning(t('frontendCodegen.invalidOperations'))
+    return
+  }
   const config = { ...configForm, fileName: configForm.fileName[0].toUpperCase() + configForm.fileName.slice(1) }
   const ordered = [...fields.value].sort((a, b) => a.sortValue - b.sortValue)
   generatedCode.vue = generateVueCode(config, ordered, selectedApis.value)

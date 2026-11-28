@@ -220,20 +220,33 @@ export const useUserStore = defineStore('user', () => {
     roles.value = []
   }
 
+  const sessionKey = prefix + 'sessionIdentity'
+  let sharedIdentity = safeGet(getStorage(), sessionKey)
+  const sameIdentity = () => tokenStorageType !== 'local' || sharedIdentity === safeGet(getStorage(), sessionKey)
+
   const logout = (): void => {
+    if (!sameIdentity()) {
+      window.location.reload()
+      return
+    }
     sessionVersion.value++
+    sharedIdentity = ''
+    safeRemove(getStorage(), sessionKey)
     clearAuthTokens()
     clearUser()
     resetDynamicRoutes()
   }
 
   const assertSession = (version: number) => {
-    if (version !== sessionVersion.value) throw new Error('登录状态已变更')
+    if (version !== sessionVersion.value || !sameIdentity()) throw new Error('登录状态已变更')
   }
 
   const startSession = (response: LoginResponse) => {
+    assertSession(sessionVersion.value)
     logout()
     setAuthTokens(response)
+    sharedIdentity = String(Date.now()) + '-' + Math.random().toString(36).slice(2)
+    safeSet(getStorage(), sessionKey, sharedIdentity)
   }
 
   const login = async (loginForm: LoginForm): Promise<LoginResponse> => {
@@ -243,7 +256,7 @@ export const useUserStore = defineStore('user', () => {
     startSession(response)
     const version = sessionVersion.value
     try {
-      const menus = await getUserMenus(undefined, { skipErrorMessage: true })
+      const menus = await getUserMenus({ skipErrorMessage: true })
       assertSession(version)
       setUser({ ...response.user, menus })
       return response
@@ -277,6 +290,27 @@ export const useUserStore = defineStore('user', () => {
     return roles.value.includes(role)
   }
 
+  // 身份切换重新建立路由；同一身份刷新凭据时保留当前编辑器。
+  if (tokenStorageType === 'local' && typeof window !== 'undefined') {
+    window.addEventListener('storage', event => {
+      if (event.storageArea !== getStorage()) return
+      const changedIdentity = sharedIdentity !== safeGet(getStorage(), sessionKey)
+      const signedOut = !!token.value && !safeGet(getStorage(), TOKEN_KEY)
+      if (changedIdentity || signedOut) {
+        sharedIdentity = safeGet(getStorage(), sessionKey)
+        sessionVersion.value++
+        clearUser()
+        resetDynamicRoutes()
+        window.location.reload()
+      } else if (event.key && [TOKEN_KEY, REFRESH_TOKEN_KEY, TOKEN_TYPE_KEY, EXPIRES_KEY].includes(event.key)) {
+        token.value = safeGet(getStorage(), TOKEN_KEY)
+        refreshToken.value = safeGet(getStorage(), REFRESH_TOKEN_KEY)
+        tokenType.value = safeGet(getStorage(), TOKEN_TYPE_KEY) || 'Bearer'
+        expires.value = Number(safeGet(getStorage(), EXPIRES_KEY)) || null
+      }
+    })
+  }
+
   // 初始化时获取token
   token.value = getToken()
   refreshToken.value = getRefreshToken()
@@ -301,6 +335,7 @@ export const useUserStore = defineStore('user', () => {
     getTokenExpires,
     setTokenExpires,
     setAuthTokens,
+    sameIdentity,
     startSession,
     sessionVersion,
     clearAuthTokens,

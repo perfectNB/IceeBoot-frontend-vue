@@ -1,11 +1,18 @@
+import { getLocale } from '@/locales'
 import type { UsageRow } from '@/api/agentConsole'
 
 export const totalTokens = (row: UsageRow) => row.inputTokens + row.outputTokens
-export const numberText = (value: number | null) => value == null ? '—' : value.toLocaleString('zh-CN')
-const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
-export const shortNumber = (value: number) => compact.format(value)
-const cny = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
-export const costText = (value: number | null) => value == null ? '未计价' : cny.format(value)
+const formats = (locale: string) => ({
+  whole: new Intl.NumberFormat(locale),
+  compact: new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }),
+  money: new Intl.NumberFormat(locale, { style: 'currency', currency: 'CNY' }),
+})
+const localized = { en: formats('en'), 'zh-CN': formats('zh-CN') }
+export const numberText = (value: number | null) => value == null ? '—' : localized[getLocale()].whole.format(value)
+export const shortNumber = (value: number) => localized[getLocale()].compact.format(value)
+export const costText = (value: number | null) => value == null
+  ? (getLocale() === 'en' ? 'Unpriced' : '未计价')
+  : localized[getLocale()].money.format(value)
 
 export function sumUsage(rows: UsageRow[], label = ''): UsageRow {
   const sum: UsageRow = { label, provider: null, calls: 0, knownCalls: 0, pricedCalls: 0,

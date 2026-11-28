@@ -7,20 +7,20 @@
   >
     <template #title>
       <el-icon v-if="menu.icon">
-        <component :is="menu.icon" />
+        <component :is="menuIcon(menu.icon)" />
       </el-icon>
       <span v-show="!collapsed">{{ menu.title }}</span>
     </template>
     
     <template v-for="child in menu.children" :key="child.id">
-      <SidebarMenuItem :menu="child" :parent-path="path" :collapsed="false" />
+      <SidebarMenuItem v-if="!child.hidden" :menu="child" :parent-path="path" :collapsed="false" />
     </template>
   </el-sub-menu>
   
   <!-- 没有子菜单的情况 -->
   <el-menu-item v-else :index="path" @click="handleMenuClick">
     <el-icon v-if="menu.icon">
-      <component :is="menu.icon" />
+      <component :is="menuIcon(menu.icon)" />
     </el-icon>
     <template #title>
       <span>{{ menu.title }}</span>
@@ -29,9 +29,10 @@
 </template>
 
 <script setup lang="ts">
+import { menuIcon } from '@/utils/menu-icon'
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { menuPath } from '@/router/menu-routes'
+import { validExternalLink, menuPath } from '@/router/menu-routes'
 import type { MenuItem } from '@/types'
 
 interface Props {
@@ -48,7 +49,7 @@ const path = computed(() => menuPath(props.menu.path, props.parentPath))
 const handleMenuClick = () => {
   // 如果是链接类型，直接跳转到外部链接
   if (props.menu.type === 'link') {
-    if (props.menu.link) window.open(props.menu.link, '_blank', 'noopener,noreferrer')
+    if (validExternalLink(props.menu.link)) window.open(props.menu.link, '_blank', 'noopener,noreferrer')
     return
   }
   void router.push(path.value)

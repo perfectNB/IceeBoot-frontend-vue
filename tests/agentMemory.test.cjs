@@ -50,6 +50,7 @@ function settings(permissions = () => true) {
   const source = fs.readFileSync(__dirname + '/../src/pages/admin/agent-console/components/AgentMemorySettings.vue', 'utf8')
     .match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + '\nexport const state = {scope,tab,scopeId,scopes,openedScopes,sharingOpened,editors,sharing,savePending,isDirty,busy,tabs}'
   const context = { exports: {}, defineProps: () => ({ agentId: 7 }), defineExpose() {}, require: name => {
+    if (name === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
     if (name === 'vue') return vue
     if (name === '@/utils/permission') return { hasPermission: permissions }
     if (name.endsWith('.vue')) return {}
@@ -62,7 +63,7 @@ function settings(permissions = () => true) {
 test('agent settings expose only agent-specific scopes, with the current agent fixed', async () => {
   const s = settings()
   assert.equal(s.scopeId.value, 7)
-  assert.deepEqual(Array.from(s.scopes, item => item.value), ['AGENT_USER', 'AGENT'])
+  assert.deepEqual(Array.from(s.scopes.value, item => item.value), ['AGENT_USER', 'AGENT'])
   s.scope.value = 'AGENT'; await vue.nextTick()
   assert.equal(s.scopeId.value, 7)
   assert.deepEqual([...s.openedScopes.value], ['AGENT_USER', 'AGENT'])

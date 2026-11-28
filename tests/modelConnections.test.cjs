@@ -27,7 +27,7 @@ function page() {
     if (name === 'vue') return { ...vue, onMounted: () => {} }
     if (name === 'element-plus') return { ElMessage: { success: () => {} } }
     if (name === '@/api/agentConsole') return { providers: defaults.map(([provider]) => provider), agentConsole: {
-      models: async () => [], saveModel: async (model) => saved.push(JSON.parse(JSON.stringify(model))),
+      getModels: async () => [], saveModel: async (model) => saved.push(JSON.parse(JSON.stringify(model))),
     } }
     if (name === '@/utils/permission') return { hasPermission: () => true }
     if (name === '@element-plus/icons-vue' || name.endsWith('.vue') || name.endsWith('.scss')) return {}

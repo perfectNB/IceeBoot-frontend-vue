@@ -3,7 +3,7 @@
   <div v-else-if="hasPermission('workflow:approval:published:api')" class="admin-page">
     <ApprovalCatalog diagram />
   </div>
-  <el-empty v-else description="没有发起审批的访问权限" />
+  <el-empty v-else :description="$t('workbench.approval.youDoNotHavePermissionToSubmit')" />
 </template>
 <script setup lang="ts">
 import './approval.css'

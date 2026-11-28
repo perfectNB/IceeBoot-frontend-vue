@@ -238,7 +238,7 @@
 
 <script setup lang="ts">
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
-import { ref, reactive, computed, inject, onMounted } from 'vue'
+import { ref, reactive, computed, inject, onBeforeUnmount, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Message,
@@ -501,7 +501,9 @@ const handleRefresh = () => {
 }
 
 // 初始化
+onBeforeUnmount(() => window.removeEventListener('iceeboot:messages-read', handleRefresh))
 onMounted(() => {
+  window.addEventListener('iceeboot:messages-read', handleRefresh)
   loadMessageStats()
   loadMessages()
 })

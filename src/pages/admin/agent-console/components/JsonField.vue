@@ -66,18 +66,18 @@ function useExample() {
 <template>
   <div class="json-field" :class="{ 'has-error': error }">
     <div class="editor-toolbar">
-      <span class="editor-language">JSON <span>· {{ lineCount }} 行</span></span>
+      <span class="editor-language">JSON <span>· {{ lineCount }} {{ $t('workbench.fields.rows') }}</span></span>
       <div class="editor-actions">
         <el-popconfirm
           v-if="example"
-          title="用示例替换当前 JSON 内容？"
+          :title="$t('workbench.fields.replaceTheCurrentJSONWithTheExample')"
           confirm-button-text="填入示例"
           cancel-button-text="取消"
           @confirm="useExample"
         >
-          <template #reference><el-button text size="small" :icon="DocumentCopy">填入示例</el-button></template>
+          <template #reference><el-button text size="small" :icon="DocumentCopy">{{ $t('workbench.fields.insertExample') }}</el-button></template>
         </el-popconfirm>
-        <el-button text size="small" :icon="MagicStick" :disabled="!!error" @click="format">格式化</el-button>
+        <el-button text size="small" :icon="MagicStick" :disabled="!!error" @click="format">{{ $t('workbench.fields.format') }}</el-button>
       </div>
     </div>
     <el-input
@@ -93,7 +93,7 @@ function useExample() {
     />
     <div class="editor-footer">
       <p v-if="error" role="alert" class="json-error">{{ error }}</p>
-      <p v-else class="json-status"><el-icon aria-hidden="true"><Check /></el-icon>格式正确<span v-if="hint"> · {{ hint }}</span></p>
+      <p v-else class="json-status"><el-icon aria-hidden="true"><Check /></el-icon>{{ $t('workbench.fields.validFormat') }}<span v-if="hint"> · {{ hint }}</span></p>
     </div>
   </div>
 </template>

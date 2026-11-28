@@ -22,14 +22,14 @@
       </div>
     </template>
     <el-tabs v-model="tab" class="preview">
-      <el-tab-pane label="审批路径" name="path">
+      <el-tab-pane :label="$t('workbench.approvalPath')" name="path">
         <div class="path-layout">
           <div class="stage">
             <header>
               <h3>
-                流程图 <small>· {{ design.nodes.length }} 个审批节点</small>
+                {{ $t('workbench.approval.workflowDiagram') }} <small>· {{ design.nodes.length }} {{ $t('workbench.approval.approvalNodes') }}</small>
               </h3>
-              <small>点击节点查看流转规则</small>
+              <small>{{ $t('workbench.approval.selectANodeToSeeItsRouting') }}</small>
             </header>
             <ApprovalGraph
               :design="design"
@@ -66,7 +66,7 @@
         </div>
       </el-tab-pane>
       <el-tab-pane :label="'申请表单 · ' + design.fields.length" name="fields">
-        <el-empty v-if="!design.fields.length" description="此流程无需填写表单字段" :image-size="60" />
+        <el-empty v-if="!design.fields.length" :description="$t('workbench.approval.thisWorkflowHasNoFormFields')" :image-size="60" />
         <ul v-else class="field-list">
           <li v-for="f in design.fields" :key="f.key">
             <div>

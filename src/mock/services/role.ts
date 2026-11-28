@@ -3,14 +3,15 @@
  */
 
 import type { Role, PageParams, PageResult } from '@/types'
+import { permissionsForRole, defaultMenuGrant } from './grants'
 import { MockPermissionService } from './permission'
 import { mockRoles, mockMenus } from '../data'
 import { mockLog, mockDelay } from '@/config/mock'
 
-function markGranted<T extends { id: string | number; children?: T[] }>(rows: T[], selected: Set<string>, all: boolean): T[] {
+function markGranted<T extends { id: string | number; children?: T[] }>(rows: T[], selected: (row: T) => boolean): T[] {
   return rows.map(row => ({
-    ...row, hasPermission: all || selected.has(String(row.id)),
-    children: row.children ? markGranted(row.children, selected, all) : undefined,
+    ...row, hasPermission: selected(row),
+    children: row.children ? markGranted(row.children, selected) : undefined,
   }))
 }
 
@@ -69,12 +70,13 @@ export class MockRoleService {
       throw new Error('角色不存在')
     }
     
+    const permissions = permissionsForRole(role.code)
     if (include === 'permissions') {
       const tree = await MockPermissionService.getAllPermissions()
-      return { ...role, permissionTree: markGranted(tree, new Set(role.permissions), role.code === 'superAdmin' && !role.permissions) }
+      return { ...role, permissionTree: markGranted(tree, item => role.permissions ? role.permissions.includes(String(item.id)) : permissions.has('*:*:*') || permissions.has(item.code)) }
     }
     if (include === 'menus') {
-      return { ...role, menuTree: markGranted(mockMenus, new Set(role.menus), role.code === 'superAdmin' && !role.menus) }
+      return { ...role, menuTree: markGranted(mockMenus, item => role.menus ? role.menus.includes(String(item.id)) : defaultMenuGrant(role.code, item.permissions, permissions)) }
     }
     return { ...role }
   }
@@ -85,7 +87,7 @@ export class MockRoleService {
     mockLog('创建角色', roleData)
     
     const newRole: Role = {
-      id: Math.max(...mockRoles.map(r => Number(r.id))) + 1,
+      id: Math.max(0, ...mockRoles.map(r => Number(r.id))) + 1,
       name: roleData.name || '',
       code: roleData.code || '',
       description: roleData.description,
@@ -120,6 +122,15 @@ export class MockRoleService {
     return updatedRole
   }
   
+  static async deleteRoles(ids: number[]): Promise<void> {
+    await mockDelay()
+    const wanted = new Set(ids)
+    if (ids.some(id => !mockRoles.some(role => Number(role.id) === id))) throw new Error('角色不存在')
+    for (let i = mockRoles.length - 1; i >= 0; i--) {
+      if (wanted.has(Number(mockRoles[i]!.id))) mockRoles.splice(i, 1)
+    }
+  }
+
   // 删除角色
   static async deleteRole(roleId: number): Promise<boolean> {
     await mockDelay()

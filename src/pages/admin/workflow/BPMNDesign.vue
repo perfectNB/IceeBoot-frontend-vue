@@ -1,5 +1,5 @@
 <template>
-  <ApprovalWorkspace label="审批设计" permission="drafts">
+  <ApprovalWorkspace :label="$t('workbench.approval.approvalDesigner')" permission="drafts">
     <ApprovalDesigner />
     <template #legacy><LegacyBPMNDesign /></template>
   </ApprovalWorkspace>

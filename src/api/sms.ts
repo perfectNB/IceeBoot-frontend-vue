@@ -188,7 +188,7 @@ export const sendSms = async (data: SmsSendDTO): Promise<SmsResponse> => {
   return await request.post<SmsResponse>('/api/v1/sms/send', data as Record<string, unknown>)
 }
 
-export const querySmsStatus = async (data: SmsStatusQuery): Promise<SmsResponse> => {
+export const getSmsStatus = async (data: SmsStatusQuery): Promise<SmsResponse> => {
   if (isMockEnabled()) {
     return {
       success: true,
@@ -201,7 +201,7 @@ export const querySmsStatus = async (data: SmsStatusQuery): Promise<SmsResponse>
   return await request.post<SmsResponse>('/api/v1/sms/status', data as Record<string, unknown>)
 }
 
-export const querySmsBalance = async (data: SmsBalanceQuery): Promise<SmsResponse> => {
+export const getSmsBalance = async (data: SmsBalanceQuery): Promise<SmsResponse> => {
   if (isMockEnabled()) {
     return {
       success: true,
@@ -251,3 +251,9 @@ export const updateSMSKeyStatus = updateSmsKeyStatus
 
 /** @deprecated 请使用 createSmsKey。 */
 export const addSMSKey = createSmsKey
+
+/** @deprecated Use getSmsStatus. */
+export const querySmsStatus = getSmsStatus
+
+/** @deprecated Use getSmsBalance. */
+export const querySmsBalance = getSmsBalance

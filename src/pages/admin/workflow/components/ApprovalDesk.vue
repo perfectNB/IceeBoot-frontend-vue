@@ -6,32 +6,32 @@
         inbox ? '查看待我审批的任务和我已处理的审批。' : '从已发布的流程发起申请，在这里跟进结果。'
       "
     >
-      <el-button @click="load">刷新</el-button>
+      <el-button @click="load">{{ $t('common.refresh') }}</el-button>
       <el-button v-if="!inbox && can('start') && can('published')" type="primary" @click="openStart()">
-        发起审批
+        {{ $t('workbench.requestApproval') }}
       </el-button>
     </AdminPageHeader>
     <div class="approval-panel">
       <el-tabs v-model="scope" @tab-change="load">
-        <el-tab-pane v-if="inbox" label="待办" name="inbox" />
-        <el-tab-pane v-if="inbox" label="已处理" name="handled" />
-        <el-tab-pane v-if="!inbox" label="我发起的" name="mine" />
-        <el-tab-pane v-if="!inbox" label="被驳回的申请" name="rejected" />
+        <el-tab-pane v-if="inbox" :label="$t('workbench.approval.toDo')" name="inbox" />
+        <el-tab-pane v-if="inbox" :label="$t('workbench.approval.completed')" name="handled" />
+        <el-tab-pane v-if="!inbox" :label="$t('workbench.approval.myRequests')" name="mine" />
+        <el-tab-pane v-if="!inbox" :label="$t('workbench.approval.rejectedRequests')" name="rejected" />
       </el-tabs>
       <form class="case-search" role="search" @submit.prevent="search">
         <el-input
           v-model="activeTab.input"
           clearable
-          aria-label="流程名称"
-          placeholder="搜索流程名称"
+          :aria-label="$t('workbench.workflowName')"
+          :placeholder="$t('workbench.searchWorkflowNames')"
           :prefix-icon="Search"
           @clear="search"
         />
-        <el-select v-if="!inbox" v-model="activeTab.status" aria-label="审批状态" @change="search">
-          <el-option label="全部状态" value="all" />
+        <el-select v-if="!inbox" v-model="activeTab.status" :aria-label="$t('workbench.approval.approvalStatus')" @change="search">
+          <el-option :label="$t('workbench.allStatuses')" value="all" />
           <el-option v-for="(label, value) in statusOptions" :key="value" :label="label" :value="value" />
         </el-select>
-        <el-button native-type="submit" type="primary">查询</el-button>
+        <el-button native-type="submit" type="primary">{{ $t('workbench.search') }}</el-button>
       </form>
       <div v-loading="loading" class="approval-list">
         <div v-for="r in items" :key="r.id" class="approval-list-item">
@@ -40,7 +40,7 @@
           </span>
           <div class="approval-list-name">
             <strong>{{ r.title }}</strong>
-            <small>第 {{ r.round }} 轮 · {{ date(r.updatedAt) }}</small>
+            <small>{{ $t('workbench.approval.round') }} {{ r.round }} {{ $t('workbench.approval.separator') }} {{ date(r.updatedAt) }}</small>
           </div>
           <el-tag :type="tone(r.status)" effect="light">{{ status[r.status] }}</el-tag>
           <el-button
@@ -54,7 +54,7 @@
         <el-empty v-if="!loading && !items.length" :image-size="68" :description="activeTab.keyword || activeTab.status !== 'all' ? '没有匹配的流程' : empty[scope]" />
       </div>
       <footer class="case-pagination">
-        <span>共 {{ activeTab.total }} 条</span>
+        <span>{{ $t('workbench.approval.totalOf') }} {{ activeTab.total }} {{ $t('workbench.approval.records') }}</span>
         <el-pagination
           :key="scope"
           :current-page="activeTab.current"
@@ -72,7 +72,7 @@
     <el-dialog
       v-model="starting"
       destroy-on-close
-      title="发起审批"
+      :title="$t('workbench.requestApproval')"
       width="min(570px,94vw)"
       :close-on-click-modal="false"
     >
@@ -84,8 +84,8 @@
         <el-tag size="small">v{{ chosen.version }}</el-tag>
       </div>
       <label v-else class="approval-label">
-        已发布流程
-        <el-select v-model="code" placeholder="选择审批流程" filterable @change="values = {}">
+        {{ $t('workbench.approval.publishedWorkflows') }}
+        <el-select v-model="code" :placeholder="$t('workbench.approval.selectApprovalWorkflow')" filterable @change="values = {}">
           <el-option
             v-for="b in published"
             :key="b.design.code"
@@ -96,14 +96,14 @@
       </label>
       <el-empty
         v-if="!published.length"
-        description="暂无可发起的流程，请先在流程设计中发布"
+        :description="$t('workbench.approval.publishAWorkflowInTheDesignerBefore')"
         :image-size="55"
       />
       <ApprovalForm v-if="chosen" v-model="values" :fields="chosen.design.fields" />
-      <p v-if="chosen" class="approval-hint">提交后本轮表单将锁定。被驳回后可修改并重新发起。</p>
+      <p v-if="chosen" class="approval-hint">{{ $t('workbench.approval.submittingLocksThisRoundSFormRevise') }}</p>
       <template #footer>
-        <el-button @click="starting = false">取消</el-button>
-        <el-button type="primary" :disabled="!chosen" :loading="busy" @click="submit">提交申请</el-button>
+        <el-button @click="starting = false">{{ $t('common.cancel') }}</el-button>
+        <el-button type="primary" :disabled="!chosen" :loading="busy" @click="submit">{{ $t('workbench.submitRequest') }}</el-button>
       </template>
     </el-dialog>
     <el-drawer
@@ -114,14 +114,14 @@
     >
       <div v-if="detail" class="approval-detail">
         <div class="approval-toolbar">
-          <strong>第 {{ detail.item.round }} 轮申请</strong>
+          <strong>{{ $t('workbench.approval.round') }} {{ detail.item.round }} {{ $t('workbench.approval.requestRound') }}</strong>
           <el-tag :type="tone(detail.item.status)">{{ status[detail.item.status] }}</el-tag>
         </div>
-        <p class="approval-hint">{{ detail.design.code }} · 模板 v{{ detail.version }}</p>
-        <h3>本轮审批路径</h3>
+        <p class="approval-hint">{{ detail.design.code }} {{ $t('workbench.approval.templateV') }}{{ detail.version }}</p>
+        <h3>{{ $t('workbench.approval.approvalPathForThisRound') }}</h3>
         <div class="approval-path">
           <span
-            >发起<small>{{ roundStarter }}</small></span
+            >{{ $t('workbench.approval.submit') }}<small>{{ roundStarter }}</small></span
           >
           <span v-for="step in routeSteps" :key="step.id" :class="{ active: step.id === detail.item.node }">
             {{ step.name }}<small v-for="line in step.reviewers" :key="line">{{ line }}</small>
@@ -129,14 +129,14 @@
           <span>{{ detail.item.status === 'REJECTED' ? '本轮驳回' : '结束' }}</span>
         </div>
         <template v-if="detail.tasks?.length">
-          <h3>当前待办</h3>
+          <h3>{{ $t('workbench.approval.currentTask') }}</h3>
           <div class="approval-path">
             <span v-for="t in detail.tasks" :key="t.id"
               >{{ nodeName(t.node) }} · {{ detail.roleNames?.[t.role] || t.role }}</span
             >
           </div>
         </template>
-        <h3>申请信息</h3>
+        <h3>{{ $t('workbench.approval.requestDetails') }}</h3>
         <ApprovalForm v-if="editing" v-model="values" :fields="detail.design.fields" />
         <dl v-else class="approval-data">
           <template v-for="f in detail.design.fields" :key="f.key">
@@ -144,8 +144,8 @@
             <dd>{{ formValue(detail.values, f.key) || '—' }}</dd>
           </template>
         </dl>
-        <p v-if="!detail.design.fields.length" class="approval-hint">此流程无需填写表单。</p>
-        <h3>审批记录</h3>
+        <p v-if="!detail.design.fields.length" class="approval-hint">{{ $t('workbench.approval.thisWorkflowHasNoForm') }}</p>
+        <h3>{{ $t('workbench.approval.approvalHistory') }}</h3>
         <ol class="approval-history">
           <li v-for="(e, i) in detail.history" :key="i">
             <div class="approval-toolbar">
@@ -153,13 +153,13 @@
               <time>{{ date(e.time) }}</time>
             </div>
             <small
-              >第 {{ e.round }} 轮 ·
+              >{{ $t('workbench.approval.round') }} {{ e.round }} {{ $t('workbench.approval.separator') }}
               {{ e.action === 'APPROVE' || e.action === 'REJECT' ? '审批人' : '操作人' }} {{ e.actor
               }}{{ e.role ? ' · ' + (detail.roleNames?.[e.role] || e.role) : '' }}</small
             >
             <p v-if="e.reason">{{ e.reason }}</p>
             <details v-if="e.values && detail.design.fields.length">
-              <summary>查看本轮提交的表单</summary>
+              <summary>{{ $t('workbench.approval.viewTheSubmittedFormForThisRound') }}</summary>
               <dl class="approval-data">
                 <template v-for="f in detail.design.fields" :key="f.key">
                   <dt>{{ f.label }}</dt>
@@ -171,8 +171,8 @@
         </ol>
         <div v-if="inbox && scope === 'inbox' && detail.canReview && can('review')" class="approval-decision">
           <label v-if="myTasks.length > 1" class="approval-label">
-            以哪个角色办理
-            <el-select v-model="taskId" placeholder="请选择本次办理角色">
+            {{ $t('workbench.approval.actingRole') }}
+            <el-select v-model="taskId" :placeholder="$t('workbench.approval.selectARoleForThisAction')">
               <el-option
                 v-for="t in myTasks"
                 :key="t.id"
@@ -182,26 +182,26 @@
             </el-select>
           </label>
           <label class="approval-label">
-            审批意见
+            {{ $t('workbench.reviewComments') }}
             <el-input
               v-model="reason"
               type="textarea"
               :rows="3"
               maxlength="2000"
-              placeholder="请填写处理依据，驳回时必填"
+              :placeholder="$t('workbench.approval.describeTheReasonAReasonIsRequired')"
             />
           </label>
           <div class="approval-actions">
-            <el-button type="danger" plain :loading="busy" @click="review('reject')">驳回申请</el-button>
-            <el-button type="primary" :loading="busy" @click="review('approve')">审批通过</el-button>
+            <el-button type="danger" plain :loading="busy" @click="review('reject')">{{ $t('workbench.approval.rejectRequest') }}</el-button>
+            <el-button type="primary" :loading="busy" @click="review('approve')">{{ $t('workbench.approval.approve') }}</el-button>
           </div>
         </div>
         <div
           v-if="!inbox && detail.mine && detail.item.status === 'REJECTED' && can('revise')"
           class="approval-actions"
         >
-          <el-button v-if="editing" @click="editing = false">取消修改</el-button>
-          <el-button v-else type="danger" plain @click="voidCase">作废申请</el-button>
+          <el-button v-if="editing" @click="editing = false">{{ $t('workbench.approval.cancelEdits') }}</el-button>
+          <el-button v-else type="danger" plain @click="voidCase">{{ $t('workbench.approval.voidRequest') }}</el-button>
           <el-button type="primary" :loading="busy" @click="resubmit">
             {{ editing ? '提交新一轮' : '修改并重新发起' }}
           </el-button>

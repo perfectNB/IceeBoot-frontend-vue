@@ -110,6 +110,7 @@
                 :disabled="!hasPermission('third:sms:edit')"
                 :active-value="'active'"
                 :inactive-value="'inactive'"
+                :loading="changingKeys.has(row.id)"
                 @change="handleKeyStatusChange(row)"
               />
             </template>
@@ -351,13 +352,18 @@ const handleDeleteKey = async (key: SmsKey) => {
 }
 
 // 密钥状态变更
+const changingKeys = ref(new Set<number>())
 const handleKeyStatusChange = async (key: SmsKey) => {
+  if (changingKeys.value.has(key.id)) return
+  changingKeys.value.add(key.id)
   try {
     await updateSmsKeyStatus(currentProvider.value!.providerName, key.id, key.status)
     ElMessage.success(t('thirdSms.keyStatusUpdateSuccess'))
   } catch {
     ElMessage.error(t('thirdSms.keyStatusUpdateFailed'))
     key.status = key.status === 'active' ? 'inactive' : 'active'
+  } finally {
+    changingKeys.value.delete(key.id)
   }
 }
 
@@ -378,14 +384,6 @@ const handleSubmitKey = async () => {
       await updateSmsKey(currentProvider.value!.providerName, keyForm.id, keyData)
       ElMessage.success(t('thirdSms.keyUpdateSuccess'))
 
-      // 重新加载所有服务商数据
-      await loadProviders()
-
-      // 更新当前服务商数据
-      const updatedProvider = providerList.value.find(p => p.providerName === currentProvider.value!.providerName)
-      if (updatedProvider) {
-        currentProvider.value = updatedProvider
-      }
     } else {
       // 新增模式
       const keyData = {

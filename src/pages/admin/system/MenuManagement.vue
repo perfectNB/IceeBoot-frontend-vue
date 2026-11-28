@@ -85,7 +85,7 @@
         <el-table-column prop="title" :label="t('menuManagement.menuName')" min-width="200">
           <template #default="{ row }">
             <el-icon v-if="row.icon" class="menu-icon">
-              <component :is="row.icon" />
+              <component :is="menuIcon(row.icon)" />
             </el-icon>
             {{ row.title }}
           </template>
@@ -101,9 +101,9 @@
         </el-table-column>
         <el-table-column prop="sort" :label="t('menuManagement.sort')" width="80" />
         <el-table-column prop="requiresAuth" :label="t('menuManagement.requiresAuth')" width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.requiresAuth ? 'success' : 'danger'">
-              {{ row.requiresAuth ? t('menuManagement.yes') : t('menuManagement.no') }}
+          <template #default>
+            <el-tag type="success">
+              {{ t('menuManagement.yes') }}
             </el-tag>
           </template>
         </el-table-column>
@@ -188,7 +188,7 @@
             >
               <template #prepend>
                 <el-icon v-if="formData.icon" class="selected-icon">
-                  <component :is="formData.icon" />
+                  <component :is="menuIcon(formData.icon)" />
                 </el-icon>
                 <el-icon v-else class="placeholder-icon">
                   <Picture />
@@ -216,7 +216,7 @@
           <el-input-number v-model="formData.sort" :min="0" />
         </el-form-item>
         <el-form-item :label="t('menuManagement.requiresAuth')">
-          <el-switch v-model="formData.requiresAuth" />
+          <el-switch :model-value="true" disabled />
         </el-form-item>
 
       </el-form>
@@ -252,7 +252,7 @@
             @click="selectIcon(iconName)"
           >
             <el-icon class="icon">
-              <component :is="iconName" />
+              <component :is="menuIcon(iconName)" />
             </el-icon>
             <span class="icon-name">{{ iconName }}</span>
           </div>
@@ -268,8 +268,9 @@
 <script setup lang="ts">
 import { filterTree, parentMenuTree, treeRowFields } from './management-tree'
 import { useLatestLoad } from '@/composables/useLatestLoad'
-import * as menuIcons from '@element-plus/icons-vue'
+import { menuIcon, menuIconNames } from '@/utils/menu-icon'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
+import { validExternalLink } from '@/router/menu-routes'
 import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox, type FormRules } from 'element-plus'
 import { Plus, Refresh, Edit, Delete, Search, Sort, Picture } from '@element-plus/icons-vue'
@@ -291,7 +292,7 @@ const tableRef = ref()
 const iconSearchKeyword = ref('')
 
 // 图标列表数据
-const iconList = Object.keys(menuIcons).sort()
+const iconList = menuIconNames
 
 // 过滤后的图标列表
 const filteredIconList = computed(() => {
@@ -336,7 +337,7 @@ const formRules = computed((): FormRules => {
 
   // 根据类型动态添加验证规则
   if (formData.value.type === 'link') {
-    rules.link = [{ required: true, message: t('menuManagement.linkRequired'), trigger: 'blur' }]
+    rules.link = [{ validator: (_rule, value, done) => done(validExternalLink(value) ? undefined : new Error('请输入完整的 HTTP 或 HTTPS 地址')), trigger: 'blur' }, { required: true, message: t('menuManagement.linkRequired'), trigger: 'blur' }]
   } else {
     rules.path = [{ required: true, message: t('menuManagement.pathRequired'), trigger: 'blur' }]
   }

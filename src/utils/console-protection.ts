@@ -22,7 +22,7 @@ interface ProtectionConfig {
 }
 
 const defaultConfig: ProtectionConfig = {
-  enabled: import.meta.env.PROD && !isMockEnabled(), // 仅在生产环境且非Mock模式下启用
+  enabled: import.meta.env.PROD && import.meta.env.VITE_CONSOLE_PROTECTION === 'true' && !isMockEnabled(), // 仅在生产环境且非Mock模式下启用
   detectInterval: 1000,
   warningMessage: '检测到开发者工具，为了系统安全，请关闭控制台！',
   showAlert: true,

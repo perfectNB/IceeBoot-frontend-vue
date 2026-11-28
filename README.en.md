@@ -181,6 +181,10 @@ Home / Sign-in / Admin pages
 
 The landing page and administration area share a documentation URL. For self-hosted documentation, set `VITE_DOCS_URL` at build time, for example to `/document/index.html`.
 
+Production builds use the same-origin `/iceeboot` API base by default. The student CRUD example runs in mock mode. Set `VITE_STUDENT_EXAMPLE_API=true` to enable the example with a deployed student API. Set `VITE_CONSOLE_PROTECTION=true` to enable production console restrictions.
+
+Accounts that edit role grants need access to the current grant IDs. Before saving, the editor reads `GET /api/v1/role-menus/role/{roleId}/menus` or `GET /api/v1/role-permissions/role/{roleId}/permissions` to retain grants outside the visible tree.
+
 Set `VITE_APP_BASE_API` in the build environment before building for production. Serve `dist/` as the site root. Vue Router uses history mode, so configure the web server to return `index.html` when a user directly opens or refreshes an `/admin/…` page. If the API uses the same domain, match the API reverse proxy route before applying the page fallback.
 
 When extending an API, update the live request, its mock service, and the tests together. Verify the total count and pagination after permission filtering. If users see different menus or actions than expected, check their role's menu grants first, then the API permissions for the affected actions.

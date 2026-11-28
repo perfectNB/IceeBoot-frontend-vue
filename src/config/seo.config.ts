@@ -12,6 +12,7 @@ export const SITE_CONFIG = {
   domain: 'https://iceeboot.yxycompany.com',
   // 网站名称 - 请修改为实际项目名称
   siteName: 'IceeBoot',
+  registration: '京ICP备2024086986号-2',
   // 网站全称 - 请修改为实际项目全称
   fullSiteName: 'IceeBoot AI 应用开发脚手架',
   // 网站描述 - 请修改为实际项目描述

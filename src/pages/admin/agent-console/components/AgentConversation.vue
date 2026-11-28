@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ChatLineSquare, CircleCheck, Clock, Cpu, Plus, Promotion, Search, User, VideoPause, Close, Document, Operation, Refresh, Paperclip, CopyDocument, ArrowDown } from '@element-plus/icons-vue'
-import MarkdownIt from 'markdown-it'
+import { renderMarkdown } from '../message-format'
 import { agentConsole, type AgentView, type AgentSession, type AgentMessage, type AgentProgress, type AgentFile } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
 import AgentRunSummary from './AgentRunSummary.vue'
@@ -24,7 +24,7 @@ async function loadFiles(runId: string, event?: Event, refresh = false) {
   if (!current.value || !hasPermission('ai:file:list:api') || fileLoading.value[runId] || (!refresh && runFiles.value[runId])) return
   const token = generation, session = current.value.sessionId
   fileLoading.value[runId] = true; fileErrors.value[runId] = ''
-  try { const rows = await agentConsole.files(agentId(), session, runId); if (alive && token === generation) runFiles.value[runId] = rows }
+  try { const rows = await agentConsole.getFiles(agentId(), session, runId); if (alive && token === generation) runFiles.value[runId] = rows }
   catch { if (alive && token === generation) fileErrors.value[runId] = '文件加载失败，请重试。' }
   finally { if (alive && token === generation) fileLoading.value[runId] = false }
 }
@@ -109,7 +109,7 @@ async function loadTrace(message: AgentMessage, event?: Event, refresh = false) 
   traceLoading.value[message.runId] = true
   traceErrors.value[message.runId] = ''
   try {
-    const rows = await agentConsole.progress(agentId(), current.value!.sessionId, message.runId)
+    const rows = await agentConsole.getProgress(agentId(), current.value!.sessionId, message.runId)
     if (alive && token === generation) traces.value[message.runId] = rows
   } catch { if (alive && token === generation) traceErrors.value[message.runId] = '过程加载失败，请重试' }
   finally { if (alive) traceLoading.value[message.runId] = false }
@@ -175,13 +175,6 @@ const visibleSessions = computed(() => {
   const query = sessionQuery.value.trim().toLowerCase()
   return sessions.value.filter(session => session.title.toLowerCase().includes(query))
 })
-const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true }).disable('image')
-markdown.renderer.rules.link_open = (tokens, index, options, _env, self) => {
-  tokens[index]!.attrSet('target', '_blank')
-  tokens[index]!.attrSet('rel', 'noopener noreferrer')
-  return self.renderToken(tokens, index, options)
-}
-function renderMarkdown(content: string) { return markdown.render(content) }
 const displayMessages = computed(() => messages.value.map(message => ({
   ...message,
   html: message.role === 'assistant' && message.content ? renderMarkdown(message.content) : '',
@@ -225,7 +218,7 @@ function scheduleRefresh() {
   const token = generation
   poll = setTimeout(async () => {
     try {
-      const rows = await agentConsole.messages(agentId(), current.value!.sessionId)
+      const rows = await agentConsole.getMessages(agentId(), current.value!.sessionId)
       if (alive && token === generation) {
         mergeStored(rows)
         if (inspectorOpen.value && inspectedRun.value) await openInspector(inspectorTab.value, inspectedRun.value, true)
@@ -263,7 +256,7 @@ async function select(session: AgentSession) {
   loading.value = true
   failed.value = false
   try {
-    const rows = await agentConsole.messages(agentId(), session.sessionId)
+    const rows = await agentConsole.getMessages(agentId(), session.sessionId)
     if (!alive || token !== generation) return
     messages.value = rows
     const lastReply = [...rows].reverse().find(row => row.role === 'assistant')
@@ -271,8 +264,8 @@ async function select(session: AgentSession) {
       void loadTrace(lastReply)
       if (inspectorOpen.value && inspectorTab.value === 'files') void loadFiles(lastReply.runId)
     }
-    if (hasPermission('ai:file:list:api') && agentConsole.files) {
-      try { const files = await agentConsole.files(agentId(), session.sessionId, ''); if (alive && token === generation) pendingAttachments.value = files }
+    if (hasPermission('ai:file:list:api')) {
+      try { const files = await agentConsole.getFiles(agentId(), session.sessionId, ''); if (alive && token === generation) pendingAttachments.value = files }
       catch { /* 附件列表失败不覆盖对话状态，上传时仍会校验归属。 */ }
     }
     scheduleRefresh()
@@ -287,7 +280,7 @@ async function loadSessions(append = false) {
   historyError.value = ''
   if (initial) { loading.value = true; failed.value = false }
   try {
-    const rows = await agentConsole.sessions(agentId(), append ? sessions.value.length : 0)
+    const rows = await agentConsole.getSessions(agentId(), append ? sessions.value.length : 0)
     if (!alive) return
     sessions.value = append ? [...sessions.value, ...rows] : rows
     moreSessions.value = rows.length === 50
@@ -319,7 +312,7 @@ async function older() {
   olderLoading.value = true
   following.value = false
   try {
-    const rows = await agentConsole.messages(agentId(), current.value.sessionId, messages.value[0].id)
+    const rows = await agentConsole.getMessages(agentId(), current.value.sessionId, messages.value[0].id)
     if (!alive || token !== generation) return
     const previousHeight = thread.value?.scrollHeight || 0
     const previousTop = thread.value?.scrollTop || 0
@@ -454,7 +447,7 @@ async function send() {
     clearTimeout(flushTimer); clearInterval(elapsedTimer)
     if (alive && current.value) {
       try {
-        const rows = await agentConsole.messages(agentId(), current.value.sessionId)
+        const rows = await agentConsole.getMessages(agentId(), current.value.sessionId)
         if (alive) { mergeStored(rows); moreMessages.value ||= messages.value.length <= rows.length && rows.length === 100; if (liveRunId.value && hasPermission('ai:file:list:api')) void loadFiles(liveRunId.value, undefined, true); await bottom() }
       } catch { if (alive) failed.value = true }
     }
@@ -470,22 +463,22 @@ onMounted(() => loadSessions())
 </script>
 <template>
   <div class="conversation" :class="{ 'inspector-open': inspectorOpen }">
-    <section class="chat" aria-label="对话内容">
+    <section class="chat" :aria-label="$t('workbench.conversation')">
       <header class="chat-heading">
-        <div class="chat-heading-title"><strong :title="current?.title">{{ current?.title || '新对话' }}</strong><span v-if="current" class="version-badge">v{{ current.version }}</span><span class="autosave-note"><el-icon aria-hidden="true"><CircleCheck /></el-icon>自动保存</span></div>
+        <div class="chat-heading-title"><strong :title="current?.title">{{ current?.title || '新对话' }}</strong><span v-if="current" class="version-badge">v{{ current.version }}</span><span class="autosave-note"><el-icon aria-hidden="true"><CircleCheck /></el-icon>{{ $t('workbench.conversation.autosave') }}</span></div>
         <div class="workspace-actions">
-          <el-button text :icon="Clock" @click="historyVisible = true">会话历史</el-button>
-          <el-button v-if="hasPermission('ai:session:create:api')" :icon="Plus" class="new-session-button" :disabled="sending || loading || uploading || recovering" :loading="creating" @click="create">新会话</el-button>
-          <el-button v-if="canInspect" text :icon="Operation" :class="{ 'is-selected': inspectorOpen }" :aria-expanded="inspectorOpen" @click="toggleInspector">过程与文件</el-button>
+          <el-button text :icon="Clock" @click="historyVisible = true">{{ $t('workbench.conversationHistory') }}</el-button>
+          <el-button v-if="hasPermission('ai:session:create:api')" :icon="Plus" class="new-session-button" :disabled="sending || loading || uploading || recovering" :loading="creating" @click="create">{{ $t('workbench.conversation.newConversation') }}</el-button>
+          <el-button v-if="canInspect" text :icon="Operation" :class="{ 'is-selected': inspectorOpen }" :aria-expanded="inspectorOpen" @click="toggleInspector">{{ $t('workbench.conversation.activityAndFiles') }}</el-button>
         </div>
       </header>
       <div class="workspace-main">
-        <section class="chat-main" aria-label="聊天记录与输入">
-          <div v-if="failed" role="alert" class="load-error"><span>对话记录暂时无法加载。</span><el-button text :disabled="sending" @click="current ? select(current) : loadSessions()">重新加载</el-button></div>
-          <div ref="thread" v-loading="loading" class="thread" tabindex="0" @scroll="onThreadScroll" role="log" aria-label="消息历史" aria-live="polite" :aria-busy="loading">
+        <section class="chat-main" :aria-label="$t('workbench.conversation.chatHistoryAndInput')">
+          <div v-if="failed" role="alert" class="load-error"><span>{{ $t('workbench.conversation.couldNotLoadConversationHistory') }}</span><el-button text :disabled="sending" @click="current ? select(current) : loadSessions()">{{ $t('workbench.reload') }}</el-button></div>
+          <div ref="thread" v-loading="loading" class="thread" tabindex="0" @scroll="onThreadScroll" role="log" :aria-label="$t('workbench.conversation.messageHistory')" aria-live="polite" :aria-busy="loading">
             <div class="thread-content">
-              <div v-if="moreMessages" class="older-messages"><el-button :icon="Clock" :loading="olderLoading" text @click="older">加载更早的消息</el-button></div>
-              <div v-if="!messages.length && !loading && !failed" class="chat-welcome"><span class="welcome-symbol"><el-icon aria-hidden="true"><ChatLineSquare /></el-icon></span><h3>与 {{ agent.draft.name }} 开始对话</h3><p>发送一个问题或任务，从这里开始。</p><small>会话自动保存，可随时从历史中继续。</small></div>
+              <div v-if="moreMessages" class="older-messages"><el-button :icon="Clock" :loading="olderLoading" text @click="older">{{ $t('workbench.conversation.loadEarlierMessages') }}</el-button></div>
+              <div v-if="!messages.length && !loading && !failed" class="chat-welcome"><span class="welcome-symbol"><el-icon aria-hidden="true"><ChatLineSquare /></el-icon></span><h3>{{ $t('workbench.conversation.with') }} {{ agent.draft.name }} {{ $t('workbench.startConversation') }}</h3><p>{{ $t('workbench.conversation.sendAQuestionOrTaskToGet') }}</p><small>{{ $t('workbench.conversation.conversationsAreSavedAutomaticallyResumeOneFrom') }}</small></div>
               <article v-for="message in displayMessages" :key="message.id" class="message" :class="message.role">
                 <span class="message-avatar" aria-hidden="true"><el-icon><User v-if="message.role === 'user'" /><Cpu v-else /></el-icon></span>
                 <div class="message-body">
@@ -495,17 +488,17 @@ onMounted(() => loadSessions())
                     <p v-else class="message-text">{{ message.content || (message.status === 'RUNNING' ? '正在处理，执行进展可在右侧查看…' : '本轮未返回内容') }}</p>
                   </div>
                   <div v-if="message.role === 'assistant' && message.runId" class="message-links">
-                    <button v-if="message.content" type="button" @click="copyReply(message)"><el-icon aria-hidden="true"><CopyDocument /></el-icon>复制</button>
-                    <button v-if="message.status === 'SUCCEEDED' && hasPermission('ai:run:recovery:api')" type="button" :disabled="sending || pending || uploading || recovering" @click="recover(message)"><el-icon aria-hidden="true"><Refresh /></el-icon>重新生成</button>
-                    <button v-if="showTrace(message)" type="button" :class="{ active: inspectorOpen && inspectorTab === 'activity' && inspectedRun?.runId === message.runId }" @click="openInspector('activity', message)"><el-icon aria-hidden="true"><Operation /></el-icon>执行过程<span v-if="traces[message.runId]?.length">{{ traces[message.runId]?.length }}</span></button>
-                    <button v-if="hasPermission('ai:file:list:api')" type="button" :class="{ active: inspectorOpen && inspectorTab === 'files' && inspectedRun?.runId === message.runId }" @click="openInspector('files', message)"><el-icon aria-hidden="true"><Document /></el-icon>文件<span v-if="runFiles[message.runId]?.length">{{ runFiles[message.runId]?.length }}</span></button>
+                    <button v-if="message.content" type="button" @click="copyReply(message)"><el-icon aria-hidden="true"><CopyDocument /></el-icon>{{ $t('workbench.copy') }}</button>
+                    <button v-if="message.status === 'SUCCEEDED' && hasPermission('ai:run:recovery:api')" type="button" :disabled="sending || pending || uploading || recovering" @click="recover(message)"><el-icon aria-hidden="true"><Refresh /></el-icon>{{ $t('workbench.conversation.regenerate') }}</button>
+                    <button v-if="showTrace(message)" type="button" :class="{ active: inspectorOpen && inspectorTab === 'activity' && inspectedRun?.runId === message.runId }" @click="openInspector('activity', message)"><el-icon aria-hidden="true"><Operation /></el-icon>{{ $t('workbench.executionTrace') }}<span v-if="traces[message.runId]?.length">{{ traces[message.runId]?.length }}</span></button>
+                    <button v-if="hasPermission('ai:file:list:api')" type="button" :class="{ active: inspectorOpen && inspectorTab === 'files' && inspectedRun?.runId === message.runId }" @click="openInspector('files', message)"><el-icon aria-hidden="true"><Document /></el-icon>{{ $t('workbench.files') }}<span v-if="runFiles[message.runId]?.length">{{ runFiles[message.runId]?.length }}</span></button>
                   </div>
-                  <div v-if="message.role === 'assistant' && ['FAILED','TIMED_OUT','CANCELLED','INTERRUPTED'].includes(message.status)" class="recovery-actions"><span>保留本轮记录，可带入上下文重新开始。</span><el-button v-if="hasPermission('ai:run:recovery:api')" text type="primary" :disabled="sending || pending || uploading" :loading="recovering" @click="recover(message)">准备重试</el-button></div>
+                  <div v-if="message.role === 'assistant' && ['FAILED','TIMED_OUT','CANCELLED','INTERRUPTED'].includes(message.status)" class="recovery-actions"><span>{{ $t('workbench.conversation.keepThisTurnAndReuseItsContext') }}</span><el-button v-if="hasPermission('ai:run:recovery:api')" text type="primary" :disabled="sending || pending || uploading" :loading="recovering" @click="recover(message)">{{ $t('workbench.conversation.prepareToRetry') }}</el-button></div>
                   <span v-if="message.status !== 'SUCCEEDED'" class="message-status" :class="{ processing: message.status === 'RUNNING' }">{{ statusLabels[message.status] || '未完成' }}</span>
                   <AgentRunSummary v-if="message.role === 'assistant'" :events="traces[message.runId] || []" />
                 </div>
               </article>
-              <div v-if="sending || pending" class="thinking-note" role="status"><span class="thinking-dots" aria-hidden="true"><i /><i /><i /></span><span>{{ sending ? phase : '正在执行，自动同步状态' }}<time v-if="sending" class="elapsed">{{ elapsed }}秒</time></span></div>
+              <div v-if="sending || pending" class="thinking-note" role="status"><span class="thinking-dots" aria-hidden="true"><i /><i /><i /></span><span>{{ sending ? phase : '正在执行，自动同步状态' }}<time v-if="sending" class="elapsed">{{ elapsed }}{{ $t('workbench.capabilities.seconds') }}</time></span></div>
             </div>
           </div>
           <button v-if="!following" type="button" class="jump-latest" @click="bottom(true)"><el-icon aria-hidden="true"><ArrowDown /></el-icon>{{ unseenChanges ? '有新内容，回到最新' : '回到最新' }}</button>
@@ -513,39 +506,39 @@ onMounted(() => loadSessions())
           <div class="composer">
             <div class="composer-card" :class="{ 'is-disabled': sending || pending || loading || failed }">
               <label for="agent-chat-input">{{ current ? '继续对话' : '发送消息' }}</label>
-              <el-input id="agent-chat-input" v-model="input" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :maxlength="100000" resize="none" :disabled="sending || pending || loading || failed" placeholder="输入消息，描述你想完成的任务…" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send" />
+              <el-input id="agent-chat-input" v-model="input" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :maxlength="100000" resize="none" :disabled="sending || pending || loading || failed" :placeholder="$t('workbench.conversation.describeTheTaskYouWantToComplete')" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send" />
               <div v-if="pendingAttachments.length" class="pending-attachments"><span v-for="file in pendingAttachments" :key="file.id"><el-icon aria-hidden="true"><Document /></el-icon><strong :title="file.name">{{ file.name }}</strong><small>{{ fileSize(file.sizeBytes) }}</small><button type="button" :disabled="sending || uploading || !hasPermission('ai:file:delete:api') && !file.reused" :aria-label="`移除 ${file.name}`" @click="removeAttachment(file)">×</button></span></div>
-              <div class="composer-actions"><small><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd> 发送</small><div class="composer-tools"><input ref="filePicker" type="file" multiple hidden aria-label="选择附件" :disabled="sending || pending || loading || uploading" @change="upload" /><el-button v-if="hasPermission('ai:file:upload:api')" text circle :icon="Paperclip" :loading="uploading" :disabled="sending || pending || loading || failed || recovering" :aria-label="uploading ? `上传中 ${uploadPercent}%` : '添加附件'" title="最多 5 个附件，共 20MiB" @click="filePicker?.click()" /><el-button v-if="(sending || pending) && hasPermission('ai:run:cancel')" class="send-button" :icon="VideoPause" :loading="stopping" @click="stop">停止</el-button><el-button v-else-if="hasPermission('ai:agent:stream:api')" class="send-button" type="primary" circle :icon="Promotion" :disabled="sending || uploading || recovering || !input.trim() || pending || loading || failed" aria-label="发送消息" title="发送消息" @click="send" /></div></div>
+              <div class="composer-actions"><small><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd> {{ $t('workbench.conversation.send') }}</small><div class="composer-tools"><input ref="filePicker" type="file" multiple hidden :aria-label="$t('workbench.conversation.selectAttachments')" :disabled="sending || pending || loading || uploading" @change="upload" /><el-button v-if="hasPermission('ai:file:upload:api')" text circle :icon="Paperclip" :loading="uploading" :disabled="sending || pending || loading || failed || recovering" :aria-label="uploading ? `上传中 ${uploadPercent}%` : '添加附件'" :title="$t('workbench.conversation.upTo5Attachments20MiBTotal')" @click="filePicker?.click()" /><el-button v-if="(sending || pending) && hasPermission('ai:run:cancel')" class="send-button" :icon="VideoPause" :loading="stopping" @click="stop">{{ $t('workbench.conversation.stop') }}</el-button><el-button v-else-if="hasPermission('ai:agent:stream:api')" class="send-button" type="primary" circle :icon="Promotion" :disabled="sending || uploading || recovering || !input.trim() || pending || loading || failed" :aria-label="$t('workbench.sendMessage')" :title="$t('workbench.sendMessage')" @click="send" /></div></div>
             </div>
           </div>
         </section>
-        <aside v-if="inspectorOpen" class="run-inspector" aria-label="执行过程与文件面板">
-          <header class="inspector-heading"><div class="inspector-tabs" role="tablist" aria-label="查看执行信息"><button v-if="canViewActivity" id="activity-tab" ref="activityTabButton" type="button" role="tab" :tabindex="inspectorTab === 'activity' ? 0 : -1" @keydown.right.prevent="focusInspectorTab('files')" @keydown.left.prevent="focusInspectorTab('files')" :aria-selected="inspectorTab === 'activity'" aria-controls="inspector-content" @click="openInspector('activity')"><el-icon aria-hidden="true"><Operation /></el-icon>执行过程<span>{{ inspectedEvents.length }}</span></button><button v-if="hasPermission('ai:file:list:api')" id="files-tab" ref="filesTabButton" type="button" role="tab" :tabindex="inspectorTab === 'files' ? 0 : -1" @keydown.left.prevent="focusInspectorTab('activity')" @keydown.right.prevent="focusInspectorTab('activity')" :aria-selected="inspectorTab === 'files'" aria-controls="inspector-content" @click="openInspector('files')"><el-icon aria-hidden="true"><Document /></el-icon>文件<span>{{ inspectedFiles.length }}</span></button></div><el-button text circle :icon="Close" aria-label="关闭执行面板" @click="inspectorOpen = false" /></header>
-          <div v-if="assistantMessages.length" class="inspector-run"><span>查看轮次</span><el-select :model-value="inspectedRun?.runId" size="small" aria-label="选择对话轮次" @change="(id: string) => openInspector(inspectorTab, assistantMessages.find(message => message.runId === id))"><el-option v-for="message in assistantMessages" :key="message.runId" :value="message.runId" :label="runLabel(message)" /></el-select></div>
+        <aside v-if="inspectorOpen" class="run-inspector" :aria-label="$t('workbench.conversation.runActivityAndFilesPanel')">
+          <header class="inspector-heading"><div class="inspector-tabs" role="tablist" :aria-label="$t('workbench.conversation.viewRunInformation')"><button v-if="canViewActivity" id="activity-tab" ref="activityTabButton" type="button" role="tab" :tabindex="inspectorTab === 'activity' ? 0 : -1" @keydown.right.prevent="focusInspectorTab('files')" @keydown.left.prevent="focusInspectorTab('files')" :aria-selected="inspectorTab === 'activity'" aria-controls="inspector-content" @click="openInspector('activity')"><el-icon aria-hidden="true"><Operation /></el-icon>{{ $t('workbench.executionTrace') }}<span>{{ inspectedEvents.length }}</span></button><button v-if="hasPermission('ai:file:list:api')" id="files-tab" ref="filesTabButton" type="button" role="tab" :tabindex="inspectorTab === 'files' ? 0 : -1" @keydown.left.prevent="focusInspectorTab('activity')" @keydown.right.prevent="focusInspectorTab('activity')" :aria-selected="inspectorTab === 'files'" aria-controls="inspector-content" @click="openInspector('files')"><el-icon aria-hidden="true"><Document /></el-icon>{{ $t('workbench.files') }}<span>{{ inspectedFiles.length }}</span></button></div><el-button text circle :icon="Close" :aria-label="$t('workbench.closeRunDetails')" @click="inspectorOpen = false" /></header>
+          <div v-if="assistantMessages.length" class="inspector-run"><span>{{ $t('workbench.selectTurn') }}</span><el-select :model-value="inspectedRun?.runId" size="small" :aria-label="$t('workbench.chooseConversationTurn')" @change="(id: string) => openInspector(inspectorTab, assistantMessages.find(message => message.runId === id))"><el-option v-for="message in assistantMessages" :key="message.runId" :value="message.runId" :label="runLabel(message)" /></el-select></div>
           <div id="inspector-content" class="inspector-content" role="tabpanel" :aria-labelledby="inspectorTab === 'activity' ? 'activity-tab' : 'files-tab'">
-            <div v-if="!inspectedRun" class="inspector-empty"><el-icon aria-hidden="true"><Document /></el-icon><strong>还没有执行记录</strong><p>开始一轮对话后，在这里查看过程和文件。</p></div>
+            <div v-if="!inspectedRun" class="inspector-empty"><el-icon aria-hidden="true"><Document /></el-icon><strong>{{ $t('workbench.conversation.noRunsYet') }}</strong><p>{{ $t('workbench.conversation.startAConversationToViewItsActivity') }}</p></div>
             <template v-else-if="inspectorTab === 'activity'">
-              <p v-if="traceLoading[inspectedRun.runId]" class="panel-hint" role="status">正在加载执行过程…</p>
-              <div v-else-if="traceErrors[inspectedRun.runId]" class="panel-error" role="alert"><p>{{ traceErrors[inspectedRun.runId] }}</p><el-button text size="small" @click="openInspector('activity', inspectedRun, true)">重新加载</el-button></div>
-              <div v-else-if="!inspectedEvents.length" class="inspector-empty"><el-icon aria-hidden="true"><Operation /></el-icon><strong>暂无过程记录</strong><p>执行进展会实时出现在这里。</p></div>
-              <ol v-else class="trace-list"><li v-for="event in inspectedEvents" :key="event.sequence" :class="{ 'trace-error': eventFailed(event) }"><span class="trace-dot" aria-hidden="true" /><div><header><strong>{{ event.title }}</strong><time :title="eventTime(event.timestamp)">{{ event.durationMs == null ? eventTime(event.timestamp) : formatDuration(event.durationMs) }}</time></header><small v-if="event.parentRunId" class="trace-agent">子智能体 · {{ event.agentCode }}</small><details v-if="event.text && event.type !== 'RUN_FINISHED'" class="trace-result" :open="event.type === 'REASONING_DELTA'"><summary>{{ event.type.startsWith('REASONING_') ? '模型返回的分析内容' : event.type === 'TOOL_STARTED' ? '调用参数摘要' : '查看结果摘要' }}</summary><pre>{{ event.text }}</pre></details></div></li></ol>
+              <p v-if="traceLoading[inspectedRun.runId]" class="panel-hint" role="status">{{ $t('workbench.conversation.loadingRunActivity') }}</p>
+              <div v-else-if="traceErrors[inspectedRun.runId]" class="panel-error" role="alert"><p>{{ traceErrors[inspectedRun.runId] }}</p><el-button text size="small" @click="openInspector('activity', inspectedRun, true)">{{ $t('workbench.reload') }}</el-button></div>
+              <div v-else-if="!inspectedEvents.length" class="inspector-empty"><el-icon aria-hidden="true"><Operation /></el-icon><strong>{{ $t('workbench.conversation.noActivityYet') }}</strong><p>{{ $t('workbench.conversation.liveProgressWillAppearHere') }}</p></div>
+              <ol v-else class="trace-list"><li v-for="event in inspectedEvents" :key="event.sequence" :class="{ 'trace-error': eventFailed(event) }"><span class="trace-dot" aria-hidden="true" /><div><header><strong>{{ event.title }}</strong><time :title="eventTime(event.timestamp)">{{ event.durationMs == null ? eventTime(event.timestamp) : formatDuration(event.durationMs) }}</time></header><small v-if="event.parentRunId" class="trace-agent">{{ $t('workbench.conversation.childAgent') }} {{ event.agentCode }}</small><details v-if="event.text && event.type !== 'RUN_FINISHED'" class="trace-result" :open="event.type === 'REASONING_DELTA'"><summary>{{ event.type.startsWith('REASONING_') ? '模型返回的分析内容' : event.type === 'TOOL_STARTED' ? '调用参数摘要' : '查看结果摘要' }}</summary><pre>{{ event.text }}</pre></details></div></li></ol>
             </template>
             <template v-else>
-              <p v-if="fileLoading[inspectedRun.runId]" class="panel-hint" role="status">正在加载文件…</p>
-              <div v-else-if="fileErrors[inspectedRun.runId]" class="panel-error" role="alert"><p>{{ fileErrors[inspectedRun.runId] }}</p><el-button text size="small" @click="openInspector('files', inspectedRun, true)">重新加载</el-button></div>
-              <div v-else-if="!inspectedFiles.length" class="inspector-empty"><el-icon aria-hidden="true"><Document /></el-icon><strong>本轮暂无文件</strong><p>上传的附件和智能体交付的文件会显示在这里。</p></div>
-              <ul v-else class="artifact-list"><li v-for="file in inspectedFiles" :key="file.id"><span class="artifact-icon"><el-icon aria-hidden="true"><Document /></el-icon></span><div class="artifact-details"><strong :title="file.name">{{ file.name }}</strong><small>{{ file.kind === 'ARTIFACT' ? '生成文件' : '用户附件' }} · {{ fileSize(file.sizeBytes) }}</small><div><el-button v-if="hasPermission('ai:file:download:api')" size="small" text type="primary" @click="download(file)">下载</el-button><el-button v-if="hasPermission('ai:file:upload:api')" size="small" text :disabled="sending || pending || uploading" @click="reuseFile(file)">加入本轮</el-button></div></div></li></ul>
+              <p v-if="fileLoading[inspectedRun.runId]" class="panel-hint" role="status">{{ $t('workbench.conversation.loadingFiles') }}</p>
+              <div v-else-if="fileErrors[inspectedRun.runId]" class="panel-error" role="alert"><p>{{ fileErrors[inspectedRun.runId] }}</p><el-button text size="small" @click="openInspector('files', inspectedRun, true)">{{ $t('workbench.reload') }}</el-button></div>
+              <div v-else-if="!inspectedFiles.length" class="inspector-empty"><el-icon aria-hidden="true"><Document /></el-icon><strong>{{ $t('workbench.conversation.noFilesForThisTurn') }}</strong><p>{{ $t('workbench.conversation.uploadedAttachmentsAndFilesDeliveredByThe') }}</p></div>
+              <ul v-else class="artifact-list"><li v-for="file in inspectedFiles" :key="file.id"><span class="artifact-icon"><el-icon aria-hidden="true"><Document /></el-icon></span><div class="artifact-details"><strong :title="file.name">{{ file.name }}</strong><small>{{ file.kind === 'ARTIFACT' ? '生成文件' : '用户附件' }} · {{ fileSize(file.sizeBytes) }}</small><div><el-button v-if="hasPermission('ai:file:download:api')" size="small" text type="primary" @click="download(file)">{{ $t('workbench.download') }}</el-button><el-button v-if="hasPermission('ai:file:upload:api')" size="small" text :disabled="sending || pending || uploading" @click="reuseFile(file)">{{ $t('workbench.conversation.addToThisTurn') }}</el-button></div></div></li></ul>
             </template>
           </div>
         </aside>
       </div>
     </section>
-    <el-dialog v-model="historyVisible" title="会话历史" width="min(960px,94vw)" class="conversation-history-dialog" append-to-body align-center :close-on-click-modal="false">
-      <template #header="{ titleId, titleClass }"><div class="history-dialog-heading"><h2 :id="titleId" :class="titleClass">会话历史</h2><p>{{ agent.draft.name }}</p></div></template>
-      <div class="history-toolbar"><el-input v-model="sessionQuery" :prefix-icon="Search" clearable placeholder="搜索已加载的会话标题" aria-label="搜索历史会话" /><el-button :icon="Refresh" :loading="historyLoading" aria-label="刷新会话历史" title="刷新会话历史" @click="loadSessions()" /></div>
+    <el-dialog v-model="historyVisible" :title="$t('workbench.conversationHistory')" width="min(960px,94vw)" class="conversation-history-dialog" append-to-body align-center :close-on-click-modal="false">
+      <template #header="{ titleId, titleClass }"><div class="history-dialog-heading"><h2 :id="titleId" :class="titleClass">{{ $t('workbench.conversationHistory') }}</h2><p>{{ agent.draft.name }}</p></div></template>
+      <div class="history-toolbar"><el-input v-model="sessionQuery" :prefix-icon="Search" clearable :placeholder="$t('workbench.conversation.searchLoadedConversationTitles')" :aria-label="$t('workbench.conversation.searchConversationHistory')" /><el-button :icon="Refresh" :loading="historyLoading" :aria-label="$t('workbench.refreshConversationHistory')" :title="$t('workbench.refreshConversationHistory')" @click="loadSessions()" /></div>
       <p v-if="historyError" class="panel-error" role="alert">{{ historyError }}</p>
-      <el-table v-loading="historyLoading" :data="visibleSessions" :row-class-name="historyRowClass" class="session-history-table" max-height="min(52dvh,520px)" empty-text="暂无匹配的会话" @row-click="chooseSession"><el-table-column label="会话" min-width="260"><template #default="{row}"><div class="history-title"><el-icon aria-hidden="true"><ChatLineSquare /></el-icon><strong :title="row.title">{{ row.title }}</strong><el-tag v-if="current?.sessionId === row.sessionId" size="small" effect="plain">当前</el-tag></div></template></el-table-column><el-table-column label="发布版本" width="100"><template #default="{row}"><span class="history-version">v{{ row.version }}</span></template></el-table-column><el-table-column label="最近活动" min-width="150"><template #default="{row}"><time :datetime="row.updateTime" :title="row.updateTime">{{ sessionDate(row.updateTime) }}</time></template></el-table-column><el-table-column label="" width="90"><template #default="{row}"><el-button text type="primary" :disabled="sending || uploading || creating || recovering" @click.stop="chooseSession(row)">继续对话</el-button></template></el-table-column></el-table>
-      <template #footer><div class="history-dialog-footer"><span>已加载 {{ sessions.length }} 个会话</span><el-button v-if="moreSessions" :loading="historyLoading" @click="loadSessions(true)">加载更多</el-button><el-button @click="historyVisible = false">关闭</el-button></div></template>
+      <el-table v-loading="historyLoading" :data="visibleSessions" :row-class-name="historyRowClass" class="session-history-table" max-height="min(52dvh,520px)" empty-text="暂无匹配的会话" @row-click="chooseSession"><el-table-column :label="$t('workbench.conversation.conversation')" min-width="260"><template #default="{row}"><div class="history-title"><el-icon aria-hidden="true"><ChatLineSquare /></el-icon><strong :title="row.title">{{ row.title }}</strong><el-tag v-if="current?.sessionId === row.sessionId" size="small" effect="plain">{{ $t('workbench.conversation.current') }}</el-tag></div></template></el-table-column><el-table-column :label="$t('workbench.conversation.releaseVersion')" width="100"><template #default="{row}"><span class="history-version">v{{ row.version }}</span></template></el-table-column><el-table-column :label="$t('workbench.conversation.recentActivity')" min-width="150"><template #default="{row}"><time :datetime="row.updateTime" :title="row.updateTime">{{ sessionDate(row.updateTime) }}</time></template></el-table-column><el-table-column label="" width="90"><template #default="{row}"><el-button text type="primary" :disabled="sending || uploading || creating || recovering" @click.stop="chooseSession(row)">{{ $t('workbench.conversation.continueConversation') }}</el-button></template></el-table-column></el-table>
+      <template #footer><div class="history-dialog-footer"><span>{{ $t('workbench.conversation.loaded') }} {{ sessions.length }} {{ $t('workbench.conversation.conversations') }}</span><el-button v-if="moreSessions" :loading="historyLoading" @click="loadSessions(true)">{{ $t('workbench.conversation.loadMore') }}</el-button><el-button @click="historyVisible = false">{{ $t('common.close') }}</el-button></div></template>
     </el-dialog>
   </div>
 </template>

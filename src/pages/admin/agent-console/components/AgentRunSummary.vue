@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { AgentProgress } from '@/api/agentConsole'
-import { runMetrics, formatDuration } from './runMetrics'
+import { runMetrics, formatDuration } from '../run-metrics'
 const props = defineProps<{ events: AgentProgress[] }>()
 const metrics = computed(() => runMetrics(props.events))
 const description = computed(() => '准备是首次模型调用前的总等待，包含上下文恢复、配置装配、沙箱与文件同步，并非单独的沙箱启动。模型与工具为累计调用耗时，含子智能体，可能并行。Token 为多次请求的输入 / 输出累计。'

@@ -199,7 +199,7 @@ async function edit(value?: AgentView) {
   }
 }
 async function save(close = true) {
-  if (!validExtra.value || !validSchema.value || !validEnvironment.value) return false
+  if (saving.value || !validExtra.value || !validSchema.value || !validEnvironment.value) return false
   if (
     !form.value.name.trim() ||
     !form.value.code.match(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/) ||
@@ -232,6 +232,7 @@ async function save(close = true) {
   }
 }
 async function publish() {
+  if (publishing.value || saving.value) return
   publishing.value = true
   try {
     if (!(await save(false))) return
@@ -247,9 +248,10 @@ async function publish() {
 }
 async function remove() {
   if (!form.value.id) return
-  await ElMessageBox.confirm(`删除智能体“${form.value.name}”？历史执行记录会保留。`, '删除智能体', {
+  const confirmed = await ElMessageBox.confirm(`删除智能体“${form.value.name}”？历史执行记录会保留。`, '删除智能体', {
     type: 'warning',
-  })
+  }).then(() => true).catch(() => false)
+  if (!confirmed) return
   await agentConsole.deleteAgent(form.value.id)
   visible.value = false
   await load()

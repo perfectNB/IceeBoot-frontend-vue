@@ -55,12 +55,15 @@ const protocolLabels: Record<string, string> = {
   OPENAI_CHAT: 'Chat Completions / 兼容接口', OPENAI_RESPONSES: 'OpenAI Responses', ANTHROPIC: 'Anthropic', GEMINI: 'Gemini',
 }
 
+let loadVersion = 0
 async function load() {
+  const version = ++loadVersion
   loading.value = true
   try {
-    rows.value = await agentConsole.models()
+    const result = await agentConsole.models()
+    if (version === loadVersion) rows.value = result
   } finally {
-    loading.value = false
+    if (version === loadVersion) loading.value = false
   }
 }
 function edit(row?: ModelConfig) {
@@ -77,9 +80,10 @@ function providerChanged(value: Provider) {
   formRef.value?.clearValidate('baseUrl')
 }
 async function save() {
-  if (!jsonValid.value || !(await formRef.value?.validate().catch(() => false))) return
+  if (saving.value || !jsonValid.value) return
   saving.value = true
   try {
+    if (!(await formRef.value?.validate().catch(() => false))) return
     await agentConsole.saveModel(form.value)
     visible.value = false
     ElMessage.success('模型连接已保存')
@@ -89,28 +93,34 @@ async function save() {
   }
 }
 async function remove(row: ModelConfig) {
-  await ElMessageBox.confirm(
+  const confirmed = await ElMessageBox.confirm(
     `删除模型连接“${row.name}”？已发布版本仍保留原配置。`,
     '删除模型连接',
     { type: 'warning' },
-  )
+  ).then(() => true).catch(() => false)
+  if (!confirmed) return
   await agentConsole.deleteModel(row.id!)
   await load()
 }
+let testVersion = 0
 function test(row: ModelConfig) {
+  testVersion++
+  testing.value = false
   selected.value = row
   input.value = ''
   output.value = ''
   testVisible.value = true
 }
 async function invoke() {
-  if (!input.value.trim() || !selected.value) return
+  if (testing.value || !input.value.trim() || !selected.value) return
+  const version = ++testVersion
   testing.value = true
   output.value = ''
   try {
-    output.value = await agentConsole.invokeModel(selected.value.id!, input.value)
+    const result = await agentConsole.invokeModel(selected.value.id!, input.value)
+    if (version === testVersion) output.value = result
   } finally {
-    testing.value = false
+    if (version === testVersion) testing.value = false
   }
 }
 const rotating = ref(false)

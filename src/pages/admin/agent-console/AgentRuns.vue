@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
-import { cacheSummary } from './components/runMetrics'
+import { cacheSummary } from './run-metrics'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { hasPermission } from '@/utils/permission'
@@ -24,14 +24,17 @@ const cancelling = ref('')
 let poll: ReturnType<typeof setTimeout> | undefined
 let destroyed = false
 async function load() {
-  if (loading.value) return
+  if (loading.value || !hasPermission('ai:run:list:api')) return
   if (poll) clearTimeout(poll)
   loading.value = true
   try {
     const [runs, dailyQuota] = await Promise.all([
       agentConsole.runs(),
-      hasPermission('ai:quota:read') ? agentConsole.quota() : Promise.resolve(undefined),
+      hasPermission('ai:quota:read') && hasPermission('ai:quota:read:api')
+        ? agentConsole.quota().catch(() => undefined)
+        : undefined,
     ])
+    if (destroyed) return
     rows.value = runs
     quota.value = dailyQuota
   } finally {
@@ -43,8 +46,12 @@ async function load() {
     }
   }
 }
+let detailRequest = 0
 async function open(row: RunView) {
-  detail.value = await agentConsole.run(row.id)
+  const request = ++detailRequest
+  const result = await agentConsole.run(row.id)
+  if (destroyed || request !== detailRequest) return
+  detail.value = result
   visible.value = true
 }
 async function cancel(row: RunView) {
@@ -95,8 +102,8 @@ onBeforeUnmount(() => {
         <el-table-column prop="outputTokens" label="自身输出 Token" width="145" />
         <el-table-column label="操作" width="175">
           <template #default="{ row }">
-            <el-button link type="primary" @click="open(row)">详情</el-button>
-            <el-button v-if="row.status === 'RUNNING' && hasPermission('ai:run:cancel')" link type="danger"
+            <el-button v-if="hasPermission('ai:run:detail:api')" link type="primary" @click="open(row)">详情</el-button>
+            <el-button v-if="row.status === 'RUNNING' && hasPermission('ai:run:cancel') && hasPermission('ai:run:cancel:api')" link type="danger"
               :disabled="row.cancelRequested" :loading="cancelling === row.id" @click="cancel(row)">取消执行</el-button>
           </template>
         </el-table-column>

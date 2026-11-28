@@ -6,7 +6,7 @@ import MarkdownIt from 'markdown-it'
 import { agentConsole, type AgentView, type AgentSession, type AgentMessage, type AgentProgress, type AgentFile } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
 import AgentRunSummary from './AgentRunSummary.vue'
-import { formatDuration } from './runMetrics'
+import { formatDuration } from '../run-metrics'
 const props = defineProps<{ agent: AgentView }>()
 const sessions = ref<AgentSession[]>([])
 const current = ref<AgentSession>()

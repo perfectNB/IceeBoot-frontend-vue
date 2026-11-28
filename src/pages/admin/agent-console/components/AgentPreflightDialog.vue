@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onBeforeUnmount } from 'vue'
 import { agentConsole, type AgentPreflight } from '@/api/agentConsole'
-import { formatDuration } from './runMetrics'
+import { formatDuration } from '../run-metrics'
 const props = defineProps<{ agentId: number; dirty: boolean }>()
 const visible = defineModel<boolean>({ default: false })
 const result = ref<AgentPreflight>()

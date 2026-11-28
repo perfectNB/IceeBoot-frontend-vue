@@ -7,6 +7,7 @@ import { Collection, Connection, Document, Files, Plus, Refresh, Search, Tools }
 import { agentConsole, type Capability, type CapabilityKind } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
 import SkillImportDialog from './components/SkillImportDialog.vue'
+import HttpToolFields from './components/HttpToolFields.vue'
 import JsonField from './components/JsonField.vue'
 import KeyValueField from './components/KeyValueField.vue'
 import './console.scss'
@@ -145,9 +146,10 @@ function removeMcpName(name: string) {
   mcpNames.value = form.value.mcp.allowedTools.join('\n')
 }
 async function save() {
-  if (!validForm.value || !(await formRef.value?.validate().catch(() => false))) return
+  if (saving.value || !validForm.value) return
   saving.value = true
   try {
+    if (!(await formRef.value?.validate().catch(() => false))) return
     await agentConsole.saveCapability(form.value)
     visible.value = false
     ElMessage.success('能力配置已保存，重新发布挂载它的 Agent 后生效')
@@ -205,13 +207,12 @@ watch(() => page.value.kind, () => {
         <template v-if="(form.kind === 'TOOL' || form.kind === 'KNOWLEDGE') && form.tool">
           <section class="form-section"><header class="section-title"><span>02</span><div><h3>{{ form.kind === 'KNOWLEDGE' ? '检索接口' : '执行配置' }}</h3><p>{{ form.kind === 'KNOWLEDGE' ? '接入已有服务，Agent 会在需要资料时发起检索。' : '选择调用 HTTP 接口，或在 Agent 的 E2B 沙箱中运行命令。' }}</p></div></header>
             <el-form-item v-if="form.kind === 'TOOL'" label="执行方式"><el-radio-group v-model="form.tool.kind" class="execution-kind"><el-radio-button value="HTTP">HTTP 接口</el-radio-button><el-radio-button value="SCRIPT">E2B 脚本</el-radio-button></el-radio-group></el-form-item>
-            <template v-if="form.tool.kind === 'HTTP'">
-              <div class="identity-row"><div><strong>使用本项目登录身份</strong><p>打开后只请求本项目接口，并检查当前用户的目标接口权限。</p></div><el-switch v-model="form.tool.projectApi" aria-label="使用本项目登录身份" /></div>
-              <div class="request-grid"><el-form-item label="请求方法"><el-select v-model="form.tool.method"><el-option v-for="method in ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']" :key="method" :label="method" :value="method" /></el-select></el-form-item><el-form-item :label="form.tool.projectApi ? '项目接口相对路径' : form.kind === 'KNOWLEDGE' ? '知识库检索地址' : 'HTTP 接口地址'" prop="tool.url"><el-input v-model="form.tool.url" :placeholder="form.tool.projectApi ? '/v1/example/search' : form.kind === 'KNOWLEDGE' ? 'https://knowledge.example.com/search' : 'https://api.example.com/orders/search'" spellcheck="false" /></el-form-item></div>
-              <el-form-item v-if="form.tool.projectApi" label="目标接口权限码" prop="tool.permissionCode"><el-input v-model="form.tool.permissionCode" placeholder="例如 system:user:list:api" /><p class="field-help">填写目标接口实际使用的权限码。用户身份由后端传递，不需要模型填写 Token。</p></el-form-item>
-              <p class="section-note">{{ form.tool.method === 'GET' ? '工具参数作为查询参数发送。' : '工具参数作为 JSON 请求体发送。' }}地址固定在配置中，由 Agent 生成符合参数定义的输入。</p>
-              <el-collapse v-model="advanced" class="advanced-options"><el-collapse-item name="headers" :title="`认证与固定请求头（可选，${Object.keys(form.tool.headers).length} 项）`"><KeyValueField v-model="form.tool.headers" label="请求头" key-placeholder="Authorization 或 X-API-Key" value-placeholder="填写凭据；已有值保留占位符即可" empty-text="无需额外认证时，可不填写请求头。" secret @valid="validFields.headers = $event" /></el-collapse-item></el-collapse>
-            </template>
+            <HttpToolFields
+              v-if="form.tool.kind === 'HTTP'"
+              v-model="form.tool"
+              :knowledge="form.kind === 'KNOWLEDGE'"
+              @valid-headers="validFields.headers = $event"
+            />
             <template v-else><el-form-item label="沙箱执行命令" prop="tool.script"><el-input v-model="form.tool.script" type="textarea" :rows="5" maxlength="100000" class="monospace-input" placeholder="python3 scripts/analyze.py" aria-label="沙箱执行命令" /></el-form-item><p class="section-note">参数以 JSON 从标准输入传入。命令在使用此工具的 Agent 所配置的 E2B 中执行，请确保模板内具备所需依赖和脚本。</p></template>
           </section>
           <section class="form-section"><header class="section-title"><span>03</span><div><h3>输入参数</h3><p>描述 Agent 调用时需要填写的字段，不需要参数时保留默认对象。</p></div></header><el-form-item label="参数定义（JSON Schema）" prop="tool.inputSchema"><JsonField v-model="form.tool.inputSchema" label="工具输入参数定义" :rows="6" :example="schemaExample" hint="顶层 type 使用 object" @valid="validFields.json = $event" /></el-form-item></section>
@@ -250,17 +251,17 @@ watch(() => page.value.kind, () => {
 .capability-form :deep(.el-input__wrapper) { min-height: 38px; }
 .capability-form :deep(.el-textarea__inner) { line-height: 1.8; }
 .capability-form :deep(.el-form-item:last-child) { margin-bottom: 0; }
-.capability-form .field-help { width: 100%; margin-bottom: 0; font-size: 11px; }
+.capability-form :deep(.field-help) { width: 100%; margin-bottom: 0; font-size: 11px; }
 .monospace-input :deep(textarea) { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12px; }
-.enable-row, .identity-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; strong { font-size: 12px; font-weight: 550; } p { margin: 4px 0 0; font-size: 11px; color: var(--el-text-color-secondary); line-height: 1.7; } }
+.enable-row, :deep(.identity-row) { display: flex; align-items: center; justify-content: space-between; gap: 16px; strong { font-size: 12px; font-weight: 550; } p { margin: 4px 0 0; font-size: 11px; color: var(--el-text-color-secondary); line-height: 1.7; } }
 .enable-row { padding-top: 8px; }
-.identity-row { padding: 12px 16px; border-radius: 8px; background: var(--el-fill-color-lighter); border: 1px solid var(--el-border-color-lighter); margin-bottom: 22px; }
-.request-grid { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 20px; }
-.section-note { font-size: 11px; line-height: 1.8; color: var(--el-text-color-secondary); margin: 12px 0 0; }
-.advanced-options { margin-top: 18px; border: 0; :deep(.el-collapse-item__header) { font-size: 12px; color: var(--el-text-color-regular); border-bottom: 1px solid var(--el-border-color-lighter); } :deep(.el-collapse-item__content) { padding: 16px 0 0; } :deep(.el-collapse-item__wrap) { border: 0; } }
+:deep(.identity-row) { padding: 12px 16px; border-radius: 8px; background: var(--el-fill-color-lighter); border: 1px solid var(--el-border-color-lighter); margin-bottom: 22px; }
+:deep(.request-grid) { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 20px; }
+:deep(.section-note) { font-size: 11px; line-height: 1.8; color: var(--el-text-color-secondary); margin: 12px 0 0; }
+:deep(.advanced-options) { margin-top: 18px; border: 0; .el-collapse-item__header { font-size: 12px; color: var(--el-text-color-regular); border-bottom: 1px solid var(--el-border-color-lighter); } .el-collapse-item__content { padding: 16px 0 0; } .el-collapse-item__wrap { border: 0; } }
 .tool-tags { display: flex; flex-wrap: wrap; gap: 8px; :deep(.el-tag) { max-width: 100%; height: auto; min-height: 24px; padding-block: 3px; } :deep(.el-tag__content) { overflow-wrap: anywhere; white-space: normal; } }
 .timeout-control { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; :deep(.el-input-number) { width: 160px; } > span { color: var(--el-text-color-regular); font-size: 12px; } .timeout-note { margin-left: 8px; color: var(--el-text-color-secondary); font-size: 11px; } }
 .template-note { display: flex; gap: 12px; padding: 16px; background: var(--el-fill-color-lighter); border: 1px solid var(--el-border-color-lighter); border-radius: 8px; > .el-icon { color: var(--el-color-primary); margin-top: 2px; font-size: 20px; flex-shrink: 0; } strong { font-size: 12px; font-weight: 550; } p { margin: 6px 0 0; color: var(--el-text-color-secondary); font-size: 11px; line-height: 1.8; } }
 .capability-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; .save-note { font-size: 11px; color: var(--el-text-color-secondary); line-height: 1.7; } > div { display: flex; gap: 8px; } :deep(.el-button + .el-button) { margin-left: 0; } }
-@media (max-width: 600px) { .list-toolbar { padding: 14px; } .list-toolbar :deep(.el-input) { max-width: none; } :global(.capability-settings .el-dialog__header) { padding: 18px; } :global(.capability-settings .el-dialog__footer) { padding: 14px 18px; } .form-section { padding: 20px 18px; } .dialog-symbol { display: none; } .request-grid { grid-template-columns: 1fr; gap: 0; } .capability-footer { justify-content: flex-end; } .capability-footer .save-note { width: 100%; } }
+@media (max-width: 600px) { .list-toolbar { padding: 14px; } .list-toolbar :deep(.el-input) { max-width: none; } :global(.capability-settings .el-dialog__header) { padding: 18px; } :global(.capability-settings .el-dialog__footer) { padding: 14px 18px; } .form-section { padding: 20px 18px; } .dialog-symbol { display: none; } :deep(.request-grid) { grid-template-columns: 1fr; gap: 0; } .capability-footer { justify-content: flex-end; } .capability-footer .save-note { width: 100%; } }
 </style>

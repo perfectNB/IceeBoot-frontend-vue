@@ -358,6 +358,8 @@ export default {
     "waitingForTheModelKeepThisWindow": "正在等待模型返回，请保持窗口开启。"
   },
   "directory": {
+    "published": "已发布",
+    "unpublished": "未发布",
     "agent": "智能体",
     "scheduledTasks": "定时任务",
     "agentList": "智能体列表",

@@ -358,6 +358,8 @@ export default {
     "waitingForTheModelKeepThisWindow": "Waiting for the model. Keep this window open."
   },
   "directory": {
+    "published": "Published",
+    "unpublished": "Unpublished",
     "agent": "Agent",
     "scheduledTasks": "Scheduled tasks",
     "agentList": "Agent list",

@@ -2,6 +2,7 @@
 import UsageOverviewPopover from './UsageOverviewPopover.vue'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { computed, ref } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { ChatDotRound, Clock, Share, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue'
 import type { AgentView, ModelConfig } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
@@ -20,11 +21,12 @@ const emit = defineEmits<{
 }>()
 const keyword = ref('')
 const status = ref('all')
-const statuses = [
-  { value: 'all', label: '全部' },
-  { value: 'published', label: '已发布' },
-  { value: 'draft', label: '未发布' },
-]
+const { t } = useI18n()
+const statuses = computed(() => [
+  { value: 'all', label: t('workbench.all') },
+  { value: 'published', label: t('workbench.directory.published') },
+  { value: 'draft', label: t('workbench.directory.unpublished') },
+])
 const modelNames = computed(() => new Map(props.models.map(model => [model.id, model.name + ' · ' + model.model])))
 const rows = computed(() => {
   const query = keyword.value.trim().toLowerCase()
@@ -46,9 +48,8 @@ function clearFilters() {
     </AdminPageHeader>
   <section class="directory" :aria-label="$t('workbench.directory.agentList')" :aria-busy="loading">
     <div class="directory-tools">
-      <el-radio-group v-model="status" :aria-label="$t('workbench.directory.filterByReleaseStatus')" size="small">
-        <el-radio-button v-for="item in statuses" :key="item.value" :value="item.value">{{ item.label }}</el-radio-button>
-      </el-radio-group>
+      <el-segmented v-model="status" class="release-filter" :options="statuses"
+        :aria-label="$t('workbench.directory.filterByReleaseStatus')" />
       <div class="search-tools">
         <el-input v-model="keyword" :prefix-icon="Search" clearable :placeholder="$t('workbench.directory.searchNameCodeOrResponsibility')" :aria-label="$t('workbench.directory.searchAgents')" />
         <el-button :icon="Refresh" :loading="loading" :aria-label="$t('workbench.directory.refreshAgentList')" :title="$t('common.refresh')" @click="emit('refresh')" />
@@ -108,6 +109,29 @@ function clearFilters() {
 .directory { container-type: inline-size; }
 .directory-tools, .search-tools, .identity, .card-footer, .card-actions { display: flex; align-items: center; }
 .directory-tools { justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.release-filter {
+  --el-segmented-bg-color: var(--el-fill-color);
+  --el-segmented-padding: 3px;
+  --el-segmented-item-selected-bg-color: var(--el-bg-color);
+  --el-segmented-item-selected-color: var(--el-color-primary-dark-2);
+  --el-segmented-item-hover-bg-color: var(--el-fill-color-light);
+  --el-segmented-color: var(--el-text-color-regular);
+  min-width: min(100%, 216px);
+  max-width: 100%;
+  min-height: 32px;
+  border: 1px solid var(--el-border-color-light);
+  border-radius: 9px;
+  font-size: 13px;
+}
+.release-filter :deep(.el-segmented__item),
+.release-filter :deep(.el-segmented__item-selected) { border-radius: 6px; }
+.release-filter :deep(.el-segmented__item-selected) { box-shadow: 0 1px 3px rgb(0 0 0 / 13%); }
+.release-filter :deep(.el-segmented__item.is-selected) { font-weight: 600; }
+.release-filter :deep(.el-segmented__item-selected.is-focus-visible)::before { outline-color: var(--el-color-primary); }
+@media (prefers-reduced-motion: reduce) {
+  .release-filter :deep(.el-segmented__item-selected),
+  .release-filter :deep(.el-segmented__item-label) { transition: none; }
+}
 .search-tools { gap: 8px; width: min(100%, 340px); }
 .search-tools .el-input { min-width: 0; }
 .directory-list {

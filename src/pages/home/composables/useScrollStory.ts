@@ -61,9 +61,11 @@ export function useScrollStory(root: Ref<HTMLElement | undefined>) {
     stageIndices = scenes.flatMap((scene, index) =>
       scene.dataset.scene === 'capabilities' || scene.classList.contains('feature-scene') ? [index] : [],
     )
-    resizeObserver = new ResizeObserver(schedule)
-    if (header) resizeObserver.observe(header)
-    scenes.forEach(scene => resizeObserver!.observe(scene))
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(schedule)
+      if (header) resizeObserver.observe(header)
+      for (const scene of scenes) resizeObserver.observe(scene)
+    }
     media = window.matchMedia('(prefers-reduced-motion: reduce)')
     updateMotion()
     media.addEventListener('change', updateMotion)

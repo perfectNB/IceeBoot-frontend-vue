@@ -6,6 +6,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 import legacy from '@vitejs/plugin-legacy'
 
 const appVersion = new Date().toISOString()
+const mockDirectory = fileURLToPath(new URL('./src/mock/', import.meta.url)).replaceAll('\\', '/')
 
 // https://vite.dev/config/
 export default defineConfig({
@@ -101,6 +102,8 @@ export default defineConfig({
   // 构建优化
   build: {
     rollupOptions: {
+      // 演示模块的顶层初始化只为它们自己的服务准备数据。
+      treeshake: { moduleSideEffects: id => !id.startsWith(mockDirectory) },
       output: {
         manualChunks: {
           // 核心框架
@@ -110,9 +113,9 @@ export default defineConfig({
           // 工具库
           utils: ['axios', '@vueuse/core'],
           // 图表库
-          charts: ['echarts', 'vue-echarts'],
+          charts: ['vue-echarts', 'echarts/core', 'echarts/charts', 'echarts/components', 'echarts/renderers'],
           // Markdown相关
-          markdown: ['markdown-it', 'marked', 'highlight.js']
+          markdown: ['markdown-it']
         },
         // 资源文件命名
         assetFileNames: (assetInfo) => {

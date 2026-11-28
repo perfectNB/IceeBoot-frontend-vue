@@ -1,9 +1,14 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { useElementVisibility } from '@vueuse/core'
 import { Box, Connection, Cpu, MagicStick } from '@element-plus/icons-vue'
 import BrandMascot from '@/components/common/BrandMascot.vue'
 
 const props = defineProps<{ paused: boolean; introProgress: number }>()
+const assembly = ref<HTMLElement>()
+const visible = useElementVisibility(assembly)
+const canObserveVisibility = typeof IntersectionObserver !== 'undefined'
+const animationPaused = computed(() => props.paused || (canObserveVisibility && !visible.value))
 
 // Settle into the presenting pose as the overview reaches reading height.
 const present = computed<number>((previous) => {
@@ -32,18 +37,21 @@ const vertices = [[1, 5], [3, 11], [5, 3], [7, 8], [14, 8], [16, 2], [18, 6], [2
   ([column, row]) => mesh[row]![column]!,
 )
 const line = (points: { x: number; y: number }[]) => points.map(({ x, y }) => x + ',' + y).join(' ')
+const gridLines = [
+  ...mesh.map(line),
+  ...mesh[0]!.map((_, column) => line(mesh.map(row => row[column]!))),
+]
 </script>
 
 <template>
-  <div class="assembly" :class="{ paused }" :style="{ '--present': present }" aria-hidden="true">
+  <div ref="assembly" class="assembly" :class="{ paused: animationPaused }" :style="{ '--present': present }" aria-hidden="true">
     <svg class="neural-field" viewBox="0 0 600 440" fill="none">
       <g v-for="(cap, i) in capabilities" :key="cap.name" :style="{ '--index': i }" :transform="`translate(${cap.x} ${cap.y})`">
         <path :d="'M0 0' + cap.route" :stroke="cap.color" stroke-opacity=".5" stroke-linejoin="round" stroke-dasharray="2 3" />
         <path class="signal-packet" :d="'M0 0' + cap.route" :stroke="cap.color" pathLength="100" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="12 110" />
       </g>
       <g class="mesh">
-        <polyline v-for="(row, i) in mesh" :key="i" :points="line(row)" />
-        <polyline v-for="(_, i) in mesh[0]" :key="'column-' + i" :points="line(mesh.map(row => row[i]!))" />
+        <polyline v-for="(points, i) in gridLines" :key="i" :points="points" />
       </g>
       <g class="neurons">
         <g v-for="(node, i) in vertices" :key="i" :transform="`translate(${node.x} ${node.y})`">
@@ -92,7 +100,7 @@ const line = (points: { x: number; y: number }[]) => points.map(({ x, y }) => x 
           <rect x="83" y="144" width="36" height="19" rx="9.5" fill="#183758" />
           <path d="M90 154h4l2-4 3 8 3-10 3 6h7" stroke="#73edff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <div class="robot-head"><BrandMascot :active="!paused" :eyes-closed="false" /></div>
+        <div class="robot-head"><BrandMascot :active="!animationPaused" :eyes-closed="false" /></div>
       </div>
     </div>
   </div>

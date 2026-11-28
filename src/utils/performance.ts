@@ -1,9 +1,3 @@
-/**
- * 性能监控工具
- * 用于监测Core Web Vitals指标和页面性能
- */
-
-// Core Web Vitals 指标接口
 export interface WebVitalsMetric {
   name: string
   value: number
@@ -12,234 +6,148 @@ export interface WebVitalsMetric {
   id: string
 }
 
-// 性能指标阈值
-const THRESHOLDS = {
-  LCP: { good: 2500, poor: 4000 }, // Largest Contentful Paint
-  FID: { good: 100, poor: 300 },   // First Input Delay
-  CLS: { good: 0.1, poor: 0.25 },  // Cumulative Layout Shift
-  FCP: { good: 1800, poor: 3000 }, // First Contentful Paint
-  TTFB: { good: 800, poor: 1800 }  // Time to First Byte
+const thresholds = {
+  LCP: [2500, 4000],
+  FID: [100, 300],
+  CLS: [0.1, 0.25],
+  FCP: [1800, 3000],
+} as const
+
+type MetricName = keyof typeof thresholds
+
+function observe(type: string, callback: (entries: PerformanceEntry[]) => void) {
+  if (typeof PerformanceObserver === 'undefined') return
+  if (PerformanceObserver.supportedEntryTypes && !PerformanceObserver.supportedEntryTypes.includes(type)) return
+  try {
+    const observer = new PerformanceObserver(list => callback(list.getEntries()))
+    observer.observe({ type, buffered: true })
+    return observer
+  } catch {
+    // 部分浏览器支持 PerformanceObserver，但不支持某些指标。
+    return undefined
+  }
 }
 
-/**
- * 获取性能评级
- * @param name 指标名称
- * @param value 指标值
- * @returns 评级
- */
-function getRating(name: keyof typeof THRESHOLDS, value: number): 'good' | 'needs-improvement' | 'poor' {
-  const threshold = THRESHOLDS[name]
-  if (value <= threshold.good) return 'good'
-  if (value <= threshold.poor) return 'needs-improvement'
-  return 'poor'
-}
-
-/**
- * 监控Core Web Vitals
- * @param callback 回调函数
- */
-export function monitorWebVitals(callback: (metric: WebVitalsMetric) => void): void {
-  // 检查是否支持Performance Observer
-  if (!('PerformanceObserver' in window)) {
-    console.warn('PerformanceObserver not supported')
-    return
-  }
-
-  // 监控LCP (Largest Contentful Paint)
-  try {
-    const lcpObserver = new PerformanceObserver((list) => {
-      const entries = list.getEntries()
-      const lastEntry = entries[entries.length - 1] as PerformanceEntry & { startTime: number }
-      
-      callback({
-        name: 'LCP',
-        value: lastEntry.startTime,
-        rating: getRating('LCP', lastEntry.startTime),
-        delta: lastEntry.startTime,
-        id: 'lcp-' + Date.now()
-      })
+export function monitorWebVitals(callback: (metric: WebVitalsMetric) => void) {
+  const sessionId = Date.now()
+  const reported: Partial<Record<MetricName, number>> = {}
+  function report(name: MetricName, value: number) {
+    const previous = reported[name]
+    if (value === previous || !Number.isFinite(value)) return
+    const [good, poor] = thresholds[name]
+    reported[name] = value
+    callback({
+      name,
+      value,
+      delta: value - (previous ?? 0),
+      id: name.toLowerCase() + '-' + sessionId,
+      rating: value <= good ? 'good' : value <= poor ? 'needs-improvement' : 'poor',
     })
-    lcpObserver.observe({ entryTypes: ['largest-contentful-paint'] })
-  } catch (e) {
-    console.warn('LCP monitoring failed:', e)
   }
 
-  // 监控FID (First Input Delay)
-  try {
-    const fidObserver = new PerformanceObserver((list) => {
-      const entries = list.getEntries()
-      entries.forEach((entry) => {
-        const fidEntry = entry as PerformanceEntry & { processingStart: number }
-        callback({
-          name: 'FID',
-          value: fidEntry.processingStart - fidEntry.startTime,
-          rating: getRating('FID', fidEntry.processingStart - fidEntry.startTime),
-          delta: fidEntry.processingStart - fidEntry.startTime,
-          id: 'fid-' + Date.now()
-        })
-      })
-    })
-    fidObserver.observe({ entryTypes: ['first-input'] })
-  } catch (e) {
-    console.warn('FID monitoring failed:', e)
-  }
-
-  // 监控CLS (Cumulative Layout Shift)
-  try {
-    let clsValue = 0
-    const clsObserver = new PerformanceObserver((list) => {
-      const entries = list.getEntries()
-      entries.forEach((entry) => {
-        const clsEntry = entry as PerformanceEntry & { hadRecentInput: boolean; value: number }
-        if (!clsEntry.hadRecentInput) {
-          clsValue += clsEntry.value
+  // CLS 取变化最大的会话窗口。同一窗口最长五秒，连续两次位移间隔小于一秒。
+  let windowStart = 0
+  let lastShift = 0
+  let windowScore = 0
+  let maxScore = 0
+  const observers = [
+    observe('largest-contentful-paint', entries => {
+      const last = entries[entries.length - 1]
+      if (last) report('LCP', last.startTime)
+    }),
+    observe('first-input', entries => {
+      const first = entries[0] as (PerformanceEntry & { processingStart: number }) | undefined
+      if (first) report('FID', first.processingStart - first.startTime)
+    }),
+    observe('paint', entries => {
+      const paint = entries.find(entry => entry.name === 'first-contentful-paint')
+      if (paint) report('FCP', paint.startTime)
+    }),
+    observe('layout-shift', entries => {
+      for (const entry of entries) {
+        const shift = entry as PerformanceEntry & { hadRecentInput: boolean; value: number }
+        if (shift.hadRecentInput) continue
+        if (windowScore === 0 || shift.startTime - lastShift >= 1000 || shift.startTime - windowStart >= 5000) {
+          windowStart = shift.startTime
+          windowScore = 0
         }
-      })
-      
-      callback({
-        name: 'CLS',
-        value: clsValue,
-        rating: getRating('CLS', clsValue),
-        delta: clsValue,
-        id: 'cls-' + Date.now()
-      })
-    })
-    clsObserver.observe({ entryTypes: ['layout-shift'] })
-  } catch (e) {
-    console.warn('CLS monitoring failed:', e)
-  }
-
-  // 监控FCP (First Contentful Paint)
-  try {
-    const fcpObserver = new PerformanceObserver((list) => {
-      const entries = list.getEntries()
-      entries.forEach((entry) => {
-        callback({
-          name: 'FCP',
-          value: entry.startTime,
-          rating: getRating('FCP', entry.startTime),
-          delta: entry.startTime,
-          id: 'fcp-' + Date.now()
-        })
-      })
-    })
-    fcpObserver.observe({ entryTypes: ['paint'] })
-  } catch (e) {
-    console.warn('FCP monitoring failed:', e)
-  }
+        windowScore += shift.value
+        lastShift = shift.startTime
+        maxScore = Math.max(maxScore, windowScore)
+      }
+      report('CLS', maxScore)
+    }),
+  ]
+  return () => observers.forEach(observer => observer?.disconnect())
 }
 
-/**
- * 获取页面加载性能指标
- * @returns 性能指标对象
- */
 export function getPagePerformance() {
-  if (!window.performance || !window.performance.timing) {
-    return null
-  }
+  const performance = window.performance
+  const entry = performance?.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined
+  const legacy = performance?.timing
+  const timing = entry ?? legacy
+  if (!timing) return null
 
-  const timing = window.performance.timing
-  const navigation = window.performance.navigation
-
+  const start = entry?.startTime ?? legacy.navigationStart
+  const domStart = entry?.responseEnd ?? legacy.domLoading
+  const duration = (end: number, begin: number) => Math.max(0, end - begin)
+  const navigationTypes: Record<string, number> = { navigate: 0, reload: 1, back_forward: 2 }
   return {
-    // DNS查询时间
-    dnsTime: timing.domainLookupEnd - timing.domainLookupStart,
-    // TCP连接时间
-    tcpTime: timing.connectEnd - timing.connectStart,
-    // 请求时间
-    requestTime: timing.responseEnd - timing.requestStart,
-    // 解析DOM树时间
-    domParseTime: timing.domComplete - timing.domLoading,
-    // 白屏时间
-    whiteScreenTime: timing.responseStart - timing.navigationStart,
-    // DOM Ready时间
-    domReadyTime: timing.domContentLoadedEventEnd - timing.navigationStart,
-    // 页面完全加载时间
-    loadCompleteTime: timing.loadEventEnd - timing.navigationStart,
-    // 重定向次数
-    redirectCount: navigation.redirectCount,
-    // 导航类型
-    navigationType: navigation.type
+    dnsTime: duration(timing.domainLookupEnd, timing.domainLookupStart),
+    tcpTime: duration(timing.connectEnd, timing.connectStart),
+    requestTime: duration(timing.responseEnd, timing.requestStart),
+    domParseTime: duration(timing.domComplete, domStart),
+    whiteScreenTime: duration(timing.responseStart, start),
+    domReadyTime: duration(timing.domContentLoadedEventEnd, start),
+    loadCompleteTime: duration(timing.loadEventEnd, start),
+    redirectCount: entry?.redirectCount ?? performance.navigation?.redirectCount ?? 0,
+    navigationType: entry ? navigationTypes[entry.type] ?? 255 : performance.navigation?.type ?? 255,
   }
 }
 
-/**
- * 获取资源加载性能
- * @returns 资源性能数组
- */
 export function getResourcePerformance() {
-  if (!window.performance || !window.performance.getEntriesByType) {
-    return []
-  }
-
-  const resources = window.performance.getEntriesByType('resource') as PerformanceResourceTiming[]
-  
+  const resources = (window.performance?.getEntriesByType?.('resource') ?? []) as PerformanceResourceTiming[]
   return resources.map(resource => ({
     name: resource.name,
     type: resource.initiatorType,
     size: resource.transferSize || 0,
     duration: resource.duration,
     startTime: resource.startTime,
-    // DNS查询时间
     dnsTime: resource.domainLookupEnd - resource.domainLookupStart,
-    // TCP连接时间
     tcpTime: resource.connectEnd - resource.connectStart,
-    // 请求时间
-    requestTime: resource.responseEnd - resource.requestStart
+    requestTime: resource.responseEnd - resource.requestStart,
   }))
 }
 
-/**
- * 监控长任务
- * @param callback 回调函数
- */
-export function monitorLongTasks(callback: (task: PerformanceEntry) => void): void {
-  if (!('PerformanceObserver' in window)) {
-    return
-  }
-
-  try {
-    const observer = new PerformanceObserver((list) => {
-      const entries = list.getEntries()
-      entries.forEach(callback)
-    })
-    observer.observe({ entryTypes: ['longtask'] })
-  } catch (e) {
-    console.warn('Long task monitoring failed:', e)
-  }
+export function monitorLongTasks(callback: (task: PerformanceEntry) => void) {
+  const observer = observe('longtask', entries => entries.forEach(callback))
+  return () => observer?.disconnect()
 }
 
-/**
- * 性能监控初始化
- */
-export function initPerformanceMonitoring(): void {
-  // 监控Core Web Vitals
-  monitorWebVitals((metric) => {
-    console.log(`[Performance] ${metric.name}:`, {
-      value: metric.value,
-      rating: metric.rating
-    })
-    
-    // 可以在这里发送数据到分析服务
-    // sendToAnalytics(metric)
+export function initPerformanceMonitoring() {
+  const stopVitals = monitorWebVitals(({ name, value, rating }) => {
+    console.log('[Performance] ' + name, { value, rating })
+  })
+  const stopLongTasks = monitorLongTasks(({ duration, startTime }) => {
+    console.warn('[Performance] Long task detected', { duration, startTime })
   })
 
-  // 监控长任务
-  monitorLongTasks((task) => {
-    console.warn('[Performance] Long task detected:', {
-      duration: task.duration,
-      startTime: task.startTime
-    })
-  })
-
-  // 页面加载完成后输出性能报告
-  window.addEventListener('load', () => {
-    setTimeout(() => {
-      const pagePerf = getPagePerformance()
-      const resourcePerf = getResourcePerformance()
-      
-      console.log('[Performance] Page Performance:', pagePerf)
-      console.log('[Performance] Resource Performance:', resourcePerf)
+  let timer: number | undefined
+  function queueReport() {
+    // loadEventEnd 在 load 回调返回后才会确定。只输出汇总，资源 URL 可能带签名。
+    timer = window.setTimeout(() => {
+      console.log('[Performance] Page Performance', getPagePerformance())
+      const resources = window.performance?.getEntriesByType?.('resource') ?? []
+      console.log('[Performance] Resource count', resources.length)
     }, 0)
-  })
+  }
+  if (document.readyState === 'complete') queueReport()
+  else window.addEventListener('load', queueReport, { once: true })
+
+  return () => {
+    stopVitals()
+    stopLongTasks()
+    window.removeEventListener('load', queueReport)
+    window.clearTimeout(timer)
+  }
 }

@@ -59,19 +59,21 @@ function clearFilters() {
     </div>
     <p v-if="loading && !agents.length" class="directory-state" role="status">{{ $t('workbench.directory.loadingAgents') }}</p>
     <ul v-else-if="rows.length" class="directory-list">
-      <li v-for="agent in rows" :key="agent.draft.id" class="agent-card admin-lift">
-        <div class="identity">
-          <el-avatar shape="square" :size="42" :src="agent.draft.avatar || undefined">{{ agent.draft.name.slice(0, 1) }}</el-avatar>
-          <div class="identity-text">
-            <h2>{{ agent.draft.name }}</h2>
-            <span class="agent-code">{{ agent.draft.code }}</span>
+      <li v-for="agent in rows" :key="agent.draft.id" class="agent-card">
+        <div class="agent-profile">
+          <div class="identity">
+            <el-avatar shape="square" :size="42" :src="agent.draft.avatar || undefined">{{ agent.draft.name.slice(0, 1) }}</el-avatar>
+            <div class="identity-text">
+              <h2>{{ agent.draft.name }}</h2>
+              <span class="agent-code">{{ agent.draft.code }}</span>
+            </div>
           </div>
-        </div>
-        <p v-if="agent.draft.description" class="description" :title="agent.draft.description">{{ agent.draft.description }}</p>
-        <div class="runtime">
-          <span class="model">{{ modelNames.get(agent.draft.modelConfigId) || (agent.draft.modelConfigId ? '模型 #' + agent.draft.modelConfigId : '未选择模型') }}</span>
-          <span class="metadata">{{ agent.draft.sandboxEnabled ? '沙箱' : '接口与工具' }} {{ $t('workbench.directory.calls') }} {{ agent.callCount }} {{ $t('workbench.runs.times') }}</span>
-          <span v-if="agent.draft.childAgentIds?.length" class="children"><el-icon aria-hidden="true"><Share /></el-icon>{{ $t('workbench.directory.includes') }} {{ agent.draft.childAgentIds.length }} {{ $t('workbench.directory.childAgents') }}</span>
+          <p v-if="agent.draft.description" class="description" :title="agent.draft.description">{{ agent.draft.description }}</p>
+          <div class="runtime">
+            <span class="model">{{ modelNames.get(agent.draft.modelConfigId) || (agent.draft.modelConfigId ? '模型 #' + agent.draft.modelConfigId : '未选择模型') }}</span>
+            <span class="metadata">{{ agent.draft.sandboxEnabled ? '沙箱' : '接口与工具' }} {{ $t('workbench.directory.calls') }} {{ agent.callCount }} {{ $t('workbench.runs.times') }}</span>
+            <span v-if="agent.draft.childAgentIds?.length" class="children"><el-icon aria-hidden="true"><Share /></el-icon>{{ $t('workbench.directory.includes') }} {{ agent.draft.childAgentIds.length }} {{ $t('workbench.directory.childAgents') }}</span>
+          </div>
         </div>
         <section class="token-totals" :aria-label="$t('workbench.directory.recordedCumulativeModelUsage')">
           <h3>{{ $t('workbench.directory.totalTokens') }}</h3>
@@ -98,22 +100,22 @@ function clearFilters() {
   </section>
 </template>
 <style scoped>
-.token-totals { padding: 10px 12px; margin-bottom: 12px; background: var(--el-fill-color-light); border-radius: 8px; }
+.token-totals { padding: 14px 16px; margin-block: auto 0; background: var(--el-fill-color-light); border-radius: 8px; }
 .token-totals h3 { margin: 0 0 7px; font-size: 12px; font-weight: 600; color: var(--el-text-color-regular); }
 .token-totals dl { margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .token-totals dt { font-size: 11px; color: var(--el-text-color-secondary); }
-.token-totals dd { margin: 2px 0 0; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.token-totals dd { margin: 2px 0 0; font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .directory { container-type: inline-size; }
 .directory-tools, .search-tools, .identity, .card-footer, .card-actions { display: flex; align-items: center; }
-.directory-tools { justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.directory-tools { justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
 .search-tools { gap: 8px; width: min(100%, 340px); }
 .search-tools .el-input { min-width: 0; }
 .directory-list {
-  list-style: none; margin: 0; padding: 0; display: grid; gap: 14px;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 285px), 1fr));
+  list-style: none; margin: 0; padding: 0; display: grid; gap: 16px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr));
 }
 .agent-card {
-  display: flex; flex-direction: column; min-width: 0; padding: 17px;
+  display: flex; flex-direction: column; min-width: 0; gap: 16px; padding: 20px;
   border: 1px solid var(--admin-line); border-radius: var(--admin-radius);
   background: var(--admin-surface); box-shadow: var(--admin-shadow);
 }
@@ -127,7 +129,7 @@ function clearFilters() {
 .identity h2 { margin: 0 0 3px; color: var(--el-text-color-primary); font-size: 16px; line-height: 1.4; font-weight: 650; }
 .agent-code { color: var(--el-text-color-regular); font: 12px/1.4 ui-monospace, monospace; }
 .description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin: 10px 0 0; color: var(--el-text-color-regular); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
-.runtime { display: grid; gap: 3px; padding: 12px 0; margin-top: auto; }
+.runtime { display: grid; gap: 4px; margin-top: 14px; }
 .model { font-size: 13px; }
 .metadata, .children { color: var(--el-text-color-regular); font-size: 12px; line-height: 1.6; }
 .children { display: inline-flex; align-items: center; gap: 4px; }
@@ -135,10 +137,22 @@ function clearFilters() {
 .release { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--el-text-color-regular); }
 .release::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--el-text-color-placeholder); }
 .published::before { background: var(--el-color-success); }
-.card-actions { gap: 6px; }
+.card-actions { gap: 6px; flex-wrap: wrap; }
 .card-actions .el-button + .el-button { margin-left: 0; }
 .chat-button:not(:disabled) { --el-button-bg-color: #245dda; --el-button-border-color: #245dda; --el-button-hover-bg-color: #194fc2; --el-button-hover-border-color: #194fc2; }
 .directory-state, .load-error { padding: 20px; color: var(--el-text-color-regular); }
+@container (min-width: 720px) {
+  .agent-card:only-child {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 18px 32px;
+    padding: 22px 24px 16px;
+  }
+  .agent-card:only-child .token-totals { margin: 0; }
+  .agent-card:only-child .card-footer { grid-column: 1 / -1; }
+}
 @container (max-width: 500px) {
   .search-tools { width: 100%; }
 }

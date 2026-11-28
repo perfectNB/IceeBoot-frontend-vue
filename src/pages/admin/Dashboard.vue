@@ -60,7 +60,7 @@ onMounted(refresh)
     </AdminPageHeader>
     <el-alert v-if="stats.failed" type="error" :closable="false" :title="t('dashboard.unavailable')" />
     <section class="metrics" :aria-busy="stats.loading">
-      <article v-for="metric in metrics" :key="metric.key" class="metric admin-lift" :class="{ attention: metric.key === 'errorCount' && stats.data?.errorCount }">
+      <article v-for="metric in metrics" :key="metric.key" class="metric" :class="{ attention: metric.key === 'errorCount' && stats.data?.errorCount }">
         <div class="metric-label"><component :is="metric.icon" />{{ t('dashboard.' + metric.key) }}</div>
         <strong>{{ stats.data ? format.format(stats.data[metric.key]) : '—' }}</strong>
       </article>
@@ -98,17 +98,17 @@ onMounted(refresh)
 </template>
 
 <style scoped>
-.dashboard { display: grid; gap: 16px; color: var(--el-text-color-primary); }
-.dashboard .admin-heading { margin: 0 0 2px; }
+.dashboard { display: grid; gap: var(--admin-gap); color: var(--el-text-color-primary); }
+.dashboard .admin-heading { margin: 0; }
 .metrics, .panels { display: grid; gap: 14px; }
 .metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .panels { grid-template-columns: minmax(0, 2.2fr) minmax(220px, 1fr); }
 .metric, .panel { min-width: 0; border: 1px solid var(--admin-line); border-radius: var(--admin-radius); background: var(--admin-surface); box-shadow: var(--admin-shadow); }
-.metric { padding: 16px 18px; }
-.metric-label { display: flex; align-items: center; gap: 9px; color: var(--el-text-color-regular); font-size: 13px; }
-.metric-label svg { width: 30px; height: 30px; padding: 7px; border-radius: 9px; color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.metric { position: relative; padding: 20px; }
+.metric-label { padding-inline-end: 40px; line-height: 1.5; color: var(--el-text-color-regular); font-size: 13px; }
+.metric-label svg { position: absolute; inset-block-start: 18px; inset-inline-end: 18px; width: 32px; height: 32px; padding: 7px; border-radius: 9px; color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
 .metric.attention .metric-label svg { color: var(--el-color-danger); background: var(--el-color-danger-light-9); }
-.metric strong { display: block; margin-top: 10px; font-size: clamp(26px, 3vw, 34px); font-weight: 640; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.metric strong { display: block; margin-top: 14px; font-size: clamp(26px, 3vw, 34px); font-weight: 640; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .panel { padding: clamp(16px, 2vw, 24px); }
 .panel > header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
 .panel :deep(h2) { margin: 0; font-size: 17px; line-height: 1.5; font-weight: 650; }
@@ -122,7 +122,9 @@ onMounted(refresh)
 }
 @media (max-width: 480px) {
   .metrics, .panels { gap: 10px; }
-  .metric { padding: 12px; }
+  .metric { padding: 14px; }
+  .metric-label { padding-inline-end: 28px; }
+  .metric-label svg { inset-block-start: 12px; inset-inline-end: 10px; width: 24px; height: 24px; padding: 5px; }
   .period-summary { gap: 10px 14px; }
 }
 </style>

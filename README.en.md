@@ -1,64 +1,42 @@
-# IceeBoot Frontend
+# IceeBoot admin console
 
-[简体中文](README.md) | **English**
+[简体中文](README.md) · **English**
 
-IceeBoot is a Vue 3 and TypeScript admin console for AI applications. Users sign in from the home page, submit requests, and review approvals. Administrators manage roles, configure agents and model connections, and connect infrastructure services. The interface supports Chinese and English, with light and dark themes.
+The Vue 3 console gives applicants a place to submit and track approvals and gives administrators control over access, integrations and agents. Developers can explore the same screens with local mock data, then connect the Java service to test live behavior.
 
-| What would you like to do? | Start here |
-| --- | --- |
-| Sign in and explore the console on your machine | [Run the local demo](#mock-start) |
-| Work with your own users, data, and permissions | [Connect to the Java backend](#live-start) |
-| Give a role access to a new business page | [Add a menu and API permissions with an AI coding assistant](#ai-menu) |
-| Let an agent run a script in a sandbox | [Configure a model and sandbox, then publish the agent](#sandbox-start) |
+[Run the demo](#mock-start) · [Connect the backend](#live-start) · [Add a protected menu with AI](#ai-menu) · [Configure an agent and sandbox](#sandbox-start) · [Memory, schedules and approvals](#console-workflows) · [Project handbook, Chinese](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document/blob/main/README.md)
 
-![IceeBoot home page with links to the console and documentation beside the layered blue chip](docs/screenshots/home.png)
-
-[Watch the home page scroll animation](docs/screenshots/home-scroll.webp)
+![IceeBoot home page](docs/screenshots/home.png)
 
 <a id="mock-start"></a>
 
-## Run the local demo
+## Sign in to the local demo
 
-Use Node.js 20.x starting at 20.19.0, or Node.js 22.12.0 or later. Run these commands from the frontend repository root.
+Run the following commands from the frontend repository with a Node version matching `^20.19.0 || >=22.12.0`.
 
 ```bash
 npm ci
 npm run dev:mock
 ```
 
-Open the [local home page](http://localhost:4396), click **Sign in (登录)** in the upper right, and use the demo username `admin` and password `111111`. Mock mode uses sample data in the browser, so you can explore the forms and test UI interactions. Connect to the Java backend to use WeChat authorization, make real model requests, or process payments.
+Open the URL printed by Vite (normally http://localhost:4396), click **Sign in**, and enter the demo credentials `admin` / `111111`. Start with the dashboard, then explore agents or workflows. Mock data is local to the demo, and some edits reset on reload. Real sandbox execution, payments and message delivery require backend services.
 
-![Sign-in dialog with the animated mascot on the left and account and WeChat sign-in options on the right](docs/screenshots/login.png)
+![Account sign-in](docs/screenshots/login.png)
 
 <a id="live-start"></a>
 
-### Connect to the Java backend
+## Connect to a real backend
 
-1. Set up JDK 21, MySQL, and Redis for the backend. Configure `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, and the Redis connection in the backend process environment. Use a dedicated empty database for the initial SQL import. See the [backend database setup](https://github.com/perfectNB/IceeBoot-backend-java/blob/master/README.en.md#database-setup) for the commands and configuration.
-2. Start the backend and open the [local API documentation](http://localhost:9000/iceeboot/api/swagger-ui/index.html) to check the service address. Stop the mock development server if it is using port 4396.
-3. Run `npm run dev` in the frontend repository and sign in using an account from your backend. The default base URL for local development is `http://localhost:9000/iceeboot`. To use a different backend, create `.env.local` in the frontend repository root, set the base URL, and restart Vite.
+1. Use the [backend setup](https://github.com/perfectNB/IceeBoot-backend-java/blob/master/README.en.md#database-setup) to initialize a dedicated MySQL development database, configure Redis and start Java.
+2. Stop the mock server. Put the following values in the frontend's `.env.local`, then run `npm run dev`. Match the port and prefix to the deployment.
+3. Sign in with an enabled database account. Inspect `GET /iceeboot/api/v1/menus/user` in the browser network panel and compare the returned menus to the sidebar. Keep database passwords and provider keys on the server; frontend environment values are visible to the browser.
 
 ```dotenv
 VITE_APP_BASE_API=http://localhost:9000/iceeboot
 VITE_USE_MOCK=false
 ```
 
-![Local development settings showing the API base URL and the full URL for the signed-in user's menu request](docs/screenshots/frontend-api-en.png)
-
-To check the connection after signing in, look for `menus/user` in the browser's **Network** panel. With the local configuration above, the full URL is `http://localhost:9000/iceeboot/api/v1/menus/user`. The response should contain the menu entries visible to the signed-in user. If the request path contains `/api/api/v1`, change the end of the base URL to `/iceeboot`. For a CORS error, check that the backend allows the frontend's origin. Keep database passwords, model API keys, and cloud credentials on the backend. Values in `VITE_` variables can appear in the browser.
-
-## Explore the console
-
-| Area | What you can do |
-| --- | --- |
-| Dashboard (工作台) | View user counts, login activity, account status, and recent actions. |
-| System management and monitoring | Manage users, roles, menus, and API permissions. Inspect logs, caches, and jobs. The current role determines which menus and actions are available. |
-| Agent console (智能体控制台) | Configure models, prompts, skills, tools, MCP services, knowledge base connections, and sandbox templates. Publish an agent to chat with it and inspect runs, usage, and output files. |
-| Workflow management | Design approval routes, amount-based conditions, countersignatures, and eligible applicant roles. Manage drafts and versions in **Process definitions (流程定义)**. Choose a template in **Start approval (发起审批)** and track work in **My applications (我的申请)** and **My approvals (我的审批)**. |
-| Third-party services and payments | Configure file storage, SMS, email, and payment channels. Review the resulting records. Delivery, uploads, and payments require working backend provider settings. |
-| Code generation | Select database tables, set generation options, and preview frontend and backend code. |
-
-![Demo dashboard showing login trends, account status, and recent activity](docs/screenshots/dashboard.png)
+![API base URL and menu request](docs/screenshots/frontend-api-en.png)
 
 <a id="ai-menu"></a>
 
@@ -120,33 +98,47 @@ See the [backend menu configuration guide](https://github.com/perfectNB/IceeBoot
 
 <a id="sandbox-start"></a>
 
-## Configure a model and sandbox, then publish the agent
+## Configure an agent that can process a file
 
-The screenshots below show the mock console. Use them to find the controls, then connect the frontend to the Java backend to run a real Python script.
+**Version check.** Provider selection requires a backend containing migration V036 and a frontend with the provider selector. Earlier releases use the Alibaba Cloud E2B connection.
 
-1. **Connect a model and the cloud provider.** Open **Agent console → Model connections (智能体控制台 → 模型连接)** and create a connection. Select the provider and API protocol, enter the model identifier and API key, enable the connection, and save. In live mode, **Test (测试)** sends a model request.
+| Step | Where to go | What to verify |
+| --- | --- | --- |
+| 1. Connect a model | Model connections → create. Choose the protocol, model ID, base URL and credential. | Enable and test it. Live mode sends a model request. |
+| 2. Register the runtime | Sandbox templates → create. Choose Alibaba Cloud E2B or an E2B-compatible service, enter its template ID and lifetime, and enable it. | Confirm the provider in the list. Each connection has its own server-side endpoint, domain and key. |
+| 3. Configure the agent | Select the model and sandbox template, write instructions and attach skills, tools, MCP tools or a retrieval service as needed. | Save the draft and run the skills and environment preflight. |
+| 4. Publish and verify | Publish, open a fresh session, upload a sample CSV and request a processed file. | Follow the run ID, inspect model and tool steps, and download the result. |
 
-   ![Model connection form with fields for the provider, API protocol, and model identifier](docs/screenshots/model-connection.png)
+Agents in the same deployment can use templates from different providers. The local template code identifies a console record; the provider template ID identifies the remote runtime. Publish a new agent release after changing its template. [Backend connection settings](https://github.com/perfectNB/IceeBoot-backend-java/blob/master/README.en.md#e2b-setup)
 
-   Set `ALIYUN_E2B_API_BASE_URL`, `ALIYUN_E2B_DOMAIN`, and `ALIYUN_E2B_API_KEY` in the backend process environment. Prepare a template in your cloud account that includes Python and the dependencies your script needs. See the [backend E2B setup](https://github.com/perfectNB/IceeBoot-backend-java/blob/master/README.en.md#e2b-setup).
+![Model connection settings](docs/screenshots/model-connection.png)
 
-2. **Register the sandbox template.** Open **Agent console → Sandbox templates (智能体控制台 → 沙箱模板)**. Check the list for a suitable template or click **New sandbox template (新建沙箱模板)**.
+![Provider and sandbox template settings](docs/screenshots/sandbox-template.png)
 
-   ![Sandbox template list with an existing template and the button for creating another](docs/screenshots/sandbox-list.png)
+![Bind the registered sandbox template](docs/screenshots/agent-sandbox.png)
 
-   For **Name (名称)** you could enter `Python reports`. For **Unique code (唯一编码)** you could use `python_reports`. IceeBoot uses this code internally and fixes it at creation. In **Alibaba Cloud E2B template ID / name (阿里云 E2B 模板 ID / 名称)**, enter the identifier of the template you published in the cloud. Set the sandbox lifetime in seconds (default 600, range 60–3600), enable the template, and save it.
+<a id="console-workflows"></a>
 
-   ![Sandbox template form with separate fields for the IceeBoot code, cloud template identifier, and lifetime](docs/screenshots/sandbox-template.png)
+## Memory, schedules and business workflows
 
-3. **Assign the template to the agent.** Open **Agent console → Agents (智能体控制台 → 智能体)** and create or edit an agent. Under **Basic information (基础信息)**, set the name, unique code, and model. Describe the task under **Prompt (提示词)**. Return to the execution settings in Basic information, enable **E2B sandbox (E2B 沙箱)**, and select the template you just registered. If the task needs credentials, set the variables it uses under **Environment variables (环境变量)** for this agent.
+**Who owns a preference?** Configure an agent's private profiles and shared experience in its memory settings. The separate General profiles menu manages common fields and shows values for one user at a time. An agent needs a sharing grant to read a user's shared fields. [Memory guide, Chinese](https://gitee.com/woshinibaba438cnmlgb/iceeboot-document/blob/main/doc/ai/memory.md)
 
-   ![Agent configuration with the E2B sandbox enabled and a registered template selected](docs/screenshots/agent-sandbox.png)
+![General profiles grouped by user](docs/screenshots/profiles.png)
 
-4. **Check the environment and run the agent.** To run an existing script, configure and attach the relevant **Skill (技能)** or **Tool (工具)**. Click **Save draft (保存草稿)**. From the agent list, reopen **Configure → Skill and environment preflight (配置 → 技能与环境预检)** and click **Start preflight (开始预检)** to check the saved draft. With a live backend and sandbox enabled, preflight creates a temporary sandbox and releases it after the check.
+**Scheduled runs.** Open Schedules from the agents list. Choose a published agent, prompt, frequency and time zone. Each trigger uses the latest release. Check trigger history for a run, skip or failure. The separate system-task screen schedules deployed Java jobs.
 
-   ![Mock preflight showing a successful demo model connection check. To verify the sandbox and its dependencies, run preflight against the backend.](docs/screenshots/agent-preflight.png)
+**Approvals.** An administrator designs fields, branches, applicant roles and reviewers, then publishes the template. Applicants submit it from Launch approval and track it in My applications. Reviewers process assigned work in My approvals.
 
-   Once preflight passes, click **Save and publish (保存并发布)**. From the agent list, click **Start conversation (开始对话)** and send a task that requires the script. Check the tool calls and output under **Execution history (执行记录)**. If the template selector is empty, check that the template is enabled. If a script reports a missing dependency, check the runtime and packages installed in the cloud template.
+![Agent schedules](docs/screenshots/schedules.png)
+
+![Published expense template in the demo](docs/screenshots/launch.png)
+
+| Other modules | How to use them |
+| --- | --- |
+| Files and notifications | Configure OSS, email and SMS providers. Verify a file round trip and deliveries to test recipients. |
+| Payments | Select a channel in Payment configuration. Trace receipt and entitlement delivery by merchant order number. |
+| Monitoring | Inspect logs, Redis keys and task status. Use API documentation to verify live request parameters. |
+| Code generation | Enter fields and output options, then preview Vue or generic Java templates. Align pagination, batch deletion and permissions with the real backend before integration. |
 
 ## Frontend architecture
 
@@ -178,6 +170,12 @@ Home / Sign-in / Admin pages
 | `sh scripts/verify.sh` | Run API and mock tests, ESLint, type checking, and the production build. |
 | `npm run build` / `npm run build:mock` | Build static files for the live backend or the standalone demo in `dist/`. |
 | `npm run preview` | Serve the most recent build locally. |
+
+The landing page and administration area share a documentation URL. For self-hosted documentation, set `VITE_DOCS_URL` at build time, for example to `/document/index.html`.
+
+Production builds use the same-origin `/iceeboot` API base by default. The student CRUD example runs in mock mode. Set `VITE_STUDENT_EXAMPLE_API=true` to enable the example with a deployed student API. Set `VITE_CONSOLE_PROTECTION=true` to enable production console restrictions.
+
+Accounts that edit role grants need access to the current grant IDs. Before saving, the editor reads `GET /api/v1/role-menus/role/{roleId}/menus` or `GET /api/v1/role-permissions/role/{roleId}/permissions` to retain grants outside the visible tree.
 
 Set `VITE_APP_BASE_API` in the build environment before building for production. Serve `dist/` as the site root. Vue Router uses history mode, so configure the web server to return `index.html` when a user directly opens or refreshes an `/admin/…` page. If the API uses the same domain, match the API reverse proxy route before applying the page fallback.
 

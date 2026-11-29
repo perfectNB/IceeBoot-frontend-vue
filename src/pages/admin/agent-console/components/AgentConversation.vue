@@ -230,8 +230,31 @@ const visibleSessions = computed(() => {
   const query = sessionQuery.value.trim().toLowerCase()
   return sessions.value.filter(session => session.title.toLowerCase().includes(query))
 })
-const displayMessages = computed(() => messages.value.map(message => ({
+function receiptLabels(message: AgentMessage, request = '') {
+  const receipts = new Set(message.memoryReceipts || [])
+  if (receipts.has('RECALLED')) receipts.delete('RECALL_EMPTY')
+  const status = message.extractionStatus
+  if (status) {
+    receipts.delete('QUEUED')
+    if (['PENDING', 'RUNNING', 'RETRY'].includes(status)) receipts.add('QUEUED')
+    else if (status === 'SUCCEEDED') {
+      if (message.extractionApplied) receipts.add('SAVED')
+      if (message.extractionPending) receipts.add('PENDING_REVIEW')
+      if (!message.extractionApplied && !message.extractionPending) receipts.add('NO_ACTIVE_CHANGE')
+    } else if (status === 'FAILED') receipts.add('EXTRACTION_FAILED')
+    else if (status === 'CANCELLED') receipts.add('CANCELLED')
+  }
+  const onlyReads = [...receipts].every(code => code === 'RECALLED' || code === 'RECALL_EMPTY')
+  if (message.role === 'assistant' && message.status === 'SUCCEEDED' && onlyReads &&
+      (/请记住|帮我记住|记住我的|please remember/i.test(request) || /我记住了|我已经记住|已保存到长期记忆|I've (?:saved|remembered)/i.test(message.content))) {
+    receipts.add('NO_WRITE_RECEIPT')
+  }
+  return [...receipts]
+}
+const displayMessages = computed(() => messages.value.map((message, index, rows) => ({
   ...message,
+  receipts: receiptLabels(message, rows[index - 1]?.role === 'user' && rows[index - 1].runId === message.runId
+    ? rows[index - 1].content : ''),
   html: message.role === 'assistant' && message.content ? renderMarkdown(message.content) : '',
 })))
 function messageTime(value: string) {
@@ -269,13 +292,16 @@ let poll: ReturnType<typeof setTimeout> | undefined
 let generation = 0, alive = true
 function scheduleRefresh() {
   clearTimeout(poll)
-  if (!alive || !pending.value || !current.value || sending.value) return
+  const extracting = messages.value.slice(-100).some(m => ['PENDING', 'RUNNING', 'RETRY'].includes(m.extractionStatus || ''))
+  if (!alive || (!pending.value && !extracting) || !current.value || sending.value) return
   const token = generation
+  const refreshTrace = pending.value
   poll = setTimeout(async () => {
     try {
       const rows = await agentConsole.getMessages(agentId(), current.value!.sessionId)
-      if (alive && token === generation) {
+      if (alive && token === generation && !sending.value) {
         mergeStored(rows)
+        if (!refreshTrace) { scheduleRefresh(); return }
         if (inspectorOpen.value && inspectedRun.value) await openInspector(inspectorTab.value, inspectedRun.value, true)
         if (placement.value === 'inline') {
           const expanded = assistantMessages.value.find(row => row.runId === inlineRunId.value)
@@ -283,9 +309,9 @@ function scheduleRefresh() {
         }
         await bottom()
       }
-    } catch { if (alive && token === generation) failed.value = true }
+    } catch { if (alive && token === generation && pending.value) failed.value = true }
     if (alive && token === generation) scheduleRefresh()
-  }, 2000)
+  }, pending.value ? 2000 : 8000)
 }
 onBeforeUnmount(() => {
   alive = false; generation++; clearTimeout(poll); clearTimeout(flushTimer); clearInterval(elapsedTimer)
@@ -441,6 +467,10 @@ async function send() {
         const userRow = messages.value.find(row => row.id === user.id)
         if (userRow) userRow.runId = event.rootRunId
       }
+      if (event.memoryReceipt && event.runId === event.rootRunId) {
+        const row = messages.value.find(m => m.id === reply.id)
+        if (row) row.memoryReceipts = [...new Set([...(row.memoryReceipts || []), event.memoryReceipt])]
+      }
       if (event.type === 'RUN_STARTED' && !event.parentRunId) {
         input.value = ''
         pendingAttachments.value = []
@@ -528,7 +558,7 @@ onMounted(() => loadSessions())
   <div class="conversation" :class="{ 'inspector-open': inspectorOpen }">
     <section class="chat" :aria-label="$t('workbench.conversation')">
       <header class="chat-heading">
-        <div class="chat-heading-title"><strong :title="current?.title">{{ current?.title || '新对话' }}</strong><span v-if="current" class="version-badge">v{{ current.version }}</span><span class="autosave-note"><el-icon aria-hidden="true"><CircleCheck /></el-icon>{{ $t('workbench.conversation.autosave') }}</span></div>
+        <div class="chat-heading-title"><strong :title="current?.title">{{ current?.title || '新对话' }}</strong><span v-if="current" class="version-badge">{{ $t('agentMemory.sessionVersion', { n: current.version }) }}</span><span v-if="current && agent.activeVersion > current.version" class="autosave-note">{{ $t('agentMemory.newVersion', { n: agent.activeVersion }) }}</span><span class="autosave-note"><el-icon aria-hidden="true"><CircleCheck /></el-icon>{{ $t('workbench.conversation.autosave') }}</span></div>
         <div class="workspace-actions">
           <div v-if="canViewActivity" class="trace-placement">
             <span class="placement-caption">{{ $t('workbench.conversation.tracePlacement') }}</span>
@@ -582,6 +612,10 @@ onMounted(() => loadSessions())
                   </div>
                   <div v-if="message.role === 'assistant' && ['FAILED','TIMED_OUT','CANCELLED','INTERRUPTED'].includes(message.status)" class="recovery-actions"><span>{{ $t('workbench.conversation.keepThisTurnAndReuseItsContext') }}</span><el-button v-if="hasPermission('ai:run:recovery:api')" text type="primary" :disabled="sending || pending || uploading" :loading="recovering" @click="recover(message)">{{ $t('workbench.conversation.prepareToRetry') }}</el-button></div>
                   <span v-if="message.status !== 'SUCCEEDED'" class="message-status" :class="{ processing: message.status === 'RUNNING' }">{{ statusLabels[message.status] || '未完成' }}</span>
+                  <div v-if="message.receipts.length" class="chat-memory-receipts" role="status">
+                    <el-icon aria-hidden="true"><Notebook /></el-icon>
+                    <span v-for="receipt in message.receipts" :key="receipt">{{ $t('agentMemory.outcomes.' + receipt) }}</span>
+                  </div>
                   <AgentRunSummary v-if="message.role === 'assistant'" :events="traces[message.runId] || []" />
                 </div>
               </article>
@@ -647,6 +681,8 @@ onMounted(() => loadSessions())
 .chat-heading { display: flex; align-items: center; justify-content: space-between; flex-shrink: 0; gap: 20px; min-height: 54px; padding: 8px 26px; background: var(--el-bg-color); border-bottom: 1px solid var(--el-border-color-lighter); }
 .chat-heading-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .chat-heading-title > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
+.chat-memory-receipts { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-block: 8px; font-size: 12px; color: var(--el-text-color-regular); }
+.chat-memory-receipts span + span { border-inline-start: 1px solid var(--el-border-color); padding-inline-start: 8px; }
 .version-badge { flex-shrink: 0; padding: 2px 6px; border: 1px solid var(--el-border-color-lighter); border-radius: 5px; font-size: 10px; color: var(--el-text-color-regular); }
 .autosave-note { display: inline-flex; align-items: center; flex-shrink: 0; gap: 4px; color: var(--el-text-color-secondary); font-size: 11px; }
 .autosave-note .el-icon { color: var(--el-color-success); }

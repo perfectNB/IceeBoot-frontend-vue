@@ -9,7 +9,7 @@ function page(api, permissions=()=>true, storage=new Map()) {
  if (!api.invokeStream) api.invokeStream = (code, text, session) => api.invoke?.(code, text, session)
  const unmount=[]
  const source=fs.readFileSync(__dirname+'/../src/pages/admin/agent-console/components/AgentConversation.vue','utf8').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]+`
- export const state={select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,loadTrace,stop,streamError,showTrace,eventFailed,placement,setPlacement,inlineRunId,toggleTrace,upload,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
+ export const state={receiptLabels,select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,loadTrace,stop,streamError,showTrace,eventFailed,placement,setPlacement,inlineRunId,toggleTrace,upload,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
  const context={exports:{},localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:()=>0,clearTimeout:()=>{},require:(name)=>{
   if(name==='vue') return {...vue,onMounted:()=>{},onBeforeUnmount:(fn)=>unmount.push(fn)}
@@ -280,4 +280,15 @@ test('activity follows the chosen turn and location while files remain available
  assert.equal(s.inlineRunId.value, '')
  assert.equal(s.inspectorOpen.value, true)
  assert.equal(s.inspectedRun.value.runId, 'b')
+})
+
+test('memory badges distinguish an actual write, a candidate and an empty background extraction', () => {
+ const {s}=page({})
+ const badges = message => [...s.receiptLabels(message)]
+ assert.deepEqual(badges({role:'assistant',status:'SUCCEEDED',content:'我记住了'}),['NO_WRITE_RECEIPT'])
+ assert.deepEqual(badges({memoryReceipts:['RECALL_EMPTY','RECALLED']}),['RECALLED'])
+ assert.deepEqual(badges({memoryReceipts:['QUEUED'], extractionStatus:'PENDING'}),['QUEUED'])
+ assert.deepEqual(badges({memoryReceipts:['QUEUED'], extractionStatus:'SUCCEEDED'}),['NO_ACTIVE_CHANGE'])
+ assert.deepEqual(badges({memoryReceipts:['SAVED','QUEUED'], extractionStatus:'SUCCEEDED',extractionApplied:true,extractionPending:true}),['SAVED','PENDING_REVIEW'])
+ assert.deepEqual(badges({memoryReceipts:['QUEUED'], extractionStatus:'FAILED'}),['EXTRACTION_FAILED'])
 })

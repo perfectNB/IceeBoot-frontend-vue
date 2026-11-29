@@ -140,6 +140,24 @@ Agents in the same deployment can use templates from different providers. The lo
 | Monitoring | Inspect logs, Redis keys and task status. Use API documentation to verify live request parameters. |
 | Code generation | Enter fields and output options, then preview Vue or generic Java templates. Align pagination, batch deletion and permissions with the real backend before integration. |
 
+### Verify memory across sessions
+
+Start with a published text agent connected to a model. This example uses chat and the database and can run with the sandbox disabled. In **Configure → Long-term memory → Agent-specific profile**, enable extraction, add a text field named `city`, and ask the agent to record the user's current city only when the user states it explicitly. Choose a retention period, save the policy and publish the agent.
+
+![Choosing a retention period for the city field](docs/screenshots/retention-policy.png)
+
+1. Start a new session with a test account and say “Please remember that I live in Hangzhou.” Check the receipt below the reply. A write receipt confirms that the server recorded the change. If background extraction is queued, wait for completion.
+2. Start another session with the same account and agent. Ask “Which city do I live in?” Check the answer, the recall receipt and the version beside the session title. If there was no write receipt, check the field, extraction rule and release used by the earlier session.
+3. As an authorized administrator, open **User memory** on the agent row. Search by account, nickname or user ID. Each page contains up to 20 users. Expanding a user loads their details. To try related entities, enable the feature and publish, then tell the agent “My daughter Xiaohe lives in Chengdu” and “My daughter Xiaohe also goes by Guoguo.” Ask for her city using the alias.
+
+![A write followed by a recall, with the pinned and latest release visible in the header](docs/screenshots/conversation-receipts.png)
+
+![Inspecting a user's own city and a related person's city and alias](docs/screenshots/user-entities.png)
+
+These screenshots use local demonstration data. Expired fields are excluded from recall. A user can correct a value with `/correct city Suzhou` or forget it with `/forget city`. An approved piece of shared experience can be promoted to a knowledge draft. Publishing makes it available for recall by that agent.
+
+[Frontend implementation and integration guide (Chinese)](docs/development.md)
+
 ## Frontend architecture
 
 Pages call domain-specific methods from `src/api`. In live mode, the shared HTTP layer attaches credentials, refreshes tokens, and handles API errors. Modules with mock support use local services in demo mode, so both modes share the same forms, queries, and pagination.

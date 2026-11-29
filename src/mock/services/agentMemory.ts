@@ -50,12 +50,14 @@ function authorizeUser(action: string, user?: string) {
 function editProfile(row: Profile, key: string, value: string, revision: number) {
   check(row.revision, revision)
   if (!Object.prototype.hasOwnProperty.call(row.fields, key)) throw new Error('未知字段')
+  if (row.knowledge) delete row.knowledge[key]
   row.values[key] = value
   row.forgottenFields = row.forgottenFields.filter(name => name !== key)
   row.revision++
 }
 function forgetProfile(row: Profile, key: string, revision: number) {
   check(row.revision, revision)
+  if (row.knowledge) delete row.knowledge[key]
   delete row.values[key]
   if (!row.forgottenFields.includes(key)) row.forgottenFields.push(key)
   row.revision++
@@ -98,7 +100,7 @@ export const mockMemoryApi: MemoryApi = {
     authorizeUser('agent-read', user)
     const row = profiles.get(ownerKey('AGENT_USER', agent, user))
     if (!row) throw new Error('用户没有此智能体的画像')
-    return { values: copy(row.values) }
+    return { values: copy(row.values), entities: copy(row.entities ?? []) }
   },
   userProfile: async user => { authorizeUser('read', user); return copy(profile('USER', 0, user)) },
   editUserProfile: async (user, key, value, revision) => {
@@ -121,6 +123,19 @@ export const mockMemoryApi: MemoryApi = {
     policies.set(scopeKey(scope, agent), copy({ ...body, revision: body.revision + 1 }))
   },
   profile: async (scope, agent) => copy(profile(scope, agent)),
+  saveKnowledge: async (agent, field, body) => {
+    if (!mockUsers.find(row => String(row.id) === String(demoUserId()))?.permissions?.includes('ai:memory:knowledge-publish:api'))
+      throw new Error('没有知识发布权限')
+    const row = profile('AGENT', agent)
+    check(row.revision, body.revision)
+    if (!row.values[field]) throw new Error('公共经验已变更')
+    row.knowledge ??= {}
+    const previous = row.knowledge[field]
+    if (body.publish && (!previous || previous.published || previous.title !== body.title || previous.body !== body.body))
+      throw new Error('请先保存知识草稿')
+    row.knowledge[field] = { title: body.title, body: body.body, published: body.publish }
+    row.revision++
+  },
   edit: async (scope, agent, key, value, revision) => {
     editProfile(profile(scope, agent), key, value, revision)
   },

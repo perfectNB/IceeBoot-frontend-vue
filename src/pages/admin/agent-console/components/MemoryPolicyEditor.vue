@@ -2,10 +2,11 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
+import MemoryRetentionSelect from './MemoryRetentionSelect.vue'
 import { hasPermission } from '@/utils/permission'
 import { memoryApi, type FieldType, type MemoryPolicyRequest, type MemoryScope } from '@/api/agentMemory'
 
-const props = defineProps<{ scope: MemoryScope; agent: number; compact?: boolean }>()
+const props = defineProps<{ scope: MemoryScope; agent: number; activeVersion?: number; compact?: boolean }>()
 const form = ref<MemoryPolicyRequest>()
 const busy = ref(false)
 const newName = ref('')
@@ -25,6 +26,18 @@ async function load() {
   form.value = { ...policy, fields: { ...policy.fields } }
   original.value = Object.keys(policy.fields)
   snapshot.value = JSON.stringify(form.value)
+}
+function retention(field: string, days: number | undefined) {
+  if (!form.value) return
+  const expiry = { ...form.value.expiryDays }
+  if (days) expiry[field] = days
+  else delete expiry[field]
+  form.value.expiryDays = expiry
+}
+function remove(field: string) {
+  if (!form.value) return
+  delete form.value.fields[field]
+  retention(field, 0)
 }
 function add() {
   const name = newName.value.trim()
@@ -89,18 +102,40 @@ onMounted(async () => {
           <section class="policy-section">
             <header class="policy-section-heading"><span class="section-index">02</span><div><h3>{{ $t('workbench.memoryPolicy.chooseFieldsToRemember') }} <span class="field-count">{{ Object.keys(form.fields).length }}</span></h3><p>{{ $t('workbench.memoryPolicy.onlyDefinedFieldsCanBeExtracted') }}</p></div></header>
             <div class="field-list">
-              <div v-for="(type, name) in form.fields" :key="name" class="memory-field-row"><code>{{ name }}</code><el-tag size="small" type="info" effect="plain">{{ { TEXT: '文本', NUMBER: '数字', BOOLEAN: '布尔值' }[type] }}</el-tag><span v-if="original.includes(String(name))" class="field-persisted">{{ $t('workbench.saved') }}</span><el-button v-else-if="editable" link type="danger" :aria-label="`移除字段 ${name}`" @click="delete form.fields[name]">{{ $t('workbench.remove') }}</el-button></div>
+              <div v-if="Object.keys(form.fields).length" class="field-list-heading">
+                <span>{{ $t('agentMemory.fieldColumn') }}</span>
+                <span>{{ $t('agentMemory.retentionPeriod') }}</span>
+              </div>
+              <div v-for="(type, name) in form.fields" :key="name" class="memory-field-row">
+                <div class="field-identity">
+                  <code>{{ name }}</code>
+                  <small>{{ $t({ TEXT: 'workbench.text', NUMBER: 'workbench.number', BOOLEAN: 'workbench.memoryPolicy.boolean' }[type]) }}</small>
+                  <el-button v-if="editable && !original.includes(String(name))" link type="danger"
+                    :aria-label="$t('agentMemory.removeField', { name })" @click="remove(String(name))">{{ $t('workbench.remove') }}</el-button>
+                </div>
+                <MemoryRetentionSelect :field="String(name)" :days="form.expiryDays?.[name] ?? 0" :editable="editable"
+                  @change="retention(String(name), $event)" />
+              </div>
               <div v-if="!Object.keys(form.fields).length" class="field-empty"><strong>{{ $t('workbench.memoryPolicy.noFieldsYet') }}</strong><span>{{ $t('workbench.memoryPolicy.startWithAPreferredLanguageAreaOf') }}</span></div>
             </div>
+            <p v-if="Object.keys(form.fields).length" class="retention-help">{{ $t('agentMemory.retentionHelp') }}</p>
             <div v-if="editable" class="new-field"><el-input v-model="newName" :aria-label="$t('workbench.memoryPolicy.newFieldName')" :placeholder="$t('workbench.memoryPolicy.fieldNameEGPrimaryLanguage')" maxlength="48" :aria-invalid="!!fieldError" @input="fieldError = ''" @keydown.enter.prevent="!$event.isComposing && add()" /><el-select v-model="newType" :aria-label="$t('workbench.memoryPolicy.fieldType')"><el-option :label="$t('workbench.text')" value="TEXT" /><el-option :label="$t('workbench.number')" value="NUMBER" /><el-option :label="$t('workbench.memoryPolicy.boolean')" value="BOOLEAN" /></el-select><el-button @click="add">{{ $t('workbench.memoryPolicy.addField') }}</el-button></div>
             <p v-if="fieldError" class="field-help field-error" role="alert">{{ t('agentMemory.' + fieldError) }}</p>
             <p v-else class="field-help">{{ $t('workbench.memoryPolicy.startFieldNamesWithALowercaseLetter') }}</p>
+          </section>
+          <section class="policy-review">
+            <div><h3>{{ $t('agentMemory.background') }}</h3><p>{{ $t('agentMemory.backgroundHelp') }}</p></div>
+            <el-switch v-model="form.backgroundExtraction" :aria-label="$t('agentMemory.background')" />
+          </section>
+          <section v-if="scope === 'AGENT_USER'" class="policy-review">
+            <div><h3>{{ $t('agentMemory.entities') }}</h3><p>{{ $t('agentMemory.entityPolicy') }}</p></div>
+            <el-switch v-model="form.entitiesEnabled" :aria-label="$t('agentMemory.entities')" />
           </section>
           <section v-if="scope !== 'AGENT_USER'" class="policy-review"><div><h3>{{ $t('workbench.requireReviewBeforeApplying') }}</h3><p>{{ scope === 'AGENT' ? '公共经验需经审核，才能对其他用户生效。' : '开启后，提取出的新记忆会先进入待确认列表。' }}</p></div><el-switch v-model="form.reviewRequired" :disabled="scope === 'AGENT'" :aria-label="$t('workbench.requireReviewBeforeApplying')" /></section>
         </div>
         <aside class="policy-guide"><span class="guide-eyebrow">{{ $t('workbench.memoryPolicy.configurationOverview') }}</span><h3>{{ $t('workbench.memoryPolicy.keepMemoryUsefulAndManageable') }}</h3><dl><div><dt>{{ $t('workbench.memoryPolicy.memoryScope') }}</dt><dd>{{ { USER: '通用画像（所有用户）', AGENT_USER: '我的专属画像', AGENT: '智能体公共经验' }[scope] }}</dd></div><div><dt>{{ $t('workbench.memoryPolicy.definedFields') }}</dt><dd>{{ Object.keys(form.fields).length }} {{ $t('workbench.agentEditor.items') }}</dd></div><div><dt>{{ $t('workbench.memoryPolicy.updateMethod') }}</dt><dd>{{ scope === 'AGENT' || form.reviewRequired ? '人工确认后保存' : '符合规则后自动保存' }}</dd></div></dl><div class="guide-divider" /><h4>{{ $t('workbench.memoryPolicy.whenDoesThisTakeEffect') }}</h4><p>{{ scope === 'USER' ? '规则统一应用于所有用户，从下一轮对话生效。画像内容仍分别保存，智能体只能读取用户授权的字段。' : '保存后重新发布智能体，并创建新会话使用策略。停用会立即阻止后续轮次读取。' }}</p><h4>{{ $t('workbench.memoryPolicy.startWithAFewFields') }}</h4><p>{{ $t('workbench.memoryPolicy.prioritizeStablePreferencesAndBackgroundKeepTemporary') }}</p></aside>
       </div>
-      <footer class="policy-footer"><span>{{ editable ? (scope === 'USER' ? '保存后从下一轮对话生效。' : '保存后重新发布智能体，并创建新会话生效。') : '当前为只读模式' }}</span><el-button v-if="editable" type="primary" :loading="busy" @click="save">{{ $t('workbench.memoryPolicy.savePolicy') }}</el-button></footer>
+      <footer class="policy-footer"><span>{{ editable ? (scope === 'USER' ? '保存后从下一轮对话生效。' : activeVersion ? t('agentMemory.policyVersion', { n: activeVersion }) : t('agentMemory.firstPublish')) : '当前为只读模式' }}</span><el-button v-if="editable" type="primary" :loading="busy" @click="save">{{ $t('workbench.memoryPolicy.savePolicy') }}</el-button></footer>
     </template>
   </el-form>
 </template>
@@ -126,11 +161,14 @@ h3 { margin: 0; color: var(--el-text-color-primary); font-size: 14px; font-weigh
 .policy-section :deep(.el-form-item__label) { font-size: 12px; color: var(--el-text-color-secondary); }
 .policy-section :deep(.el-textarea__inner) { padding: 12px 14px 24px; line-height: 1.8; }
 .field-count { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--el-fill-color); font-size: 11px; color: var(--el-text-color-regular); font-weight: 500; }
-.field-list { display: grid; gap: 0; margin-bottom: 12px; }
-.memory-field-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--el-border-color-lighter); margin-top: -1px; }
-.memory-field-row:first-child { border-radius: 7px 7px 0 0; }.memory-field-row:last-child { border-radius: 0 0 7px 7px; }.memory-field-row:only-child { border-radius: 7px; }
-.memory-field-row code { flex: 1; overflow-wrap: anywhere; min-width: 0; color: var(--el-text-color-primary); font-size: 12px; }
-.field-persisted { color: var(--el-text-color-secondary); font-size: 11px; }
+.field-list { --retention-width: min(45%, 148px); border: 1px solid var(--el-border-color-lighter); border-radius: 8px; margin-bottom: 12px; }
+.field-list-heading, .memory-field-row { display: grid; grid-template-columns: minmax(0, 1fr) var(--retention-width); align-items: center; gap: 12px; padding: 9px 14px; }
+.field-list-heading { background: var(--el-fill-color-lighter); border-radius: 8px 8px 0 0; font-size: 12px; color: var(--el-text-color-secondary); }
+.memory-field-row { min-height: 45px; box-sizing: border-box; border-top: 1px solid var(--el-border-color-lighter); }
+.field-identity { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; min-width: 0; }
+.field-identity code { font-size: 13px; color: var(--el-text-color-primary); overflow-wrap: anywhere; min-width: 0; }
+.field-identity small, .retention-help { color: var(--el-text-color-secondary); font-size: 12px; }
+.retention-help { margin: -3px 0 16px; }
 .field-empty { display: grid; gap: 7px; padding: 23px 18px; border: 1px dashed var(--el-border-color); border-radius: 8px; background: var(--el-fill-color-lighter); text-align: center; }
 .field-empty strong { font-size: 13px; font-weight: 500; color: var(--el-text-color-regular); }.field-empty span { font-size: 12px; line-height: 1.6; color: var(--el-text-color-secondary); }
 .new-field { display: grid; grid-template-columns: minmax(0,1fr) 110px auto; gap: 10px; }.new-field .el-select { width: 100%; }

@@ -8,12 +8,27 @@ export type FieldType = 'TEXT' | 'NUMBER' | 'BOOLEAN'
 export interface MemoryPolicyRequest {
   revision: number
   enabled: boolean
+  entitiesEnabled?: boolean
+  backgroundExtraction?: boolean
+  expiryDays?: Record<string, number>
   reviewRequired: boolean
   prompt: string
   fields: Record<string, FieldType>
 }
 export type MemoryPolicy = Readonly<MemoryPolicyRequest>
+export interface MemoryEntity { id?: string; aliases?: string[]; name: string; relation: string; field: string; value: string }
+export interface MemoryArticle { title: string; body: string; published: boolean }
+export interface MemorySource { messageId: number; session?: string; quote?: string; at: number }
+export interface MemoryDetail {
+  source?: MemorySource
+  history: { value: string; replacedAt: number; source?: MemorySource }[]
+  expiresAt?: number
+  archived: boolean
+}
 export interface Profile {
+  details?: Record<string, MemoryDetail>
+  entities?: MemoryEntity[]
+  knowledge?: Record<string, MemoryArticle>
   forgottenFields: string[]
   revision: number
   values: Record<string, string>
@@ -45,7 +60,7 @@ const liveMemoryApi = {
   agentUsers: (agent: number, query: MemoryUserQuery) =>
     request.get<PageResult<MemoryUser>>(`${root}/users/by-agent/${agent}`, { ...query }),
   agentProfile: (agent: number, user: string) =>
-    request.get<{ values: Record<string, string> }>(`${root}/users/by-agent/${agent}/${encodeURIComponent(user)}`),
+    request.get<{ values: Record<string, string>; entities?: MemoryEntity[] }>(`${root}/users/by-agent/${agent}/${encodeURIComponent(user)}`),
   userProfile: (user: string) => request.get<Profile>(`${root}/users/${encodeURIComponent(user)}/profile`),
   editUserProfile: (user: string, field: string, value: string, revision: number) =>
     request.put<void>(`${root}/users/${encodeURIComponent(user)}/fields/${encodeURIComponent(field)}`, { value, revision }),
@@ -59,6 +74,8 @@ const liveMemoryApi = {
   savePolicy: (scope: MemoryScope, agent: number, body: MemoryPolicyRequest) =>
     request.put<void>(policyPath(scope, agent), body),
   profile: (scope: MemoryScope, agent: number) => request.get<Profile>(`${root}/profiles/${scope}/${agent}`),
+  saveKnowledge: (agent: number, field: string, body: { revision: number; title: string; body: string; publish: boolean }) =>
+    request.put<void>(`${root}/shared/${agent}/knowledge/${encodeURIComponent(field)}`, body),
   edit: (scope: MemoryScope, agent: number, field: string, value: string, revision: number) =>
     request.put<void>(fieldPath(scope, agent, field), { value, revision }),
   forget: (scope: MemoryScope, agent: number, field: string, revision: number) =>

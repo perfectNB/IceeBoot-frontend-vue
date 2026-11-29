@@ -7,7 +7,7 @@ import MemoryPolicyEditor from './MemoryPolicyEditor.vue'
 import MemoryProfile from './MemoryProfile.vue'
 
 const { t } = useI18n()
-const props = defineProps<{ agentId: number; disabled?: boolean }>()
+const props = defineProps<{ agentId: number; activeVersion?: number; disabled?: boolean }>()
 type AgentMemoryScope = Exclude<MemoryScope, 'USER'>
 const canReadPolicy = computed(() => hasPermission('ai:memory:policy-read:api'))
 const scope = ref<AgentMemoryScope>(canReadPolicy.value ? 'AGENT_USER' : 'AGENT')
@@ -59,7 +59,7 @@ defineExpose({ isDirty, busy, savePending, savedParts })
     </el-tabs>
     <div v-show="tab === 'policy'">
       <template v-for="item in scopes" :key="item.value">
-        <MemoryPolicyEditor v-if="openedScopes.includes(item.value)" v-show="scope === item.value" :ref="instance => remember(item.value, instance)" :scope="item.value" :agent="agentId" compact />
+        <MemoryPolicyEditor v-if="openedScopes.includes(item.value)" v-show="scope === item.value" :ref="instance => remember(item.value, instance)" :scope="item.value" :agent="agentId" :active-version="activeVersion" compact />
       </template>
     </div>
     <MemoryProfile v-if="scope === 'AGENT' && tab === 'profile' && hasPermission('ai:memory:read:api')" :key="scope + agentId" :scope="scope" :agent="scopeId" />

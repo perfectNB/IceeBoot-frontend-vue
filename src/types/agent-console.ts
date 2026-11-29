@@ -109,6 +109,10 @@ export interface AgentSession {
   updateTime: string
 }
 export interface AgentMessage {
+  memoryReceipts?: string[]
+  extractionStatus?: string
+  extractionApplied?: boolean
+  extractionPending?: boolean
   id: number
   runId: string
   role: 'user' | 'assistant'
@@ -117,8 +121,9 @@ export interface AgentMessage {
   createTime: string
 }
 export interface AgentProgress {
+  memoryReceipt?: string
   sequence: number
-  type: 'RUN_STARTED' | 'PHASE' | 'PHASE_FINISHED' | 'MODEL_STARTED' | 'MODEL_FIRST_TOKEN' | 'MODEL_FINISHED' | 'ARTIFACT' | 'REASONING_DELTA' | 'REASONING_FINISHED' | 'TEXT_DELTA' | 'TOOL_STARTED' | 'TOOL_FINISHED' | 'AGENT_FINISHED' | 'RUN_FINISHED' | 'ERROR' | 'HEARTBEAT'
+  type: 'RUN_STARTED' | 'MEMORY' | 'PHASE' | 'PHASE_FINISHED' | 'MODEL_STARTED' | 'MODEL_FIRST_TOKEN' | 'MODEL_FINISHED' | 'ARTIFACT' | 'REASONING_DELTA' | 'REASONING_FINISHED' | 'TEXT_DELTA' | 'TOOL_STARTED' | 'TOOL_FINISHED' | 'AGENT_FINISHED' | 'RUN_FINISHED' | 'ERROR' | 'HEARTBEAT'
   rootRunId: string
   runId: string
   parentRunId: string

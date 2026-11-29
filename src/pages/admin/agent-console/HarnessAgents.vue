@@ -545,7 +545,7 @@ onMounted(refreshDirectory)
         </el-form>
         <section v-if="memoryMounted" v-show="section === 'memory'" id="agent-panel-memory" class="settings-section" role="tabpanel" aria-labelledby="agent-tab-memory">
           <div class="settings-section-heading"><h3>{{ $t('workbench.longTermMemory') }}</h3><p>{{ sectionDescription.memory }}</p></div>
-          <AgentMemorySettings v-if="form.id" :key="form.id" ref="memorySettings" :agent-id="form.id" :disabled="saving || publishing" />
+          <AgentMemorySettings v-if="form.id" :key="form.id" ref="memorySettings" :agent-id="form.id" :active-version="current?.activeVersion" :disabled="saving || publishing" />
           <el-empty v-else :description="$t('workbench.agentEditor.saveTheAgentDraftBeforeConfiguringLong')"><el-button v-if="hasPermission('ai:agent:write') && hasPermission(form.id ? 'ai:agent:update:api' : 'ai:agent:create:api')" type="primary" :loading="saving" @click="save(false)">{{ $t('workbench.saveDraft') }}</el-button></el-empty>
         </section>
         </div>

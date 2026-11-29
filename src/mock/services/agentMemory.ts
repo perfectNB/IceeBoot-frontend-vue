@@ -1,4 +1,4 @@
-import type { Candidate, GrantRequest, MemoryApi, MemoryPolicyRequest, MemoryScope, Profile } from '@/api/agentMemory'
+import type { Candidate, GrantRequest, MemoryApi, MemoryPolicyRequest, MemoryUserQuery, MemoryScope, Profile } from '@/api/agentMemory'
 import { agents, copy } from './agentCatalog'
 import { demoUserId } from './auth'
 import { mockUsers } from '../data/user'
@@ -15,7 +15,7 @@ function ownerKey(scope: MemoryScope, agent: number, user = String(demoUserId())
   return scopeKey(scope, agent) + '/' + (scope === 'AGENT' ? 'shared' : user)
 }
 function policy(scope: MemoryScope, agent: number): MemoryPolicyRequest {
-  return policies.get(scopeKey(scope, agent)) ?? { enabled: true, revision: 0, reviewRequired: true,
+  return policies.get(scopeKey(scope, agent)) ?? { enabled: true, revision: 0, reviewRequired: scope !== 'AGENT_USER',
     prompt: '记录用户明确表达的回复格式偏好。', fields: { reply_style: 'TEXT' } }
 }
 function profile(scope: MemoryScope, agent: number, user?: string) {
@@ -75,15 +75,30 @@ function reviewProfile(scope: MemoryScope, agent: number, id: number, approve: b
   return true
 }
 
+function pageUsers(members: typeof mockUsers, { pageNum, pageSize, keyword = '', userId }: MemoryUserQuery) {
+  const query = keyword.trim().toLowerCase()
+  const rows = members.filter(row => (!userId || String(row.id) === userId) &&
+    [row.username, row.nickname].some(value => value?.toLowerCase().includes(query)))
+  const pages = Math.ceil(rows.length / pageSize)
+  return { records: rows.slice((pageNum - 1) * pageSize, pageNum * pageSize).map(row => ({
+    userId: String(row.id), username: row.username, nickname: row.nickname || '', status: row.status || 'active',
+  })), total: rows.length, current: pageNum, size: pageSize, pages, hasPrevious: pageNum > 1, hasNext: pageNum < pages }
+}
+
 export const mockMemoryApi: MemoryApi = {
-  users: async ({ pageNum, pageSize, keyword = '' }) => {
+  users: async query => {
     authorizeUser('list')
-    const query = keyword.trim().toLowerCase()
-    const rows = mockUsers.filter(row => [row.username, row.nickname].join(' ').toLowerCase().includes(query))
-    const pages = Math.ceil(rows.length / pageSize)
-    return { records: rows.slice((pageNum - 1) * pageSize, pageNum * pageSize).map(row => ({
-      userId: String(row.id), username: row.username, nickname: row.nickname || '', status: row.status || 'active',
-    })), total: rows.length, current: pageNum, size: pageSize, pages, hasPrevious: pageNum > 1, hasNext: pageNum < pages }
+    return pageUsers(mockUsers, query)
+  },
+  agentUsers: async (agent, query) => {
+    authorizeUser('agent-list')
+    return pageUsers(mockUsers.filter(row => profiles.has(ownerKey('AGENT_USER', agent, String(row.id)))), query)
+  },
+  agentProfile: async (agent, user) => {
+    authorizeUser('agent-read', user)
+    const row = profiles.get(ownerKey('AGENT_USER', agent, user))
+    if (!row) throw new Error('用户没有此智能体的画像')
+    return { values: copy(row.values) }
   },
   userProfile: async user => { authorizeUser('read', user); return copy(profile('USER', 0, user)) },
   editUserProfile: async (user, key, value, revision) => {

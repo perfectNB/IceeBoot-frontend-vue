@@ -88,6 +88,22 @@ test('demo menus, credentials, messages and private memory follow the signed-in 
   assert.equal((await memory.profile('AGENT_USER', 1)).values.reply_style, undefined)
 })
 
+test('agent memory lookup filters owners by agent and limits access to the new read permissions', async () => {
+  const { load, login } = demo()
+  const { user } = await login('user')
+  const target = String(user.id)
+  const { memoryApi: memory } = load('@/api/agentMemory')
+  const query = { pageNum: 1, pageSize: 10, keyword: user.username }
+  await memory.edit('AGENT_USER', 1, 'reply_style', 'brief', 0)
+  await assert.rejects(memory.agentUsers(1, query))
+  await assert.rejects(memory.agentProfile(1, target))
+  await login('admin')
+  assert.equal((await memory.agentUsers(1, query)).records[0].userId, target)
+  assert.equal((await memory.agentUsers(2, query)).total, 0)
+  await assert.rejects(memory.agentProfile(2, target))
+  assert.equal((await memory.agentProfile(1, target)).values.reply_style, 'brief')
+})
+
 test('demo user profiles keep owners isolated and reject unauthorized or stale changes', async () => {
   const { load, login } = demo()
   const { user } = await login('user')

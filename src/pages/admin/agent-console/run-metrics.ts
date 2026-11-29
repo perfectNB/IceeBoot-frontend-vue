@@ -1,4 +1,6 @@
 import type { AgentProgress } from '@/api/agentConsole'
+export function eventFailed(event: AgentProgress) { return ['FAILED', 'ERROR', 'DENIED', 'CANCELLED', 'TIMED_OUT'].includes(event.status) }
+
 export function formatDuration(milliseconds: number) {
   return milliseconds < 1000 ? `${Math.round(milliseconds)}ms` : `${(milliseconds / 1000).toFixed(1)}秒`
 }

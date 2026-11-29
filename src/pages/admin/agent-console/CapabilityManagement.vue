@@ -29,6 +29,7 @@ const sandboxProviders: Record<string, string> = {
 }
 const all = ref<Capability[]>([])
 const loading = ref(false)
+const loadFailed = ref(false)
 const visible = ref(false)
 const importVisible = ref(false)
 const saving = ref(false)
@@ -48,7 +49,25 @@ const filteredRows = computed(() => {
   const query = keyword.value.trim().toLowerCase()
   return rows.value.filter((c) => !query || `${c.name} ${c.code} ${c.description}`.toLowerCase().includes(query))
 })
-const tools = computed(() => all.value.filter((c) => c.kind === 'TOOL' && c.enabled))
+const tools = ref<Capability[]>([])
+const loadingTools = ref(false)
+const loadingSkillId = ref<number>()
+let editorRequest = 0
+let toolsLoaded = false
+async function loadSkillTools(sections: string[]) {
+  if (!sections.includes('tools') || toolsLoaded || loadingTools.value || !hasPermission('ai:tool:list:api')) return
+  const request = editorRequest
+  loadingTools.value = true
+  try {
+    const values = await agentConsole.getCapabilities('TOOL')
+    if (request === editorRequest) {
+      tools.value = values.filter(tool => tool.enabled)
+      toolsLoaded = true
+    }
+  } finally {
+    if (request === editorRequest) loadingTools.value = false
+  }
+}
 const formRef = ref<FormInstance>()
 const schemaExample = computed(() => ({
   type: 'object',
@@ -123,18 +142,31 @@ async function load() {
   const version = ++loadVersion
   const kind = page.value.kind
   loading.value = true
+  loadFailed.value = false
   try {
-    const [current, skillTools] = await Promise.all([
-      agentConsole.getCapabilities(kind),
-      kind === 'SKILL' && hasPermission('ai:tool:list:api') ? agentConsole.getCapabilities('TOOL').catch(() => []) : Promise.resolve([]),
-    ])
-    if (version === loadVersion) all.value = [...current, ...skillTools]
+    const current = await agentConsole.getCapabilityCatalog(kind)
+    if (version === loadVersion) all.value = current
+  } catch {
+    if (version === loadVersion) loadFailed.value = true
   } finally {
     if (version === loadVersion) loading.value = false
   }
 }
 async function edit(capability?: Capability) {
-  form.value = capability ? JSON.parse(JSON.stringify(capability)) : empty()
+  const request = ++editorRequest
+  loadingSkillId.value = capability?.kind === 'SKILL' ? capability.id : undefined
+  toolsLoaded = false
+  tools.value = []
+  loadingTools.value = false
+  try {
+    if (capability?.kind === 'SKILL' && capability.id != null) {
+      capability = await agentConsole.getSkill(capability.id)
+      if (request !== editorRequest) return
+    }
+    form.value = capability ? JSON.parse(JSON.stringify(capability)) : empty()
+  } finally {
+    if (request === editorRequest) loadingSkillId.value = undefined
+  }
   Object.assign(validFields, { json: true, resources: true, headers: true })
   mcpNames.value = form.value.mcp?.allowedTools.join('\n') || ''
   advanced.value = []
@@ -170,6 +202,8 @@ async function remove(capability: Capability) {
   await load()
 }
 watch(() => page.value.kind, () => {
+  editorRequest++
+  loadingSkillId.value = undefined
   visible.value = false
   importVisible.value = false
   keyword.value = ''
@@ -182,7 +216,8 @@ watch(() => page.value.kind, () => {
       <el-button v-if="page.kind === 'SKILL' && (hasPermission('ai:skill:import:archive:api') || hasPermission('ai:skill:import:github:api'))" @click="importVisible = true">{{ $t('workbench.importSkills') }}</el-button><el-button :icon="Refresh" :loading="loading" @click="load">{{ $t('common.refresh') }}</el-button><el-button v-if="canManage('create')" type="primary" :icon="Plus" @click="edit()">{{ $t('workbench.create') }}{{ page.title }}</el-button>
     </AdminPageHeader>
     <section class="console-panel capability-panel" :aria-label="`${page.title}列表`">
-      <div class="list-toolbar"><span class="list-count">{{ $t('workbench.all') }}{{ page.title }} <strong>{{ rows.length }}</strong></span><el-input v-model="keyword" :prefix-icon="Search" :placeholder="$t('workbench.searchNamesCodesOrDescriptions')" clearable :aria-label="$t('workbench.searchCapabilities')" /></div>
+      <div class="list-toolbar"><span class="list-count">{{ $t('workbench.all') }}{{ page.title }} <strong v-if="rows.length || (!loading && !loadFailed)">{{ rows.length }}</strong></span><el-input v-model="keyword" :prefix-icon="Search" :placeholder="$t('workbench.searchNamesCodesOrDescriptions')" clearable :aria-label="$t('workbench.searchCapabilities')" /></div>
+      <el-alert v-if="loadFailed" type="error" :closable="false" :title="`获取${page.title}失败，请点击刷新重试`" />
       <el-table v-loading="loading" :data="filteredRows">
         <el-table-column :label="$t('workbench.name')" min-width="190"><template #default="{ row }"><div class="resource-name"><strong>{{ row.name }}</strong><span>{{ row.code }}</span></div></template></el-table-column>
         <el-table-column v-if="page.kind === 'SANDBOX'" :label="$t('workbench.sandboxProvider')" min-width="150">
@@ -190,8 +225,8 @@ watch(() => page.value.kind, () => {
         </el-table-column>
         <el-table-column prop="description" :label="$t('workbench.description')" min-width="270" show-overflow-tooltip />
         <el-table-column :label="$t('common.status')" width="100"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'" effect="plain">{{ row.enabled ? '已启用' : '已停用' }}</el-tag></template></el-table-column>
-        <el-table-column v-if="canManage('update') || canManage('delete')" :label="$t('common.action')" width="136" fixed="right"><template #default="{ row }"><el-button v-if="canManage('update')" link type="primary" @click="edit(row)">{{ $t('common.edit') }}</el-button><el-button v-if="canManage('delete')" link type="danger" @click="remove(row)">{{ $t('common.delete') }}</el-button></template></el-table-column>
-        <template #empty><div class="resource-empty"><el-icon aria-hidden="true"><component :is="page.icon" /></el-icon><strong>{{ keyword ? '没有找到匹配的配置' : `还没有${page.title}` }}</strong><p>{{ keyword ? '试试其他名称或编码。' : page.hint }}</p><el-button v-if="!keyword && hasPermission('ai:capability:write')" :icon="Plus" plain @click="edit()">{{ $t('workbench.create') }}{{ page.title }}</el-button></div></template>
+        <el-table-column v-if="canManage('update') || canManage('delete')" :label="$t('common.action')" width="136" fixed="right"><template #default="{ row }"><el-button v-if="canManage('update')" :loading="loadingSkillId != null && loadingSkillId === row.id" link type="primary" @click="edit(row)">{{ $t('common.edit') }}</el-button><el-button v-if="canManage('delete')" link type="danger" @click="remove(row)">{{ $t('common.delete') }}</el-button></template></el-table-column>
+        <template #empty><div v-if="!loading && !loadFailed" class="resource-empty"><el-icon aria-hidden="true"><component :is="page.icon" /></el-icon><strong>{{ keyword ? '没有找到匹配的配置' : `还没有${page.title}` }}</strong><p>{{ keyword ? '试试其他名称或编码。' : page.hint }}</p><el-button v-if="!keyword && hasPermission('ai:capability:write')" :icon="Plus" plain @click="edit()">{{ $t('workbench.create') }}{{ page.title }}</el-button></div></template>
       </el-table>
     </section>
 
@@ -203,14 +238,16 @@ watch(() => page.value.kind, () => {
         <section class="form-section">
           <header class="section-title"><span>01</span><div><h3>{{ $t('workbench.basicInformation') }}</h3><p>{{ $t('workbench.giveThisCapabilityANameAndDescribeWhenToUseIt') }}</p></div></header>
           <div class="form-grid"><el-form-item :label="$t('workbench.name')" prop="name"><el-input v-model="form.name" maxlength="120" :placeholder="`例如：${page.nameExample}`" show-word-limit /></el-form-item><el-form-item :label="$t('workbench.uniqueCode')" prop="code"><el-input v-model="form.code" :disabled="!!form.id" :placeholder="`例如 ${page.example}`" spellcheck="false" /><p class="field-help">{{ $t('workbench.startWithALetterTheCodeIsPermanentAfterCreation') }}</p></el-form-item></div>
-          <el-form-item :label="$t('workbench.purpose')"><el-input v-model="form.description" type="textarea" :rows="2" maxlength="2000" show-word-limit :placeholder="form.kind === 'SANDBOX' ? '例如：预装 Python 和常用数据分析依赖，适合处理 CSV 报表。' : '描述适合解决什么问题、何时使用，以及需要注意的限制。'" /><p class="field-help">{{ form.kind === 'SANDBOX' ? '帮助你为智能体选择合适的运行环境。' : '这段说明帮助 Agent 判断何时调用这项能力。' }}</p></el-form-item>
+          <el-form-item :label="$t('workbench.purpose')"><el-input v-model="form.description" type="textarea" :rows="2"
+            :autosize="form.kind === 'SKILL' ? { minRows: 2, maxRows: 8 } : false" resize="vertical" maxlength="2000" show-word-limit :placeholder="form.kind === 'SANDBOX' ? '例如：预装 Python 和常用数据分析依赖，适合处理 CSV 报表。' : '描述适合解决什么问题、何时使用，以及需要注意的限制。'" /><p class="field-help">{{ form.kind === 'SANDBOX' ? '帮助你为智能体选择合适的运行环境。' : '这段说明帮助 Agent 判断何时调用这项能力。' }}</p></el-form-item>
           <div class="enable-row"><div><strong>{{ $t('workbench.enable') }}{{ page.title }}</strong><p>{{ $t('workbench.newAgentReleasesCanOnlyUseEnabledCapabilities') }}</p></div><el-switch v-model="form.enabled" :aria-label="`启用${page.title}`" /></div>
         </section>
 
         <template v-if="form.kind === 'SKILL' && form.skill">
-          <section class="form-section"><header class="section-title"><span>02</span><div><h3>{{ $t('workbench.capabilities.skillInstructions') }}</h3><p>{{ $t('workbench.capabilities.describeTriggersStepsAndExpectedResultsIn') }}</p></div></header><el-form-item label="SKILL.md" prop="skill.content"><el-input v-model="form.skill.content" type="textarea" :rows="12" maxlength="100000" class="monospace-input" :aria-label="$t('workbench.capabilities.skillUsageInstructions')" :placeholder="$t('workbench.capabilities.skillNameWhenToUseItDescribe')" /><p class="field-help">{{ $t('workbench.capabilities.skillMdIsTheEntryPointUse') }}</p></el-form-item></section>
+          <section class="form-section"><header class="section-title"><span>02</span><div><h3>{{ $t('workbench.capabilities.skillInstructions') }}</h3><p>{{ $t('workbench.capabilities.describeTriggersStepsAndExpectedResultsIn') }}</p></div></header><el-form-item label="SKILL.md" prop="skill.content"><el-input v-model="form.skill.content" type="textarea"
+            :autosize="{ minRows: 8, maxRows: 20 }" resize="vertical" maxlength="100000" class="monospace-input" :aria-label="$t('workbench.capabilities.skillUsageInstructions')" :placeholder="$t('workbench.capabilities.skillNameWhenToUseItDescribe')" /><p class="field-help">{{ $t('workbench.capabilities.skillMdIsTheEntryPointUse') }}</p></el-form-item></section>
           <section class="form-section"><header class="section-title"><span>03</span><div><h3>{{ $t('workbench.capabilities.supportingResources') }} <small>{{ $t('workbench.optional') }}</small></h3><p>{{ $t('workbench.capabilities.addScriptsAndReferencesIndividually') }}</p></div></header><KeyValueField v-model="form.skill.resources" :label="$t('workbench.resources')" multiline key-label="相对路径" value-label="文件内容" key-placeholder="scripts/analyze.py 或 references/guide.md" value-placeholder="填写脚本或参考文档的完整内容" empty-text="还没有配套资源；仅有使用说明的 Skill 也可以保存。" :key-pattern="resourcePathPattern" invalid-key-message="请使用相对路径，不含 .. 或反斜线；SKILL.md 在上方填写。" :max-entries="500" @valid="validFields.resources = $event" /><p class="section-note">{{ $t('workbench.capabilities.eachSkillSupportsUpTo500Resources') }}</p>
-            <el-collapse v-model="advanced" class="advanced-options"><el-collapse-item name="tools" :title="`关联工具（可选，已选 ${form.skill.toolIds.length} 项）`"><el-form-item :label="$t('workbench.capabilities.toolsAttachedWithTheSkill')"><el-select v-model="form.skill.toolIds" multiple filterable :placeholder="$t('workbench.capabilities.selectTheToolsThisSkillCalls')"><el-option v-for="tool in tools" :key="tool.id" :label="`${tool.name} · ${tool.code}`" :value="tool.id!" /></el-select><p class="field-help">{{ $t('workbench.capabilities.onlyEnabledToolsAppearHerePublishingAn') }}</p></el-form-item></el-collapse-item></el-collapse>
+            <el-collapse v-model="advanced" class="advanced-options" @change="loadSkillTools"><el-collapse-item name="tools" :title="`关联工具（可选，已选 ${form.skill.toolIds.length} 项）`"><el-form-item :label="$t('workbench.capabilities.toolsAttachedWithTheSkill')"><el-select v-model="form.skill.toolIds" :loading="loadingTools" multiple filterable :placeholder="$t('workbench.capabilities.selectTheToolsThisSkillCalls')"><el-option v-for="tool in tools" :key="tool.id" :label="`${tool.name} · ${tool.code}`" :value="tool.id!" /></el-select><p class="field-help">{{ $t('workbench.capabilities.onlyEnabledToolsAppearHerePublishingAn') }}</p></el-form-item></el-collapse-item></el-collapse>
           </section>
         </template>
 

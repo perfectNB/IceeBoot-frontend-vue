@@ -78,6 +78,12 @@ export default {
   "longTermMemory": "Long-term memory",
   "startConversation": "Start conversation",
   "conversation": {
+    "workedSeconds": "Worked for {seconds}s",
+    "runStopped": "Run stopped",
+    "tracePlacement": "Show activity in",
+    "inChat": "Chat",
+    "sidePanel": "Side panel",
+    "processing": "Processing…",
     "autosave": "Autosave",
     "newConversation": "New conversation",
     "activityAndFiles": "Activity and files",

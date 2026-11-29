@@ -26,7 +26,7 @@ export interface GrantRequest {
 }
 export interface Grant extends GrantRequest { availableFields: string[] }
 export interface MemoryUser { userId: string; username: string; nickname: string; status: string }
-export interface MemoryUserQuery { pageNum: number; pageSize: number; keyword?: string }
+export interface MemoryUserQuery { pageNum: number; pageSize: number; keyword?: string; userId?: string }
 export interface Candidate {
   id: number
   values: Record<string, string>
@@ -42,6 +42,10 @@ const reviewPath = (scope: MemoryScope, agent: number) =>
 
 const liveMemoryApi = {
   users: (query: MemoryUserQuery) => request.get<PageResult<MemoryUser>>(`${root}/users`, { ...query }),
+  agentUsers: (agent: number, query: MemoryUserQuery) =>
+    request.get<PageResult<MemoryUser>>(`${root}/users/by-agent/${agent}`, { ...query }),
+  agentProfile: (agent: number, user: string) =>
+    request.get<{ values: Record<string, string> }>(`${root}/users/by-agent/${agent}/${encodeURIComponent(user)}`),
   userProfile: (user: string) => request.get<Profile>(`${root}/users/${encodeURIComponent(user)}/profile`),
   editUserProfile: (user: string, field: string, value: string, revision: number) =>
     request.put<void>(`${root}/users/${encodeURIComponent(user)}/fields/${encodeURIComponent(field)}`, { value, revision }),

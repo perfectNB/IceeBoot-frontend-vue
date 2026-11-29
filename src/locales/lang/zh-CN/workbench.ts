@@ -78,6 +78,12 @@ export default {
   "longTermMemory": "长期记忆",
   "startConversation": "开始对话",
   "conversation": {
+    "workedSeconds": "已处理 {seconds} 秒",
+    "runStopped": "执行已中止",
+    "tracePlacement": "执行过程位置",
+    "inChat": "对话中",
+    "sidePanel": "右侧面板",
+    "processing": "正在处理…",
     "autosave": "自动保存",
     "newConversation": "新会话",
     "activityAndFiles": "过程与文件",

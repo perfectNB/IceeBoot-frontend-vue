@@ -120,6 +120,8 @@ export const mockUsers: User[] = [
       'ai:memory:grant-write:api',
       'ai:memory:platform-policy-read:api',
       'ai:memory:user-list:api',
+      'ai:memory:user-agent-list:api',
+      'ai:memory:user-agent-read:api',
       'ai:memory:user-read:api',
       'ai:memory:user-edit:api',
       'ai:memory:user-forget:api',

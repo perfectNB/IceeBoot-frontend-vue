@@ -19,6 +19,10 @@ const can = (action: string) => hasPermission('ai:memory:' + (administered ? 'us
 const rows = computed(() => Object.entries(profile.value?.fields ?? {}).map(([name, type]) =>
   ({ name, type, forgotten: profile.value?.forgottenFields.includes(name), value: profile.value?.values[name] })))
 
+const visibleRows = computed(() => props.scope === 'AGENT_USER'
+  ? rows.value.filter(row => row.value != null || row.forgotten)
+  : rows.value)
+
 async function load() {
   const current = administered ? await memoryApi.userProfile(props.userId!) : await memoryApi.profile(props.scope, props.agent)
   if (!alive) return
@@ -74,7 +78,7 @@ onMounted(refresh)
 <template>
   <section v-loading="busy">
     <div class="section-title"><div><h3>{{ $t('workbench.memories.savedMemories') }} <span class="memory-count">{{ rows.filter(row => row.value != null && !row.forgotten).length }}</span></h3><p class="hint">{{ $t('workbench.memories.reviewTheInformationRetainedByTheAgent') }}</p></div><el-button @click="refresh">{{ $t('workbench.memories.refreshMemories') }}</el-button></div>
-    <el-table :data="rows" empty-text="当前范围还没有配置画像字段" class="memory-profile-table">
+    <el-table :data="visibleRows" :empty-text="scope === 'AGENT_USER' ? $t('agentMemory.noPersonalValues') : $t('workbench.memoryPolicy.noFieldsYet')" class="memory-profile-table">
       <el-table-column prop="name" :label="$t('workbench.memories.field')" min-width="140" />
       <el-table-column :label="$t('workbench.memories.currentValue')" min-width="160"><template #default="{ row }">{{ row.forgotten ? '已忘记' : (row.value ?? '未记录') }}</template></el-table-column>
       <el-table-column :label="$t('common.action')" width="130"><template #default="{ row }">

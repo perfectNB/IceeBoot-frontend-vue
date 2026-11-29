@@ -45,7 +45,7 @@ const formRef = ref<FormInstance>(),
   selected = ref<AgentView>()
 const memoryMounted = ref(false)
 const memorySettings = ref<InstanceType<typeof AgentMemorySettings>>()
-const canReadMemory = computed(() => hasAnyPermission(['ai:memory:policy-read:api', 'ai:memory:read:api', 'ai:memory:grant-read:api']))
+const canReadMemory = computed(() => hasAnyPermission(['ai:memory:policy-read:api', 'ai:memory:read:api']))
 watch(section, value => { if (value === 'memory') memoryMounted.value = true })
 const sections = computed(() => [
   ['basic', '基础信息'],
@@ -139,7 +139,7 @@ async function loadOptions(kind: CapabilityKind) {
   if (catalog[kind] && catalog[kind]?.state !== 'error') return
   catalog[kind] = { state: 'loading', values: [] }
   try {
-    const values = await agentConsole.getCapabilities(kind)
+    const values = await agentConsole.getCapabilityCatalog(kind)
     catalog[kind] = { state: 'ready', values: values.filter(item => item.enabled) }
   } catch {
     catalog[kind] = { state: 'error', values: [] }

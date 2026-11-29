@@ -4,18 +4,20 @@ const fs = require('node:fs')
 const vm = require('node:vm')
 const ts = require('typescript')
 const vue = require('vue')
-function page(api, permissions=()=>true) {
+function page(api, permissions=()=>true, storage=new Map()) {
  api = { getSessions: async()=>[], getFiles: async()=>[], ...api }
  if (!api.invokeStream) api.invokeStream = (code, text, session) => api.invoke?.(code, text, session)
  const unmount=[]
  const source=fs.readFileSync(__dirname+'/../src/pages/admin/agent-console/components/AgentConversation.vue','utf8').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]+`
- export const state={select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,loadTrace,stop,streamError,showTrace,eventFailed,upload,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
+ export const state={select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,loadTrace,stop,streamError,showTrace,eventFailed,placement,setPlacement,inlineRunId,toggleTrace,upload,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
- const context={exports:{},AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:()=>0,clearTimeout:()=>{},require:(name)=>{
+ const context={exports:{},localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:()=>0,clearTimeout:()=>{},require:(name)=>{
   if(name==='vue') return {...vue,onMounted:()=>{},onBeforeUnmount:(fn)=>unmount.push(fn)}
   if(name==='markdown-it') return {default:require('markdown-it')}
   if(name==='element-plus') return {ElMessage:{error:()=>{},warning:()=>{}},ElMessageBox:{confirm:async()=>{}}}
   if(name==='../message-format') return require('jiti').createJiti(__filename)('../src/pages/admin/agent-console/message-format.ts')
+  if(name==='@/stores/user') return {useUserStore:()=>({user:{id:7}})}
+  if(name==='../run-metrics') return require('jiti').createJiti(__filename)('../src/pages/admin/agent-console/run-metrics.ts')
   if(name==='@/api/agentConsole') return {agentConsole:api}
   if(name==='@/utils/permission') return {hasPermission:permissions}
   throw Error(name)
@@ -250,4 +252,32 @@ test('stored refresh retains older history and replaces completed live turn', ()
  s.messages.value=[{id:1,content:'older'},{id:10,content:'partial'},{id:-1,content:'optimistic'}]
  s.mergeStored([{id:10,content:'finished'},{id:11,content:'new'}])
  assert.deepEqual(Array.from(s.messages.value,row=>[row.id,row.content]),[[1,'older'],[10,'finished'],[11,'new']])
+})
+
+test('activity follows the chosen turn and location while files remain available in the panel', async () => {
+ const rows = ['a', 'b'].map((runId, i) => ({ id:i + 1, runId, role:'assistant', status:'SUCCEEDED' }))
+ const api = {getMessages:async()=>rows,getProgress:async()=>[]}
+ const storage = new Map()
+ const {s} = page(api, ()=>true, storage)
+ await s.select(session('owned'))
+ await s.openInspector('activity', rows[0])
+ s.setPlacement('inline')
+ assert.equal(s.inlineRunId.value, '')
+ assert.equal(s.inspectorOpen.value, false)
+ s.toggleTrace(rows[0])
+ assert.equal(s.inlineRunId.value, 'a')
+ s.toggleTrace(rows[0])
+ assert.equal(s.inlineRunId.value, '')
+ s.toggleTrace(rows[1])
+ await s.openInspector('files', rows[0])
+ assert.equal(s.inlineRunId.value, 'b')
+ assert.equal(s.inspectorTab.value, 'files')
+ const reopened = page(api, ()=>true, storage).s
+ await reopened.select(session('owned'))
+ assert.equal(reopened.placement.value, 'inline')
+ assert.equal(reopened.inlineRunId.value, '')
+ s.setPlacement('side')
+ assert.equal(s.inlineRunId.value, '')
+ assert.equal(s.inspectorOpen.value, true)
+ assert.equal(s.inspectedRun.value.runId, 'b')
 })

@@ -163,6 +163,14 @@ const liveAgentConsole = {
     )
     return groups.flat()
   },
+  skillSummaries: async (): Promise<Capability[]> => {
+    const rows = await request.get<CapabilityResource[]>(`${root}/skills`, { view: 'summary' })
+    return rows.map(({ id, code, name, description, enabled }) => ({
+      id, code, name, description: description ?? '', enabled, kind: 'SKILL',
+    }))
+  },
+  getSkill: async (id: number) => capabilityFromResource('SKILL',
+    await request.get<CapabilityResource>(`${root}/skills/${id}`)),
   saveCapability: async (value: Capability): Promise<Capability> => {
     const url = `${root}/${capabilityRoutes[value.kind]}`
     const payload = capabilityPayload(value)
@@ -252,6 +260,8 @@ export const agentConsole = {
   getScheduleExecutions: client.scheduleExecutions,
   getModels: client.models,
   getCapabilities: client.capabilities,
+  getCapabilityCatalog: (kind: CapabilityKind) =>
+    kind === 'SKILL' ? client.skillSummaries() : client.capabilities(kind),
   getAgents: client.agents,
   getReleases: client.releases,
   getReleaseDiff: client.releaseDiff,

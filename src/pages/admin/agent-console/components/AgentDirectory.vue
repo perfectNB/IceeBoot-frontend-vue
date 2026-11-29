@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import AgentUserMemories from './AgentUserMemories.vue'
 import UsageOverviewPopover from './UsageOverviewPopover.vue'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChatDotRound, Clock, Share, Plus, Refresh, Search, Setting } from '@element-plus/icons-vue'
+import { ChatDotRound, Clock, Share, Plus, Refresh, Search, Setting, Notebook } from '@element-plus/icons-vue'
 import type { AgentView, ModelConfig } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
 
@@ -21,6 +22,8 @@ const emit = defineEmits<{
 }>()
 const canConfigure = computed(() => hasPermission('ai:agent:write'))
 const canChat = computed(() => hasPermission('ai:agent:invoke') && hasPermission('ai:agent:invoke:api'))
+const canViewMemories = computed(() => hasPermission('ai:memory:user-agent-list:api') && hasPermission('ai:memory:user-agent-read:api'))
+const memoryAgent = ref<AgentView>()
 const keyword = ref('')
 const status = ref('all')
 const { t } = useI18n()
@@ -48,7 +51,7 @@ function clearFilters() {
     <el-button v-if="hasPermission('ai:schedule:read:api')" :icon="Clock" @click="emit('schedules')">{{ $t('workbench.directory.scheduledTasks') }}</el-button>
     <el-button v-if="hasPermission('ai:agent:write') && hasPermission('ai:agent:create:api')" type="primary" :icon="Plus" @click="emit('edit')">{{ $t('workbench.newAgent') }}</el-button>
   </AdminPageHeader>
-  <section class="directory" :class="{ 'read-only': !canConfigure && !canChat }" :aria-label="$t('workbench.directory.agentList')" :aria-busy="loading">
+  <section class="directory" :class="{ 'read-only': !canConfigure && !canChat && !canViewMemories }" :aria-label="$t('workbench.directory.agentList')" :aria-busy="loading">
     <div class="directory-tools">
       <el-segmented v-model="status" class="release-filter" :options="statuses"
         :aria-label="$t('workbench.directory.filterByReleaseStatus')" />
@@ -66,7 +69,7 @@ function clearFilters() {
         <span>{{ $t('workbench.directory.agent') }}</span>
         <span>{{ $t('workbench.agentEditor.runtimeModel') }}</span>
         <span>{{ $t('workbench.directory.totalTokens') }}</span>
-        <span v-if="canConfigure || canChat" class="action-label">{{ $t('common.operation') }}</span>
+        <span v-if="canConfigure || canChat || canViewMemories" class="action-label">{{ $t('common.operation') }}</span>
       </div>
       <ul class="directory-list">
         <li v-for="agent in rows" :key="agent.draft.id" class="agent-row directory-grid">
@@ -100,7 +103,8 @@ function clearFilters() {
               <div :title="$t('workbench.directory.includesOnlyConfirmedCacheReads')"><dt>{{ $t('workbench.directory.confirmedHits') }}</dt><dd>{{ agent.totalCachedTokens?.toLocaleString() ?? '—' }}</dd></div>
             </dl>
           </section>
-          <div v-if="canConfigure || canChat" class="row-actions">
+          <div v-if="canConfigure || canChat || canViewMemories" class="row-actions">
+            <el-button v-if="canViewMemories" text :icon="Notebook" @click="memoryAgent = agent">{{ t('agentMemory.lookup') }}</el-button>
             <el-button v-if="canConfigure" text :icon="Setting" @click="emit('edit', agent)">{{ $t('workbench.configure') }}</el-button>
             <el-button v-if="canChat" type="primary" plain :icon="ChatDotRound"
               :disabled="!agent.activeVersion" @click="emit('run', agent)">{{ $t('workbench.startConversation') }}</el-button>
@@ -113,8 +117,48 @@ function clearFilters() {
       <el-button v-else-if="hasPermission('ai:agent:write') && hasPermission('ai:agent:create:api')" type="primary" @click="emit('edit')">{{ $t('workbench.newAgent') }}</el-button>
     </el-empty>
   </section>
+  <el-dialog :model-value="!!memoryAgent" :title="t('agentMemory.lookupTitle', { agent: memoryAgent?.draft.name })"
+    class="user-memory-dialog" width="min(820px, calc(100vw - 24px))" append-to-body align-center destroy-on-close @update:model-value="memoryAgent = undefined">
+    <template #header="{ titleId }">
+      <div class="memory-heading">
+        <span class="memory-mark"><el-icon aria-hidden="true"><Notebook /></el-icon></span>
+        <div>
+          <h2 :id="titleId">{{ t('agentMemory.lookup') }}</h2>
+          <span>{{ memoryAgent?.draft.name }}</span>
+        </div>
+      </div>
+    </template>
+    <AgentUserMemories v-if="memoryAgent?.draft.id && canViewMemories" :key="memoryAgent.draft.id" :agent="memoryAgent.draft.id" />
+  </el-dialog>
 </template>
 <style scoped>
+:global(.el-dialog.user-memory-dialog) {
+  --el-dialog-padding-primary: 0px;
+  overflow: hidden;
+  border-radius: 16px;
+}
+.memory-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 20px 44px 16px 22px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.memory-mark {
+  display: grid;
+  place-items: center;
+  flex: 0 0 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+  font-size: 20px;
+}
+.memory-heading h2 { margin: 0; color: var(--el-text-color-primary); font-size: 18px; line-height: 1.4; }
+.memory-heading div > span { color: var(--el-text-color-regular); font-size: 12px; overflow-wrap: anywhere; }
+:global(.user-memory-dialog .el-dialog__header) { padding: 0; }
+:global(.user-memory-dialog .el-dialog__headerbtn) { top: 12px; right: 8px; }
+
 .directory {
   container-type: inline-size;
   background: var(--admin-surface);
@@ -151,7 +195,7 @@ function clearFilters() {
 .search-tools .el-input { min-width: 0; }
 .directory-grid {
   display: grid;
-  grid-template-columns: var(--directory-columns, minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.1fr) 210px);
+  grid-template-columns: var(--directory-columns, minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1.1fr) max-content);
   align-items: center;
   gap: 24px;
   padding-inline: 22px;

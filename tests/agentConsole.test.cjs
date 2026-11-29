@@ -172,6 +172,18 @@ test('schedule APIs preserve request methods, task identifiers and pagination co
   ])
 })
 
+test('skill pickers request metadata and editing fetches the full skill by id', async () => {
+  const base = { id: 7, code: 'demo', name: 'Demo', description: 'Example', enabled: true }
+  const { api, calls } = apiWithMock((_method, url) =>
+    url.endsWith('/7') ? { ...base, ...resources.SKILL } : [base])
+  assert.deepEqual(clean(await api.getCapabilityCatalog('SKILL')), [{ ...base, kind: 'SKILL' }])
+  assert.deepEqual(clean((await api.getSkill(7)).skill), resources.SKILL)
+  assert.deepEqual(calls, [
+    { method: 'get', url: '/api/v1/agent-console/skills', body: { view: 'summary' } },
+    { method: 'get', url: '/api/v1/agent-console/skills/7', body: undefined },
+  ])
+})
+
 test('agent directory renders while models are pending and fetches only the active capability tab', async () => {
   const vue = require('vue')
   const calls = []
@@ -180,7 +192,7 @@ test('agent directory renders while models are pending and fetches only the acti
   const api = {
     getAgents: async () => { calls.push('agents'); return [{ draft: { name: '助手' } }] },
     getModels: () => { calls.push('models'); return models },
-    getCapabilities: async kind => { calls.push(kind); return [{ enabled: true, id: 5 }] },
+    getCapabilityCatalog: async kind => { calls.push(kind); return [{ enabled: true, id: 5 }] },
   }
   const script = fs.readFileSync(path.join(__dirname, '../src/pages/admin/agent-console/HarnessAgents.vue'), 'utf8')
     .match(/<script setup lang="ts">([\s\S]+?)<\/script>/)[1]

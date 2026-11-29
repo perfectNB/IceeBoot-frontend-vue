@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
-import { cacheSummary } from './components/runMetrics'
+import { cacheSummary } from './run-metrics'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { hasPermission } from '@/utils/permission'
@@ -24,14 +24,17 @@ const cancelling = ref('')
 let poll: ReturnType<typeof setTimeout> | undefined
 let destroyed = false
 async function load() {
-  if (loading.value) return
+  if (loading.value || !hasPermission('ai:run:list:api')) return
   if (poll) clearTimeout(poll)
   loading.value = true
   try {
     const [runs, dailyQuota] = await Promise.all([
-      agentConsole.runs(),
-      hasPermission('ai:quota:read') ? agentConsole.quota() : Promise.resolve(undefined),
+      agentConsole.getRuns(),
+      hasPermission('ai:quota:read') && hasPermission('ai:quota:read:api')
+        ? agentConsole.getQuota().catch(() => undefined)
+        : undefined,
     ])
+    if (destroyed) return
     rows.value = runs
     quota.value = dailyQuota
   } finally {
@@ -43,8 +46,12 @@ async function load() {
     }
   }
 }
+let detailRequest = 0
 async function open(row: RunView) {
-  detail.value = await agentConsole.run(row.id)
+  const request = ++detailRequest
+  const result = await agentConsole.getRun(row.id)
+  if (destroyed || request !== detailRequest) return
+  detail.value = result
   visible.value = true
 }
 async function cancel(row: RunView) {
@@ -71,15 +78,15 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <main class="agent-console admin-page">
-    <AdminPageHeader title="执行记录" description="查看每次调用的输入、输出，以及父子智能体和每轮模型请求的 Token 消耗。">
-      <span v-if="quota" class="quota-summary">今日模型请求（UTC）：{{ quota.usedRequests }} / {{ quota.dailyLimit || '不限' }}</span>
-      <el-button @click="load">刷新</el-button>
+    <AdminPageHeader :title="$t('workbench.runHistory')" :description="$t('workbench.runs.inspectInputsOutputsAndTokenUsageFor')">
+      <span v-if="quota" class="quota-summary">{{ $t('workbench.runs.todaySModelRequestsUTC') }}{{ quota.usedRequests }} / {{ quota.dailyLimit || '不限' }}</span>
+      <el-button @click="load">{{ $t('common.refresh') }}</el-button>
     </AdminPageHeader>
     <section class="console-panel">
       <el-table v-loading="loading" :data="rows" empty-text="还没有执行记录。">
-        <el-table-column prop="agentCode" label="智能体 / 模型" min-width="180" />
-        <el-table-column label="版本" width="75"><template #default="{ row }">{{ row.version === 0 ? '直调' : row.version }}</template></el-table-column>
-        <el-table-column label="状态" width="100">
+        <el-table-column prop="agentCode" :label="$t('workbench.agentOrModel')" min-width="180" />
+        <el-table-column :label="$t('workbench.version')" width="75"><template #default="{ row }">{{ row.version === 0 ? '直调' : row.version }}</template></el-table-column>
+        <el-table-column :label="$t('common.status')" width="100">
           <template #default="{ row }">
             <el-tag
               :type="
@@ -90,101 +97,101 @@ onBeforeUnmount(() => {
             </el-tag>
           </template>
         </el-table-column>
-        <el-table-column prop="startedAt" label="开始时间" min-width="190" />
-        <el-table-column prop="inputTokens" label="自身输入 Token" width="145" />
-        <el-table-column prop="outputTokens" label="自身输出 Token" width="145" />
-        <el-table-column label="操作" width="175">
+        <el-table-column prop="startedAt" :label="$t('workbench.runs.startTime')" min-width="190" />
+        <el-table-column prop="inputTokens" :label="$t('workbench.directInputTokens')" width="145" />
+        <el-table-column prop="outputTokens" :label="$t('workbench.directOutputTokens')" width="145" />
+        <el-table-column :label="$t('common.action')" width="175">
           <template #default="{ row }">
-            <el-button link type="primary" @click="open(row)">详情</el-button>
-            <el-button v-if="row.status === 'RUNNING' && hasPermission('ai:run:cancel')" link type="danger"
-              :disabled="row.cancelRequested" :loading="cancelling === row.id" @click="cancel(row)">取消执行</el-button>
+            <el-button v-if="hasPermission('ai:run:detail:api')" link type="primary" @click="open(row)">{{ $t('workbench.details') }}</el-button>
+            <el-button v-if="row.status === 'RUNNING' && hasPermission('ai:run:cancel') && hasPermission('ai:run:cancel:api')" link type="danger"
+              :disabled="row.cancelRequested" :loading="cancelling === row.id" @click="cancel(row)">{{ $t('workbench.cancelRun') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
     </section>
-    <el-dialog v-model="visible" title="执行详情" width="min(1200px,96vw)">
+    <el-dialog v-model="visible" :title="$t('workbench.runs.runDetails')" width="min(1200px,96vw)">
       <template v-if="detail">
         <div class="usage-summary">
           <div>
-            <span>全智能体输入</span>
+            <span>{{ $t('workbench.runs.inputAcrossAgents') }}</span>
             <strong>{{ detail.totalInputTokens.toLocaleString() }}</strong>
           </div>
           <div>
-            <span>全智能体输出</span>
+            <span>{{ $t('workbench.runs.outputAcrossAgents') }}</span>
             <strong>{{ detail.totalOutputTokens.toLocaleString() }}</strong>
           </div>
           <div>
-            <span>已确认缓存命中</span>
+            <span>{{ $t('workbench.runs.confirmedCacheHits') }}</span>
             <strong>{{ cache.hits?.toLocaleString() ?? '—' }}</strong>
-            <small>已确认 {{ cache.coverage }} 次请求</small>
+            <small>{{ $t('workbench.runs.confirmed') }} {{ cache.coverage }} {{ $t('workbench.runs.requests') }}</small>
           </div>
           <div>
-            <span>参与执行</span>
-            <strong>{{ detail.agents.length }} 次</strong>
+            <span>{{ $t('workbench.runs.participatedIn') }}</span>
+            <strong>{{ detail.agents.length }} {{ $t('workbench.runs.times') }}</strong>
           </div>
           <div>
-            <span>模型请求</span>
-            <strong>{{ detail.modelCalls.length }} 次</strong>
+            <span>{{ $t('workbench.runs.modelRequests') }}</span>
+            <strong>{{ detail.modelCalls.length }} {{ $t('workbench.runs.times') }}</strong>
           </div>
         </div>
         <el-alert
           v-if="!detail.usageKnown"
-          title="部分请求未返回 Token 用量，当前合计仅包含已知消耗。"
+          :title="$t('workbench.runs.someRequestsDidNotReportUsageTotals')"
           type="warning"
           :closable="false"
         />
         <el-tabs>
-          <el-tab-pane label="智能体调用树">
+          <el-tab-pane :label="$t('workbench.runs.agentCallTree')">
             <el-table :data="detail.agents" row-key="id">
               <el-table-column type="expand">
                 <template #default="{ row }">
                   <div class="run-body">
                     <p class="code">
-                      调用 ID：{{ row.id }}
+                      {{ $t('workbench.runs.callID') }}{{ row.id }}
                       <br />
-                      父调用：{{ row.parentRunId || '根调用' }}
+                      {{ $t('workbench.runs.parentCall') }}{{ row.parentRunId || '根调用' }}
                     </p>
-                    <p v-if="row.traceId || row.errorCode" class="code">错误分类：{{ row.errorCode || '—' }} · 追踪 ID：{{ row.traceId || '—' }}</p>
-                    <h3>输入</h3>
+                    <p v-if="row.traceId || row.errorCode" class="code">{{ $t('workbench.runs.errorCategory') }}{{ row.errorCode || '—' }} {{ $t('workbench.runs.traceID') }}{{ row.traceId || '—' }}</p>
+                    <h3>{{ $t('workbench.input') }}</h3>
                     <pre class="agent-output">{{ row.input }}</pre>
-                    <h3>输出</h3>
+                    <h3>{{ $t('workbench.output') }}</h3>
                     <pre class="agent-output">{{ row.output || '暂无输出' }}</pre>
                     <el-alert v-if="row.error" :title="row.error" type="error" :closable="false" />
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column prop="agentCode" label="智能体 / 模型" min-width="180" />
-              <el-table-column prop="version" label="版本" width="80" />
-              <el-table-column label="状态" width="100">
+              <el-table-column prop="agentCode" :label="$t('workbench.agentOrModel')" min-width="180" />
+              <el-table-column prop="version" :label="$t('workbench.version')" width="80" />
+              <el-table-column :label="$t('common.status')" width="100">
                 <template #default="{ row }">{{ row.status === 'RUNNING' && row.cancelRequested ? '取消中' : labels[row.status] || row.status }}</template>
               </el-table-column>
-              <el-table-column prop="inputTokens" label="自身输入 Token" min-width="140" />
-              <el-table-column prop="outputTokens" label="自身输出 Token" min-width="140" />
-              <el-table-column label="用量">
+              <el-table-column prop="inputTokens" :label="$t('workbench.directInputTokens')" min-width="140" />
+              <el-table-column prop="outputTokens" :label="$t('workbench.directOutputTokens')" min-width="140" />
+              <el-table-column :label="$t('workbench.runs.usage')">
                 <template #default="{ row }">{{ row.usageKnown ? '已知' : '部分未知' }}</template>
               </el-table-column>
             </el-table>
           </el-tab-pane>
-          <el-tab-pane label="每轮模型请求">
+          <el-tab-pane :label="$t('workbench.runs.modelRequestsPerTurn')">
             <el-table :data="detail.modelCalls">
               <el-table-column type="expand">
                 <template #default="{ row }">
                   <div class="run-body">
-                    <h3>模型输入</h3>
+                    <h3>{{ $t('workbench.runs.modelInput') }}</h3>
                     <pre class="agent-output">{{ row.input }}</pre>
-                    <h3>模型输出（包含工具调用）</h3>
+                    <h3>{{ $t('workbench.runs.modelOutputIncludingToolCalls') }}</h3>
                     <pre class="agent-output">{{ row.output }}</pre>
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column prop="agentCode" label="智能体 / 模型" min-width="160" />
-              <el-table-column prop="model" label="模型" min-width="180" />
-              <el-table-column prop="inputTokens" label="输入 Token" width="130" />
-              <el-table-column prop="outputTokens" label="输出 Token" width="130" />
-              <el-table-column label="缓存命中 Token" min-width="140">
+              <el-table-column prop="agentCode" :label="$t('workbench.agentOrModel')" min-width="160" />
+              <el-table-column prop="model" :label="$t('workbench.model')" min-width="180" />
+              <el-table-column prop="inputTokens" :label="$t('workbench.runs.inputTokens')" width="130" />
+              <el-table-column prop="outputTokens" :label="$t('workbench.runs.outputTokens')" width="130" />
+              <el-table-column :label="$t('workbench.runs.cacheHitTokens')" min-width="140">
                 <template #default="{ row }">{{ row.cachedTokens?.toLocaleString() ?? '未确认' }}</template>
               </el-table-column>
-              <el-table-column prop="createdAt" label="记录时间" min-width="180" />
+              <el-table-column prop="createdAt" :label="$t('workbench.runs.recordedAt')" min-width="180" />
             </el-table>
           </el-tab-pane>
         </el-tabs>

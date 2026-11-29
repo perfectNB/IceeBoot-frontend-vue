@@ -15,7 +15,7 @@ async function compare() {
   if (!from.value || !to.value) return
   const token = ++generation
   loading.value = true; error.value = ''
-  try { const value = await agentConsole.releaseDiff(props.agentId, from.value, to.value); if (alive && token === generation) diff.value = value }
+  try { const value = await agentConsole.getReleaseDiff(props.agentId, from.value, to.value); if (alive && token === generation) diff.value = value }
   catch { if (alive && token === generation) error.value = '版本比较失败，请重试。' }
   finally { if (alive && token === generation) loading.value = false }
 }
@@ -31,16 +31,16 @@ async function rollback(version: ReleaseView) {
 <template>
   <div class="versions-workbench">
     <div v-if="hasPermission('ai:agent:diff:api') && versions.length" class="version-compare">
-      <div><label for="version-before">比较起点</label><el-select id="version-before" v-model="from" aria-label="比较起点"><el-option v-for="version in versions" :key="version.id" :value="version.id" :label="`v${version.version}`" /></el-select></div>
-      <span aria-hidden="true">→</span><div><label for="version-after">比较目标</label><el-select id="version-after" v-model="to" aria-label="比较目标"><el-option v-for="version in versions" :key="version.id" :value="version.id" :label="`v${version.version}`" /></el-select></div>
-      <el-button :loading="loading" :disabled="!from || !to" @click="compare">查看差异</el-button>
+      <div><label for="version-before">{{ $t('workbench.compareFrom') }}</label><el-select id="version-before" v-model="from" :aria-label="$t('workbench.compareFrom')"><el-option v-for="version in versions" :key="version.id" :value="version.id" :label="`v${version.version}`" /></el-select></div>
+      <span aria-hidden="true">→</span><div><label for="version-after">{{ $t('workbench.compareTo') }}</label><el-select id="version-after" v-model="to" :aria-label="$t('workbench.compareTo')"><el-option v-for="version in versions" :key="version.id" :value="version.id" :label="`v${version.version}`" /></el-select></div>
+      <el-button :loading="loading" :disabled="!from || !to" @click="compare">{{ $t('workbench.versions.compareChanges') }}</el-button>
     </div>
     <p v-if="error" role="alert" class="version-error">{{ error }}</p>
-    <div v-if="diff" class="diff-result"><header><strong>v{{ diff.fromVersion }} → v{{ diff.toVersion }}</strong><span>{{ diff.changes.length }} 项差异</span></header><el-empty v-if="!diff.changes.length" description="两个版本配置一致" :image-size="60" />
-      <div v-for="change in diff.changes" :key="change.path" class="diff-entry"><strong>{{ change.path }} <el-tag v-if="change.sensitive" type="info" size="small">敏感值已脱敏</el-tag></strong><div><pre class="diff-before">{{ change.before }}</pre><pre class="diff-after">{{ change.after }}</pre></div></div>
+    <div v-if="diff" class="diff-result"><header><strong>v{{ diff.fromVersion }} → v{{ diff.toVersion }}</strong><span>{{ diff.changes.length }} {{ $t('workbench.versions.differences') }}</span></header><el-empty v-if="!diff.changes.length" :description="$t('workbench.versions.theseVersionsHaveIdenticalConfigurations')" :image-size="60" />
+      <div v-for="change in diff.changes" :key="change.path" class="diff-entry"><strong>{{ change.path }} <el-tag v-if="change.sensitive" type="info" size="small">{{ $t('workbench.versions.sensitiveValuesAreMasked') }}</el-tag></strong><div><pre class="diff-before">{{ change.before }}</pre><pre class="diff-after">{{ change.after }}</pre></div></div>
     </div>
-    <el-table :data="versions" empty-text="发布后会生成不可变版本。"><el-table-column prop="version" label="版本" width="80"><template #default="{row}">v{{ row.version }}</template></el-table-column><el-table-column prop="createdAt" label="发布时间" min-width="160" /><el-table-column prop="createdBy" label="发布人" min-width="110" show-overflow-tooltip /><el-table-column label="状态 / 操作" width="160"><template #default="{row}"><el-tag v-if="row.id === activeReleaseId" type="success" size="small">当前生效</el-tag><el-button v-else-if="hasPermission('ai:agent:rollback:api')" text type="primary" :disabled="Boolean(rolling)" :loading="rolling === row.id" @click="rollback(row)">回滚到此版本</el-button></template></el-table-column></el-table>
-    <p class="version-help">回滚会完整复制所选快照并创建新版本，保留全部发布历史。旧会话和当前草稿保持各自版本，密钥不会在差异中展示。</p>
+    <el-table :data="versions" empty-text="发布后会生成不可变版本。"><el-table-column prop="version" :label="$t('workbench.version')" width="80"><template #default="{row}">v{{ row.version }}</template></el-table-column><el-table-column prop="createdAt" :label="$t('workbench.versions.publishedAt')" min-width="160" /><el-table-column prop="createdBy" :label="$t('workbench.versions.publishedBy')" min-width="110" show-overflow-tooltip /><el-table-column :label="$t('workbench.versions.statusActions')" width="160"><template #default="{row}"><el-tag v-if="row.id === activeReleaseId" type="success" size="small">{{ $t('workbench.versions.activeRelease') }}</el-tag><el-button v-else-if="hasPermission('ai:agent:rollback:api')" text type="primary" :disabled="Boolean(rolling)" :loading="rolling === row.id" @click="rollback(row)">{{ $t('workbench.versions.rollBackToThisVersion') }}</el-button></template></el-table-column></el-table>
+    <p class="version-help">{{ $t('workbench.versions.rollbackCreatesANewReleaseFromThe') }}</p>
   </div>
 </template>
 <style scoped>

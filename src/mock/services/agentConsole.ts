@@ -32,6 +32,13 @@ export const mockAgentConsole: AgentConsoleApi = {
   deleteModel: async id => removeRow(models, row => row.id === id),
   invokeModel: async (_id, input) => '演示回复：' + input,
   capabilities: async kind => copy(capabilities.filter(row => !kind || row.kind === kind)),
+  skillSummaries: async () => capabilities.filter(row => row.kind === 'SKILL')
+    .map(({ id, kind, code, name, description, enabled }) => ({ id, kind, code, name, description, enabled })),
+  getSkill: async id => {
+    const skill = capabilities.find(row => row.kind === 'SKILL' && row.id === id)
+    if (!skill) throw new Error('技能不存在')
+    return copy(skill)
+  },
   saveCapability: async body => saveRow(capabilities, body),
   deleteCapability: async (id, kind) => removeRow(capabilities, row => row.id === id && row.kind === kind),
   previewSkillArchive: async file => preview(file.name),

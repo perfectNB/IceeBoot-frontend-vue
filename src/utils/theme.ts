@@ -3,6 +3,7 @@ import type { ThemeMode } from '@/types'
 
 // 主题状态
 export const isDark = ref<boolean>(false)
+let sessionPreference: ThemeMode | undefined
 
 // 应用主题到DOM
 const applyTheme = (dark: boolean) => {
@@ -29,9 +30,10 @@ export const toggleTheme = (): void => {
 
 // 设置主题
 export const setTheme = (theme: ThemeMode): void => {
+  sessionPreference = theme
   isDark.value = theme === 'dark'
   applyTheme(isDark.value)
-  localStorage.setItem('iceeboot-theme', theme)
+  try { localStorage.setItem('iceeboot-theme', theme) } catch { /* Theme still applies in memory. */ }
 }
 
 // 获取当前主题
@@ -39,11 +41,19 @@ export const getTheme = (): ThemeMode => {
   return isDark.value ? 'dark' : 'light'
 }
 
+function savedTheme(): ThemeMode | undefined {
+  if (sessionPreference) return sessionPreference
+  try {
+    const stored = localStorage.getItem('iceeboot-theme')
+    if (stored === 'light' || stored === 'dark') return stored
+  } catch { /* Storage can be unavailable in privacy mode. */ }
+}
+
 // 初始化主题
 export const initTheme = (): void => {
-  const savedTheme = localStorage.getItem('iceeboot-theme')
-  if (savedTheme && (savedTheme === 'dark' || savedTheme === 'light')) {
-    isDark.value = savedTheme === 'dark'
+  const saved = savedTheme()
+  if (saved === 'dark' || saved === 'light') {
+    isDark.value = saved === 'dark'
   } else {
     // 默认跟随系统主题
     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
@@ -58,8 +68,8 @@ export const watchSystemTheme = (): (() => void) => {
 
   const handleChange = (e: MediaQueryListEvent) => {
     // 只有在没有手动设置主题时才跟随系统
-    const savedTheme = localStorage.getItem('iceeboot-theme')
-    if (!savedTheme) {
+    const saved = savedTheme()
+    if (!saved) {
       isDark.value = e.matches
     }
   }

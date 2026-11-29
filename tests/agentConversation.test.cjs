@@ -4,17 +4,20 @@ const fs = require('node:fs')
 const vm = require('node:vm')
 const ts = require('typescript')
 const vue = require('vue')
-function page(api, permissions=()=>true) {
- api = { sessions: async()=>[], files: async()=>[], ...api }
+function page(api, permissions=()=>true, storage=new Map()) {
+ api = { getSessions: async()=>[], getFiles: async()=>[], ...api }
  if (!api.invokeStream) api.invokeStream = (code, text, session) => api.invoke?.(code, text, session)
  const unmount=[]
  const source=fs.readFileSync(__dirname+'/../src/pages/admin/agent-console/components/AgentConversation.vue','utf8').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]+`
- export const state={select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,loadTrace,stop,streamError,showTrace,eventFailed,upload,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
+ export const state={select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,loadTrace,stop,streamError,showTrace,eventFailed,placement,setPlacement,inlineRunId,toggleTrace,upload,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
- const context={exports:{},AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:()=>0,clearTimeout:()=>{},require:(name)=>{
+ const context={exports:{},localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:()=>0,clearTimeout:()=>{},require:(name)=>{
   if(name==='vue') return {...vue,onMounted:()=>{},onBeforeUnmount:(fn)=>unmount.push(fn)}
   if(name==='markdown-it') return {default:require('markdown-it')}
   if(name==='element-plus') return {ElMessage:{error:()=>{},warning:()=>{}},ElMessageBox:{confirm:async()=>{}}}
+  if(name==='../message-format') return require('jiti').createJiti(__filename)('../src/pages/admin/agent-console/message-format.ts')
+  if(name==='@/stores/user') return {useUserStore:()=>({user:{id:7}})}
+  if(name==='../run-metrics') return require('jiti').createJiti(__filename)('../src/pages/admin/agent-console/run-metrics.ts')
   if(name==='@/api/agentConsole') return {agentConsole:api}
   if(name==='@/utils/permission') return {hasPermission:permissions}
   throw Error(name)
@@ -25,7 +28,7 @@ function page(api, permissions=()=>true) {
 const session=(id)=>({agentId:7,sessionId:id,title:id,version:1})
 test('restored session is reused for consecutive messages and history is reloaded',async()=>{
  const calls=[]
- const {s}=page({messages:async()=>[],invoke:async(...args)=>calls.push(args)})
+ const {s}=page({getMessages:async()=>[],invoke:async(...args)=>calls.push(args)})
  await s.select(session('saved'))
  s.input.value='first';await s.send()
  s.input.value='second';await s.send()
@@ -35,7 +38,7 @@ test('restored session is reused for consecutive messages and history is reloade
 })
 test('late history from a previous selection cannot replace current messages',async()=>{
  let resolve
- const {s}=page({messages:async(id,session)=>session==='old'?new Promise(r=>resolve=r):[{id:2,content:'new'}]})
+ const {s}=page({getMessages:async(id,session)=>session==='old'?new Promise(r=>resolve=r):[{id:2,content:'new'}]})
  const previous=s.select(session('old'))
  await s.select(session('new'))
  resolve([{id:1,content:'old'}]);await previous
@@ -43,7 +46,7 @@ test('late history from a previous selection cannot replace current messages',as
 })
 test('history failure prevents sending and a retry restores the conversation',async()=>{
  let failing=true,calls=0
- const {s}=page({messages:async()=>{if(failing)throw Error('offline');return []},invoke:async()=>calls++})
+ const {s}=page({getMessages:async()=>{if(failing)throw Error('offline');return []},invoke:async()=>calls++})
  await s.select(session('saved'));s.input.value='question';await s.send()
  assert.equal(calls,0)
  failing=false;await s.select(session('saved'));s.input.value='question';await s.send()
@@ -51,7 +54,7 @@ test('history failure prevents sending and a retry restores the conversation',as
 })
 test('failed send retains the input and reloads stored execution status',async()=>{
  let requests=0
- const {s}=page({messages:async()=>++requests===1?[]:[{id:1,status:'FAILED',content:''}],invoke:async()=>{throw Error('failed')}})
+ const {s}=page({getMessages:async()=>++requests===1?[]:[{id:1,status:'FAILED',content:''}],invoke:async()=>{throw Error('failed')}})
  await s.select(session('saved'));s.input.value='retry me';await s.send()
  assert.equal(s.input.value,'retry me')
  assert.equal(s.messages.value[0].status,'FAILED')
@@ -60,7 +63,7 @@ test('failed send retains the input and reloads stored execution status',async()
 
 test('history search filters titles without changing the selected conversation',async()=>{
  const rows=[{...session('first'),title:'项目计划'},{...session('second'),title:'代码审查'}]
- const {s}=page({sessions:async()=>rows,messages:async()=>[]})
+ const {s}=page({getSessions:async()=>rows,getMessages:async()=>[]})
  await s.loadSessions()
  s.sessionQuery.value='  审查  '
  assert.equal(s.visibleSessions.value.length,1)
@@ -87,7 +90,7 @@ test('messages and answer deltas appear before completion; child output stays in
  let emit,finish
  const stored=[{id:10,runId:'run1',role:'user',content:'question',status:'SUCCEEDED'},{id:11,runId:'run1',role:'assistant',content:'final answer',status:'SUCCEEDED'}]
  let reads=0
- const {s}=page({messages:async()=>++reads===1?[]:stored,invokeStream:async(code,text,id,onEvent)=>{emit=onEvent;await new Promise(r=>finish=r)}})
+ const {s}=page({getMessages:async()=>++reads===1?[]:stored,invokeStream:async(code,text,id,onEvent)=>{emit=onEvent;await new Promise(r=>finish=r)}})
  await s.select(session('saved'));s.input.value='question';const pending=s.send()
  await new Promise(setImmediate)
  assert.equal(s.messages.value[0].content,'question');assert.equal(s.sending.value,true)
@@ -103,7 +106,7 @@ test('messages and answer deltas appear before completion; child output stays in
 test('stop targets current run and interrupted streams retain the question for retry',async()=>{
  let emit,finish,cancelled
  let reads=0
- const {s}=page({messages:async()=>++reads===1?[]:[{id:2,runId:'run1',role:'assistant',content:'partial',status:'CANCELLED'}],
+ const {s}=page({getMessages:async()=>++reads===1?[]:[{id:2,runId:'run1',role:'assistant',content:'partial',status:'CANCELLED'}],
   invokeStream:async(code,text,id,onEvent)=>{emit=onEvent;await new Promise(r=>finish=r)},cancelRun:async id=>{cancelled=id}})
  await s.select(session('saved'));s.input.value='question';const pending=s.send();await new Promise(setImmediate)
  emit(progress('RUN_STARTED',1));await s.stop();assert.equal(cancelled,'run1')
@@ -112,7 +115,7 @@ test('stop targets current run and interrupted streams retain the question for r
 })
 test('unmount aborts an active stream and late progress cannot mutate messages',async()=>{
  let emit,signal,finish
- const {s,unmount}=page({messages:async()=>[],invokeStream:async(code,text,id,onEvent,abort)=>{emit=onEvent;signal=abort;await new Promise(r=>finish=r)}})
+ const {s,unmount}=page({getMessages:async()=>[],invokeStream:async(code,text,id,onEvent,abort)=>{emit=onEvent;signal=abort;await new Promise(r=>finish=r)}})
  await s.select(session('saved'));s.input.value='question';const pending=s.send();await new Promise(setImmediate)
  unmount();assert.equal(signal.aborted,true)
  emit(progress('TEXT_DELTA',1,{text:'late response'}));s.flushStreaming()
@@ -121,7 +124,7 @@ test('unmount aborts an active stream and late progress cannot mutate messages',
 })
 test('late historical trace cannot replace a different selected conversation',async()=>{
  let resolve
- const {s}=page({messages:async()=>[],progress:async()=>new Promise(r=>resolve=r)})
+ const {s}=page({getMessages:async()=>[],getProgress:async()=>new Promise(r=>resolve=r)})
  await s.select(session('old'));const previous=s.loadTrace({runId:'old_run'})
  await s.select(session('new'));resolve([progress('RUN_STARTED',1)]);await previous
  assert.equal(s.traces.value.old_run,undefined)
@@ -129,7 +132,7 @@ test('late historical trace cannot replace a different selected conversation',as
 
 test('provider analysis streams separately and remains visible when history permission is stale',async()=>{
  let emit,finish,queries=0
- const {s}=page({messages:async()=>[],progress:async()=>{queries++;return []},invokeStream:async(code,text,id,onEvent)=>{emit=onEvent;await new Promise(r=>finish=r)}},code=>code!=='ai:session:events:api')
+ const {s}=page({getMessages:async()=>[],getProgress:async()=>{queries++;return []},invokeStream:async(code,text,id,onEvent)=>{emit=onEvent;await new Promise(r=>finish=r)}},code=>code!=='ai:session:events:api')
  await s.select(session('saved'));s.input.value='question';const pending=s.send();await new Promise(setImmediate)
  emit(progress('RUN_STARTED',1));emit(progress('MODEL_STARTED',2));emit(progress('REASONING_DELTA',3,{callId:'analysis',text:'模型返回的分析片段'}));s.flushStreaming()
  assert.equal(s.showTrace({runId:'run1'}),true)
@@ -144,7 +147,7 @@ test('provider analysis streams separately and remains visible when history perm
 
 test('uploads stay in the selected session and oversized batches are rejected before transport',async()=>{
  const calls=[]
- const {s}=page({messages:async()=>[],uploadFile:async(id,sid,file)=>{calls.push([id,sid,file.name]);return {id:'file-1',name:file.name,sizeBytes:file.size,kind:'ATTACHMENT'}}})
+ const {s}=page({getMessages:async()=>[],uploadFile:async(id,sid,file)=>{calls.push([id,sid,file.name]);return {id:'file-1',name:file.name,sizeBytes:file.size,kind:'ATTACHMENT'}}})
  await s.select(session('files'))
  const picker={files:[{name:'data.csv',size:1024}],value:'selected'}
  await s.upload({target:picker})
@@ -156,7 +159,7 @@ test('uploads stay in the selected session and oversized batches are rejected be
 })
 test('a conversation cannot switch during an attachment upload',async()=>{
  let resolve
- const {s}=page({messages:async()=>[],uploadFile:()=>new Promise(r=>resolve=r)})
+ const {s}=page({getMessages:async()=>[],uploadFile:()=>new Promise(r=>resolve=r)})
  await s.select(session('original'))
  const pending=s.upload({target:{files:[{name:'file',size:1}],value:'selected'}})
  await s.select(session('other'))
@@ -166,7 +169,7 @@ test('a conversation cannot switch during an attachment upload',async()=>{
 })
 test('recovery prepares an editable fresh session without invoking the model',async()=>{
  let invokes=0
- const {s}=page({messages:async()=>[],recover:async()=>({session:{...session('retry'),version:1},input:'task plus previous context',attachments:[{id:'copy',name:'data',sizeBytes:10,kind:'ATTACHMENT'}]}),invoke:async()=>invokes++})
+ const {s}=page({getMessages:async()=>[],recover:async()=>({session:{...session('retry'),version:1},input:'task plus previous context',attachments:[{id:'copy',name:'data',sizeBytes:10,kind:'ATTACHMENT'}]}),invoke:async()=>invokes++})
  await s.select(session('failed'))
  await s.recover({runId:'failed-run'})
  assert.equal(s.current.value.sessionId,'retry')
@@ -177,7 +180,7 @@ test('recovery prepares an editable fresh session without invoking the model',as
 })
 test('reused generated files are removed from the next request without deleting history',async()=>{
  let deletes=0
- const {s}=page({messages:async()=>[],deleteFile:async()=>deletes++})
+ const {s}=page({getMessages:async()=>[],deleteFile:async()=>deletes++})
  await s.select(session('files'))
  s.reuseFile({id:'artifact',name:'report',sizeBytes:100,kind:'ARTIFACT'})
  await s.removeAttachment(s.pendingAttachments.value[0])
@@ -188,7 +191,7 @@ test('reused generated files are removed from the next request without deleting 
 test('inspector opens the requested historical turn using the selected session scope',async()=>{
  const calls=[]
  const rows=[{id:1,runId:'older',role:'assistant',createTime:'2026-11-12T12:00:00Z'},{id:2,runId:'latest',role:'assistant',createTime:'2026-11-12T12:01:00Z'}]
- const {s}=page({messages:async()=>rows,progress:async()=>[],files:async(id,sid,run)=>{calls.push([id,sid,run]);return run?[{id:run+'-file',name:'report',sizeBytes:1,kind:'ARTIFACT'}]:[]}})
+ const {s}=page({getMessages:async()=>rows,getProgress:async()=>[],getFiles:async(id,sid,run)=>{calls.push([id,sid,run]);return run?[{id:run+'-file',name:'report',sizeBytes:1,kind:'ARTIFACT'}]:[]}})
  await s.select(session('owned'))
  await s.openInspector('files',rows[0])
  assert.equal(s.inspectorOpen.value,true)
@@ -199,7 +202,7 @@ test('inspector opens the requested historical turn using the selected session s
 })
 test('late inspector data from a previous session cannot populate the new session',async()=>{
  let finish
- const {s}=page({messages:async(id,sid)=>[{id:1,runId:sid+'-run',role:'assistant',createTime:'2026-11-12T12:00:00Z'}],progress:async()=>[],files:async(id,sid,run)=>sid==='old'&&run?new Promise(resolve=>finish=resolve):[]})
+ const {s}=page({getMessages:async(id,sid)=>[{id:1,runId:sid+'-run',role:'assistant',createTime:'2026-11-12T12:00:00Z'}],getProgress:async()=>[],getFiles:async(id,sid,run)=>sid==='old'&&run?new Promise(resolve=>finish=resolve):[]})
  await s.select(session('old'))
  const loading=s.openInspector('files',s.messages.value[0])
  await s.select(session('new'))
@@ -210,7 +213,7 @@ test('late inspector data from a previous session cannot populate the new sessio
 })
 test('selecting the current history row closes history without clearing its draft',async()=>{
  let loads=0
- const {s}=page({messages:async()=>{loads++;return []}})
+ const {s}=page({getMessages:async()=>{loads++;return []}})
  await s.select(session('same'));s.input.value='unsent draft';s.historyVisible.value=true
  await s.chooseSession(session('same'))
  assert.equal(s.historyVisible.value,false)
@@ -218,7 +221,7 @@ test('selecting the current history row closes history without clearing its draf
  assert.equal(loads,1)
 })
 test('history refresh failure does not invalidate a loaded chat',async()=>{
- const {s}=page({messages:async()=>[],sessions:async()=>{throw Error('offline')}})
+ const {s}=page({getMessages:async()=>[],getSessions:async()=>{throw Error('offline')}})
  await s.select(session('owned'));await s.loadSessions()
  assert.equal(s.failed.value,false)
  assert.ok(s.historyError.value.includes('无法加载'))
@@ -226,7 +229,7 @@ test('history refresh failure does not invalidate a loaded chat',async()=>{
 })
 test('the file inspector cannot request files without list permission',async()=>{
  let calls=0
- const {s}=page({messages:async()=>[],files:async()=>{calls++;return []}},()=>false)
+ const {s}=page({getMessages:async()=>[],getFiles:async()=>{calls++;return []}},()=>false)
  await s.select(session('owned'));await s.openInspector('files')
  assert.equal(s.inspectorOpen.value,false)
  assert.equal(calls,0)
@@ -249,4 +252,32 @@ test('stored refresh retains older history and replaces completed live turn', ()
  s.messages.value=[{id:1,content:'older'},{id:10,content:'partial'},{id:-1,content:'optimistic'}]
  s.mergeStored([{id:10,content:'finished'},{id:11,content:'new'}])
  assert.deepEqual(Array.from(s.messages.value,row=>[row.id,row.content]),[[1,'older'],[10,'finished'],[11,'new']])
+})
+
+test('activity follows the chosen turn and location while files remain available in the panel', async () => {
+ const rows = ['a', 'b'].map((runId, i) => ({ id:i + 1, runId, role:'assistant', status:'SUCCEEDED' }))
+ const api = {getMessages:async()=>rows,getProgress:async()=>[]}
+ const storage = new Map()
+ const {s} = page(api, ()=>true, storage)
+ await s.select(session('owned'))
+ await s.openInspector('activity', rows[0])
+ s.setPlacement('inline')
+ assert.equal(s.inlineRunId.value, '')
+ assert.equal(s.inspectorOpen.value, false)
+ s.toggleTrace(rows[0])
+ assert.equal(s.inlineRunId.value, 'a')
+ s.toggleTrace(rows[0])
+ assert.equal(s.inlineRunId.value, '')
+ s.toggleTrace(rows[1])
+ await s.openInspector('files', rows[0])
+ assert.equal(s.inlineRunId.value, 'b')
+ assert.equal(s.inspectorTab.value, 'files')
+ const reopened = page(api, ()=>true, storage).s
+ await reopened.select(session('owned'))
+ assert.equal(reopened.placement.value, 'inline')
+ assert.equal(reopened.inlineRunId.value, '')
+ s.setPlacement('side')
+ assert.equal(s.inlineRunId.value, '')
+ assert.equal(s.inspectorOpen.value, true)
+ assert.equal(s.inspectedRun.value.runId, 'b')
 })

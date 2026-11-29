@@ -28,7 +28,7 @@ const resources = {
   SKILL: { content: 'analyze data', resources: { 'guide.txt': 'reference' }, toolIds: [8] },
   TOOL: { kind: 'HTTP', url: 'https://example.invalid', method: 'POST', headers: {}, inputSchema: { type: 'object' }, script: '', projectApi: false, permissionCode: '' },
   MCP: { url: 'https://example.invalid/mcp', headers: { Authorization: '********' }, allowedTools: ['search'] },
-  SANDBOX: { templateId: 'python-template', timeoutSeconds: 600 },
+  SANDBOX: { provider: 'e2b-compatible', templateId: 'python-template', timeoutSeconds: 600 },
   KNOWLEDGE: { kind: 'HTTP', url: 'https://example.invalid/retrieve', method: 'POST', headers: {}, inputSchema: { type: 'object' }, script: '', projectApi: false, permissionCode: '' },
 }
 const field = { SKILL: 'skill', TOOL: 'tool', MCP: 'mcp', SANDBOX: 'sandbox', KNOWLEDGE: 'tool' }
@@ -53,6 +53,12 @@ for (const [kind, route] of Object.entries(routes)) {
     assert.equal(calls.at(-1).url, `/api/v1/agent-console/${route}/7`)
   })
 }
+test('sandbox templates created before provider selection default to Aliyun', async () => {
+  const { api } = apiWithMock(() => [{ templateId: 'existing', timeoutSeconds: 600 }])
+  const [template] = await api.capabilities('SANDBOX')
+  assert.equal(template.sandbox.provider, 'aliyun-e2b')
+})
+
 test('agent bindings aggregate all five resource catalogs', async () => {
   const { api, calls } = apiWithMock((method, url) => {
     const kind = Object.keys(routes).find((key) => url.endsWith('/' + routes[key]))
@@ -166,15 +172,27 @@ test('schedule APIs preserve request methods, task identifiers and pagination co
   ])
 })
 
+test('skill pickers request metadata and editing fetches the full skill by id', async () => {
+  const base = { id: 7, code: 'demo', name: 'Demo', description: 'Example', enabled: true }
+  const { api, calls } = apiWithMock((_method, url) =>
+    url.endsWith('/7') ? { ...base, ...resources.SKILL } : [base])
+  assert.deepEqual(clean(await api.getCapabilityCatalog('SKILL')), [{ ...base, kind: 'SKILL' }])
+  assert.deepEqual(clean((await api.getSkill(7)).skill), resources.SKILL)
+  assert.deepEqual(calls, [
+    { method: 'get', url: '/api/v1/agent-console/skills', body: { view: 'summary' } },
+    { method: 'get', url: '/api/v1/agent-console/skills/7', body: undefined },
+  ])
+})
+
 test('agent directory renders while models are pending and fetches only the active capability tab', async () => {
   const vue = require('vue')
   const calls = []
   let resolveModels, mount
   const models = new Promise(resolve => { resolveModels = resolve })
   const api = {
-    agents: async () => { calls.push('agents'); return [{ draft: { name: '助手' } }] },
-    models: () => { calls.push('models'); return models },
-    capabilities: async kind => { calls.push(kind); return [{ enabled: true, id: 5 }] },
+    getAgents: async () => { calls.push('agents'); return [{ draft: { name: '助手' } }] },
+    getModels: () => { calls.push('models'); return models },
+    getCapabilityCatalog: async kind => { calls.push(kind); return [{ enabled: true, id: 5 }] },
   }
   const script = fs.readFileSync(path.join(__dirname, '../src/pages/admin/agent-console/HarnessAgents.vue'), 'utf8')
     .match(/<script setup lang="ts">([\s\S]+?)<\/script>/)[1]

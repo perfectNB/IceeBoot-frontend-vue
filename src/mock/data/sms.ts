@@ -1,7 +1,7 @@
-import type { SMSProvider, SMSKey } from '@/api/sms'
+import type { SmsProvider, SmsKey } from '@/api/sms'
 
 // SMS密钥mock数据
-export const smsKeys: SMSKey[] = [
+export const smsKeys: SmsKey[] = [
   {
     id: 1,
     smsProvider: 'aliyun',
@@ -95,7 +95,7 @@ export const smsKeys: SMSKey[] = [
 ]
 
 // SMS服务商mock数据
-export const smsProviders: SMSProvider[] = [
+export const smsProviders: SmsProvider[] = [
   {
     providerName: 'aliyun',
     displayName: '阿里云短信',

@@ -85,7 +85,7 @@
         <el-table-column prop="title" :label="t('menuManagement.menuName')" min-width="200">
           <template #default="{ row }">
             <el-icon v-if="row.icon" class="menu-icon">
-              <component :is="row.icon" />
+              <component :is="menuIcon(row.icon)" />
             </el-icon>
             {{ row.title }}
           </template>
@@ -101,9 +101,9 @@
         </el-table-column>
         <el-table-column prop="sort" :label="t('menuManagement.sort')" width="80" />
         <el-table-column prop="requiresAuth" :label="t('menuManagement.requiresAuth')" width="100">
-          <template #default="{ row }">
-            <el-tag :type="row.requiresAuth ? 'success' : 'danger'">
-              {{ row.requiresAuth ? t('menuManagement.yes') : t('menuManagement.no') }}
+          <template #default>
+            <el-tag type="success">
+              {{ t('menuManagement.yes') }}
             </el-tag>
           </template>
         </el-table-column>
@@ -188,7 +188,7 @@
             >
               <template #prepend>
                 <el-icon v-if="formData.icon" class="selected-icon">
-                  <component :is="formData.icon" />
+                  <component :is="menuIcon(formData.icon)" />
                 </el-icon>
                 <el-icon v-else class="placeholder-icon">
                   <Picture />
@@ -216,7 +216,7 @@
           <el-input-number v-model="formData.sort" :min="0" />
         </el-form-item>
         <el-form-item :label="t('menuManagement.requiresAuth')">
-          <el-switch v-model="formData.requiresAuth" />
+          <el-switch :model-value="true" disabled />
         </el-form-item>
 
       </el-form>
@@ -252,7 +252,7 @@
             @click="selectIcon(iconName)"
           >
             <el-icon class="icon">
-              <component :is="iconName" />
+              <component :is="menuIcon(iconName)" />
             </el-icon>
             <span class="icon-name">{{ iconName }}</span>
           </div>
@@ -266,7 +266,11 @@
 </template>
 
 <script setup lang="ts">
+import { filterTree, parentMenuTree, treeRowFields } from './management-tree'
+import { useLatestLoad } from '@/composables/useLatestLoad'
+import { menuIcon, menuIconNames } from '@/utils/menu-icon'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
+import { validExternalLink } from '@/router/menu-routes'
 import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox, type FormRules } from 'element-plus'
 import { Plus, Refresh, Edit, Delete, Search, Sort, Picture } from '@element-plus/icons-vue'
@@ -279,80 +283,16 @@ const { t } = useI18n()
 const userStore = useUserStore()
 
 // 响应式数据
-const loading = ref(false)
 const submitting = ref(false)
 const dialogVisible = ref(false)
 const showIconSelector = ref(false)
 const menuList = ref<MenuItem[]>([])
-const parentMenuOptions = ref<MenuItem[]>([])
 const selectedMenus = ref<MenuItem[]>([])
 const tableRef = ref()
 const iconSearchKeyword = ref('')
 
 // 图标列表数据
-const iconList = [
-  // 基础图标
-  'HomeFilled', 'User', 'Setting', 'Document', 'Folder', 'Star', 'Bell', 'Message', 'Calendar', 'TrendCharts',
-  'Lock', 'Key', 'Tools', 'Camera', 'VideoCamera', 'Headset', 'Trophy', 'Flag', 'PriceTag', 'Link',
-  'Share', 'Download', 'Upload', 'Printer', 'Files', 'CopyDocument', 'FolderAdd', 'FolderDelete', 'FolderOpened',
-  'Collection', 'DataBoard', 'PieChart', 'Histogram', 'DataLine', 'DataAnalysis', 'Guide', 'Compass',
-  'Place', 'MapLocation', 'OfficeBuilding', 'School', 'Shop', 'HotWater', 'ColdDrink', 'IceCream',
-  'Coffee', 'Orange', 'Apple', 'Watermelon', 'Burger', 'Chicken', 'Bowl', 'FirstAidKit',
-  'Smoking', 'NoSmoking', 'Male', 'Female', 'Suitcase', 'Briefcase', 'Handbag', 'WalletFilled',
-  'CreditCard', 'Money', 'GoldMedal', 'Present', 'Box', 'Goods', 'ShoppingBag', 'ShoppingCart',
-  'Sell', 'Promotion', 'Stamp', 'MessageBox', 'Notification', 'Mute', 'Service', 'Avatar',
-  'UserFilled', 'SwitchButton', 'Switch', 'Operation', 'Management', 'Coordinate', 'Expand', 'Fold',
-  'Aim', 'ScaleToOriginal', 'View', 'Hide', 'Loading', 'More', 'MoreFilled', 'Grid', 'Menu', 'List',
-
-  // 箭头和方向图标
-  'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'ArrowLeftBold', 'ArrowRightBold', 'ArrowUpBold', 'ArrowDownBold',
-  'CaretLeft', 'CaretRight', 'CaretTop', 'CaretBottom', 'DArrowLeft', 'DArrowRight', 'DCaret', 'Back',
-  'Right', 'Bottom', 'Top', 'Sort', 'SortUp', 'SortDown', 'Rank', 'Position',
-
-  // 状态和操作图标
-  'Check', 'Close', 'CircleCheck', 'CircleClose', 'CirclePlus', 'CircleCheckFilled', 'CircleCloseFilled', 'CirclePlusFilled',
-  'SuccessFilled', 'InfoFilled', 'WarningFilled', 'QuestionFilled', 'Minus', 'Plus', 'Remove', 'Delete',
-  'DeleteFilled', 'Edit', 'EditPen', 'Refresh', 'RefreshLeft', 'RefreshRight', 'Search', 'ZoomIn',
-  'ZoomOut', 'FullScreen', 'ScaleToOriginal', 'Crop', 'Picture', 'PictureFilled', 'PictureRounded', 'AlarmClock',
-
-  // 媒体和娱乐图标
-  'VideoPlay', 'VideoPause', 'Microphone', 'MicrophoneFilled', 'Headset', 'Monitor', 'Mouse', 'Keyboard',
-  'Cpu', 'HardDrive', 'MemoryCard', 'Wifi', 'WifiOff', 'Signal', 'Cellphone', 'Iphone',
-  'TabletButton', 'Laptop', 'Watch', 'Camera', 'VideoCamera', 'Film', 'Headphones', 'MagicStick',
-
-  // 天气和自然图标
-  'Sunny', 'Cloudy', 'PartlyCloudy', 'Overcast', 'Drizzling', 'Raining', 'Lightning', 'LightningFilled',
-  'Snowing', 'WindPower', 'Tornado', 'Typhoon', 'Sunrise', 'Sunset', 'MoonNight', 'Moon',
-  'Thermometer', 'Umbrella', 'UmbrellaFilled', 'Rainbow', 'Snowflake', 'IceCreamRound', 'IceCreamSquare', 'Cherry',
-
-  // 交通和地点图标
-  'Van', 'Truck', 'CarFilled', 'BicycleFilled', 'MotorcycleFilled', 'Ship', 'AirplaneFilled', 'Train',
-  'Bus', 'Subway', 'Walking', 'MapLocation', 'LocationFilled', 'LocationInformation', 'Navigation', 'Guide',
-  'Compass', 'Position', 'AddLocation', 'RemoveLocation', 'OfficeBuilding', 'School', 'Hospital', 'Bank',
-
-  // 食物和饮品图标
-  'Apple', 'Orange', 'Pear', 'Cherry', 'Watermelon', 'Grape', 'Strawberry', 'Lollipop',
-  'Sugar', 'Dessert', 'IceCream', 'IceCreamRound', 'IceCreamSquare', 'IceTea', 'Coffee', 'CoffeeCup',
-  'Milk', 'WineGlass', 'Goblet', 'GobletFull', 'GobletSquare', 'GobletSquareFull', 'Dish', 'DishDot',
-  'Bowl', 'KnifeFork', 'Fork', 'Spoon', 'ChopSticks', 'FoodAndDrinks', 'Burger', 'Pizza',
-
-  // 购物和商业图标
-  'ShoppingBag', 'ShoppingCart', 'ShoppingCartFull', 'ShoppingTrolley', 'Goods', 'Box', 'Package',
-  'Present', 'GiftFilled', 'Sell', 'Sold', 'Promotion', 'DiscountFilled', 'PriceTag', 'Ticket',
-  'TicketFilled', 'Stamp', 'Postcard', 'CreditCard', 'BankCard', 'Money', 'Coin', 'Wallet',
-  'WalletFilled', 'PaymentFilled', 'GoldMedal', 'SilverMedal', 'BronzeMedal', 'Medal', 'Trophy', 'TrophyBase',
-
-  // 办公和文档图标
-  'Document', 'DocumentAdd', 'DocumentDelete', 'DocumentRemove', 'DocumentChecked', 'DocumentCopy', 'CopyDocument', 'Notebook',
-  'Reading', 'ReadingLamp', 'Paperclip', 'TakeawayBox', 'Briefcase', 'Suitcase', 'SuitcaseLine', 'Handbag',
-  'Files', 'Folder', 'FolderAdd', 'FolderDelete', 'FolderOpened', 'FolderRemove', 'FolderChecked', 'Collection',
-  'Tickets', 'DataBoard', 'DataLine', 'DataAnalysis', 'PieChart', 'Histogram', 'TrendCharts', 'Platform',
-
-  // 用户和社交图标
-  'User', 'UserFilled', 'Avatar', 'Male', 'Female', 'Postman', 'ChatDotRound',
-  'ChatLineRound', 'ChatRound', 'ChatSquare', 'Connection', 'Phone', 'PhoneFilled', 'Message', 'MessageBox',
-  'Bell', 'BellFilled', 'Notification', 'Mute', 'MuteNotification', 'Service', 'CustomerService', 'Headset'
-]
+const iconList = menuIconNames
 
 // 过滤后的图标列表
 const filteredIconList = computed(() => {
@@ -372,7 +312,8 @@ const searchForm = reactive({
 
 // 表单相关
 const formRef = ref()
-const formData = reactive<Partial<Omit<MenuItem, 'permissions'> & { link?: string; permissions?: string }>>({
+type MenuForm = Partial<Omit<MenuItem, 'permissions' | 'children'>> & { permissions: string }
+const emptyForm = (): MenuForm => ({
   title: '',
   name: '',
   path: '',
@@ -385,18 +326,18 @@ const formData = reactive<Partial<Omit<MenuItem, 'permissions'> & { link?: strin
   parentId: null,
   link: ''
 })
+const formData = ref<MenuForm>(emptyForm())
 
 const formRules = computed((): FormRules => {
   const rules: FormRules = {
     title: [{ required: true, message: t('menuManagement.menuNameRequired'), trigger: 'blur' }],
     name: [{ required: true, message: t('menuManagement.routeNameRequired'), trigger: 'blur' }],
-    type: [{ required: true, message: t('menuManagement.typeRequired'), trigger: 'change' }],
-    permissions: [{ required: true, message: t('menuManagement.permissionsRequired'), trigger: 'blur' }]
+    type: [{ required: true, message: t('menuManagement.typeRequired'), trigger: 'change' }]
   }
 
   // 根据类型动态添加验证规则
-  if (formData.type === 'link') {
-    rules.link = [{ required: true, message: t('menuManagement.linkRequired'), trigger: 'blur' }]
+  if (formData.value.type === 'link') {
+    rules.link = [{ validator: (_rule, value, done) => done(validExternalLink(value) ? undefined : new Error('请输入完整的 HTTP 或 HTTPS 地址')), trigger: 'blur' }, { required: true, message: t('menuManagement.linkRequired'), trigger: 'blur' }]
   } else {
     rules.path = [{ required: true, message: t('menuManagement.pathRequired'), trigger: 'blur' }]
   }
@@ -410,19 +351,11 @@ const isEdit = ref(false)
 
 // 过滤菜单列表
 const filteredMenuList = computed(() => {
-  let filtered = menuList.value
-
-  if (searchForm.title) {
-    filtered = filtered.filter(menu =>
-      menu.title.toLowerCase().includes(searchForm.title.toLowerCase())
-    )
-  }
-
-  if (searchForm.type) {
-    filtered = filtered.filter(menu => menu.type === searchForm.type)
-  }
-
-  return filtered
+  const title = searchForm.title.trim().toLowerCase()
+  if (!title && !searchForm.type) return menuList.value
+  return filterTree(menuList.value, menu =>
+    (!title || menu.title.toLowerCase().includes(title)) &&
+    (!searchForm.type || menu.type === searchForm.type))
 })
 
 // 权限检查
@@ -431,28 +364,14 @@ const hasPermission = (permission: string) => {
 }
 
 // 加载菜单列表
-const loadMenus = async () => {
-  try {
-    loading.value = true
-    menuList.value = await getAllMenus()
-    buildParentMenuOptions()
-  } catch {
-    ElMessage.error(t('menuManagement.loadFailed'))
-  } finally {
-    loading.value = false
-  }
-}
+const { loading, load: loadMenus } = useLatestLoad(
+  getAllMenus,
+  result => { menuList.value = result },
+  () => ElMessage.error(t('menuManagement.loadFailed')),
+)
 
-// 构建父级菜单选项
-const buildParentMenuOptions = () => {
-  const filterMenusForParent = (menus: MenuItem[]): MenuItem[] => {
-    return menus.filter(menu => menu.type === 'menu').map(menu => ({
-      ...menu,
-      children: menu.children ? filterMenusForParent(menu.children) : undefined
-    }))
-  }
-  parentMenuOptions.value = filterMenusForParent(menuList.value)
-}
+const parentMenuOptions = computed(() =>
+  parentMenuTree(menuList.value, isEdit.value ? formData.value.id : undefined))
 
 // 新增菜单
 const handleAdd = () => {
@@ -465,11 +384,11 @@ const handleAdd = () => {
 const handleEdit = (row: MenuItem) => {
   isEdit.value = true
   // 将MenuItem的permissions数组转换为字符串
-  const editData = {
-    ...row,
+  formData.value = {
+    ...emptyForm(),
+    ...treeRowFields(row),
     permissions: Array.isArray(row.permissions) ? row.permissions.join(',') : (row.permissions || '')
   }
-  Object.assign(formData, editData)
   dialogVisible.value = true
 }
 
@@ -498,15 +417,15 @@ const handleDelete = async (row: MenuItem) => {
 
 // 提交表单
 const handleSubmit = async () => {
+  if (!await formRef.value?.validate().catch(() => false)) return
   try {
-    await formRef.value?.validate()
     submitting.value = true
 
     // 准备提交数据，将permissions字符串转换为数组
     const submitData = {
-      ...formData,
-      permissions: formData.permissions ? formData.permissions.split(',').map(p => p.trim()).filter(p => p) : []
-    } as MenuItem
+      ...formData.value,
+      permissions: formData.value.permissions ? formData.value.permissions.split(',').map(p => p.trim()).filter(p => p) : []
+    }
 
     if (isEdit.value) {
       await updateMenu(submitData.id!, submitData)
@@ -528,10 +447,10 @@ const handleSubmit = async () => {
 // 处理类型变化
 const handleTypeChange = () => {
   // 当类型为链接时，清空组件字段
-  if (formData.type === 'link') {
-    formData.component = ''
+  if (formData.value.type === 'link') {
+    formData.value.component = ''
   } else {
-    formData.link = ''
+    formData.value.link = ''
   }
 }
 
@@ -565,7 +484,7 @@ const getTypeText = (type: string) => {
 
 // 搜索处理
 const handleSearch = () => {
-  // 搜索逻辑已在计算属性中处理
+  if (searchForm.title || searchForm.type) expandAll()
 }
 
 // 重置搜索
@@ -609,19 +528,7 @@ const handleBatchDelete = async () => {
 
 // 重置表单
 const resetForm = () => {
-  Object.assign(formData, {
-    title: '',
-    name: '',
-    path: '',
-    component: '',
-    icon: '',
-    type: 'menu',
-    sort: 0,
-    requiresAuth: true,
-    permissions: '',
-    parentId: null,
-    link: ''
-  })
+  formData.value = emptyForm()
   formRef.value?.clearValidate()
 }
 
@@ -629,7 +536,7 @@ const resetForm = () => {
 const handleAddChild = (parentMenu: MenuItem) => {
   isEdit.value = false
   resetForm()
-  formData.parentId = parentMenu.id
+  formData.value.parentId = parentMenu.id
   dialogVisible.value = true
 }
 
@@ -665,7 +572,7 @@ const collapseAll = () => {
 
 // 选择图标
 const selectIcon = (iconName: string) => {
-  formData.icon = iconName
+  formData.value.icon = iconName
   showIconSelector.value = false
   iconSearchKeyword.value = ''
 }

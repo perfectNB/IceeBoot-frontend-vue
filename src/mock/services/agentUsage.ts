@@ -1,5 +1,5 @@
 import type { UsageOverview, UsagePeriod, UsageRow } from '@/api/agentConsole'
-import { sumUsage, totalTokens } from '@/utils/agentUsage'
+import { sumUsage, totalTokens } from '@/utils/agent-usage'
 
 export async function mockUsageOverview(period: UsagePeriod, now = new Date()): Promise<UsageOverview> {
   const groups = new Map<string, UsageRow[]>()

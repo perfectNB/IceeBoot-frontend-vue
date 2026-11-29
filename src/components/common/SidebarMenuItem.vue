@@ -2,25 +2,25 @@
   <!-- 有子菜单的情况 -->
   <el-sub-menu 
     v-if="menu.children && menu.children.length > 0" 
-    :index="menu.path"
+    :index="path"
     :popper-class="collapsed ? 'sidebar-popper' : ''"
   >
     <template #title>
       <el-icon v-if="menu.icon">
-        <component :is="menu.icon" />
+        <component :is="menuIcon(menu.icon)" />
       </el-icon>
       <span v-show="!collapsed">{{ menu.title }}</span>
     </template>
     
     <template v-for="child in menu.children" :key="child.id">
-      <SidebarMenuItem :menu="child" :collapsed="false" />
+      <SidebarMenuItem v-if="!child.hidden" :menu="child" :parent-path="path" :collapsed="false" />
     </template>
   </el-sub-menu>
   
   <!-- 没有子菜单的情况 -->
-  <el-menu-item v-else :index="menu.path" @click="handleMenuClick">
+  <el-menu-item v-else :index="path" @click="handleMenuClick">
     <el-icon v-if="menu.icon">
-      <component :is="menu.icon" />
+      <component :is="menuIcon(menu.icon)" />
     </el-icon>
     <template #title>
       <span>{{ menu.title }}</span>
@@ -29,21 +29,30 @@
 </template>
 
 <script setup lang="ts">
+import { menuIcon } from '@/utils/menu-icon'
+import { computed } from 'vue'
+import { useRouter } from 'vue-router'
+import { validExternalLink, menuPath } from '@/router/menu-routes'
 import type { MenuItem } from '@/types'
 
 interface Props {
+  parentPath?: string
   menu: MenuItem
   collapsed: boolean
 }
 
 const props = defineProps<Props>()
+const router = useRouter()
+const path = computed(() => menuPath(props.menu.path, props.parentPath))
 
 // 处理菜单点击事件
 const handleMenuClick = () => {
   // 如果是链接类型，直接跳转到外部链接
-  if (props.menu.type === 'link' && props.menu.link) {
-    window.open(props.menu.link, '_blank')
+  if (props.menu.type === 'link') {
+    if (validExternalLink(props.menu.link)) window.open(props.menu.link, '_blank', 'noopener,noreferrer')
+    return
   }
+  void router.push(path.value)
 }
 </script>
 

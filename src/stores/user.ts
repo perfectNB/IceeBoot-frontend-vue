@@ -2,7 +2,8 @@ import { isMockEnabled } from '@/config/mock'
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import type { User, LoginForm, LoginResponse } from '@/types'
-import { login as apiLogin, getUserInfo as apiGetUserInfo, getUserMenus } from '@/api'
+import { login as apiLogin, getCurrentUser } from '@/api/auth'
+import { getUserMenus } from '@/api/menu'
 import { resetDynamicRoutes } from '@/router'
 
 export const useUserStore = defineStore('user', () => {
@@ -12,7 +13,8 @@ export const useUserStore = defineStore('user', () => {
   const permissions = ref<string[]>([])
   const roles = ref<string[]>([])
   const refreshToken = ref<string>('')
-  const tokenType = ref<string>('Bearer')
+  const tokenType = ref('')
+  const sessionVersion = ref(0)
   const expires = ref<number | null>(null)
 
   type TokenStorage = 'local' | 'session' | 'memory'
@@ -30,8 +32,10 @@ export const useUserStore = defineStore('user', () => {
   let memoryExpires: number | null = null
 
   const getStorage = (): Storage | null => {
-    if (tokenStorageType === 'session') return sessionStorage
-    if (tokenStorageType === 'local') return localStorage
+    try {
+      if (tokenStorageType === 'session') return sessionStorage
+      if (tokenStorageType === 'local') return localStorage
+    } catch { /* Current-tab state is still usable without storage. */ }
     return null
   }
 
@@ -216,45 +220,61 @@ export const useUserStore = defineStore('user', () => {
     roles.value = []
   }
 
-  // 登录
-  const login = async (loginForm: LoginForm): Promise<LoginResponse> => {
-    try {
-      // 统一使用 auth.ts 中的登录接口
-      const response = await apiLogin(loginForm, { skipErrorMessage: true })
+  const sessionKey = prefix + 'sessionIdentity'
+  let sharedIdentity = safeGet(getStorage(), sessionKey)
+  const sameIdentity = () => tokenStorageType !== 'local' || sharedIdentity === safeGet(getStorage(), sessionKey)
 
-      setAuthTokens(response)
-      // 登录成功后，获取用户可见菜单并同步到用户信息中，供侧边栏使用
-      const menus = await getUserMenus(undefined, { skipErrorMessage: true })
-      setUser({ ...(response.user as User), menus } as User)
-
-      return response
-    } catch (error) {
-      throw error
-    }
-  }
-
-  // 登出
   const logout = (): void => {
+    if (!sameIdentity()) {
+      window.location.reload()
+      return
+    }
+    sessionVersion.value++
+    sharedIdentity = ''
+    safeRemove(getStorage(), sessionKey)
     clearAuthTokens()
     clearUser()
-    // 重置动态路由状态
     resetDynamicRoutes()
   }
 
-  // 获取用户信息
-  const getUserInfo = async (): Promise<User> => {
+  const assertSession = (version: number) => {
+    if (version !== sessionVersion.value || !sameIdentity()) throw new Error('登录状态已变更')
+  }
+
+  const startSession = (response: LoginResponse) => {
+    assertSession(sessionVersion.value)
+    logout()
+    setAuthTokens(response)
+    sharedIdentity = String(Date.now()) + '-' + Math.random().toString(36).slice(2)
+    safeSet(getStorage(), sessionKey, sharedIdentity)
+  }
+
+  const login = async (loginForm: LoginForm): Promise<LoginResponse> => {
+    const initial = sessionVersion.value
+    const response = await apiLogin(loginForm, { skipErrorMessage: true })
+    assertSession(initial)
+    startSession(response)
+    const version = sessionVersion.value
     try {
-      // 统一使用 auth.ts 中的获取用户信息接口
-      const userInfo = await apiGetUserInfo()
-      // 获取并合并菜单到用户信息
-      const existingMenus = user.value?.menus
-      const menus = existingMenus && existingMenus.length > 0 ? existingMenus : await getUserMenus()
-      const mergedUser = { ...(userInfo as User), menus } as User
-      setUser(mergedUser)
-      return mergedUser
+      const menus = await getUserMenus({ skipErrorMessage: true })
+      assertSession(version)
+      setUser({ ...response.user, menus })
+      return response
     } catch (error) {
+      if (version === sessionVersion.value) logout()
       throw error
     }
+  }
+
+  const getUserInfo = async (): Promise<User> => {
+    const version = sessionVersion.value
+    const userInfo = await getCurrentUser()
+    assertSession(version)
+    const menus = await getUserMenus()
+    assertSession(version)
+    const mergedUser = { ...userInfo, menus }
+    setUser(mergedUser)
+    return mergedUser
   }
 
   // 检查权限
@@ -268,6 +288,27 @@ export const useUserStore = defineStore('user', () => {
   // 检查角色
   const hasRole = (role: string): boolean => {
     return roles.value.includes(role)
+  }
+
+  // 身份切换重新建立路由；同一身份刷新凭据时保留当前编辑器。
+  if (tokenStorageType === 'local' && typeof window !== 'undefined') {
+    window.addEventListener('storage', event => {
+      if (event.storageArea !== getStorage()) return
+      const changedIdentity = sharedIdentity !== safeGet(getStorage(), sessionKey)
+      const signedOut = !!token.value && !safeGet(getStorage(), TOKEN_KEY)
+      if (changedIdentity || signedOut) {
+        sharedIdentity = safeGet(getStorage(), sessionKey)
+        sessionVersion.value++
+        clearUser()
+        resetDynamicRoutes()
+        window.location.reload()
+      } else if (event.key && [TOKEN_KEY, REFRESH_TOKEN_KEY, TOKEN_TYPE_KEY, EXPIRES_KEY].includes(event.key)) {
+        token.value = safeGet(getStorage(), TOKEN_KEY)
+        refreshToken.value = safeGet(getStorage(), REFRESH_TOKEN_KEY)
+        tokenType.value = safeGet(getStorage(), TOKEN_TYPE_KEY) || 'Bearer'
+        expires.value = Number(safeGet(getStorage(), EXPIRES_KEY)) || null
+      }
+    })
   }
 
   // 初始化时获取token
@@ -294,6 +335,9 @@ export const useUserStore = defineStore('user', () => {
     getTokenExpires,
     setTokenExpires,
     setAuthTokens,
+    sameIdentity,
+    startSession,
+    sessionVersion,
     clearAuthTokens,
     setUser,
     clearUser,

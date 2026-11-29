@@ -1,6 +1,7 @@
 import axios, { type AxiosInstance, type AxiosRequestConfig, type AxiosResponse, type InternalAxiosRequestConfig, type AxiosRequestHeaders } from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { isMockEnabled } from '@/config/mock'
+import { MockAuthService } from '@/mock/services/auth'
 import { getBaseURL } from './env'
 import { readEventStream } from './sse'
 import { useUserStore } from '@/stores/user'
@@ -15,6 +16,7 @@ type RequestConfig = AxiosRequestConfig & {
 }
 
 type InternalRequestConfig = InternalAxiosRequestConfig & {
+  _sessionVersion?: number
   skipErrorMessage?: boolean
   _retry?: boolean
   _skipAuthRefresh?: boolean
@@ -53,8 +55,8 @@ const refreshService: AxiosInstance = axios.create({
 })
 
 const refreshThresholdMs = 60 * 1000
-let refreshPromise: Promise<LoginResponse | null> | null = null
-let logoutInProgress = false
+let refreshRequest: { version: number; promise: Promise<LoginResponse | null> } | undefined
+let logoutVersion: number | null = null
 
 const isAuthInvalidCode = (code?: number): boolean => {
   return code === 401 || code === 40101 || code === 40102
@@ -65,13 +67,14 @@ const isRefreshInvalidCode = (code?: number): boolean => {
 }
 
 const triggerLogout = (message?: string) => {
-  if (logoutInProgress) return
-  logoutInProgress = true
   const userStore = useUserStore()
+  if (logoutVersion === userStore.sessionVersion) return
   userStore.logout()
+  const version = userStore.sessionVersion
+  logoutVersion = version
   const finalize = () => {
-    logoutInProgress = false
-    router.push('/')
+    if (logoutVersion === version) logoutVersion = null
+    if (version === userStore.sessionVersion) void router.push('/')
   }
   if (message) {
     ElMessageBox.alert(message, t('common.tip'), {
@@ -85,16 +88,21 @@ const triggerLogout = (message?: string) => {
 
 const refreshTokens = async (): Promise<LoginResponse | null> => {
   const userStore = useUserStore()
+  const version = userStore.sessionVersion
+  const assertCurrent = () => {
+    if (version !== userStore.sessionVersion || userStore.sameIdentity?.() === false) throw new Error(t('request.loginExpiredShort'))
+  }
   const currentRefreshToken = userStore.getRefreshToken()
   if (!currentRefreshToken) {
     triggerLogout(t('request.loginExpired'))
     return null
   }
 
+  const mockAuth = isMockEnabled() ? MockAuthService : undefined
   try {
-    if (isMockEnabled()) {
-      const { MockAuthService } = await import('@/mock/services/auth')
-      const data = await MockAuthService.refreshToken(currentRefreshToken)
+    if (mockAuth) {
+      const data = await mockAuth.refreshToken(currentRefreshToken)
+      assertCurrent()
       userStore.setAuthTokens(data)
       return data
     }
@@ -102,6 +110,7 @@ const refreshTokens = async (): Promise<LoginResponse | null> => {
       '/api/v1/auth/refresh',
       { refreshToken: currentRefreshToken }
     )
+    assertCurrent()
     const normalized = normalizeApiResponse<LoginResponse>(response.data)
     const { code, success, data, message } = normalized
     if (success || code === 200 || code === 0) {
@@ -117,6 +126,7 @@ const refreshTokens = async (): Promise<LoginResponse | null> => {
     }
     throw new Error(message || t('request.refreshFailed'))
   } catch (error) {
+    assertCurrent()
     if (axios.isAxiosError(error)) {
       const status = error.response?.status
       const responseData = error.response?.data as ApiResponseLike<LoginResponse> | undefined
@@ -125,22 +135,22 @@ const refreshTokens = async (): Promise<LoginResponse | null> => {
         triggerLogout(t('request.loginExpired'))
         return null
       }
+      throw new Error(normalized?.message || t('request.refreshFailed'))
     }
     throw error
   }
 }
 
 const ensureFreshToken = async (): Promise<string | null> => {
-  if (refreshPromise) {
-    const result = await refreshPromise
-    return result?.accessToken || null
+  const version = useUserStore().sessionVersion
+  if (!refreshRequest || refreshRequest.version !== version) {
+    refreshRequest = { version, promise: refreshTokens() }
   }
-  refreshPromise = refreshTokens()
+  const current = refreshRequest
   try {
-    const result = await refreshPromise
-    return result?.accessToken || null
+    return (await current.promise)?.accessToken || null
   } finally {
-    refreshPromise = null
+    if (refreshRequest === current) refreshRequest = undefined
   }
 }
 
@@ -150,6 +160,10 @@ service.interceptors.request.use(
     if (isMockEnabled()) throw new Error('该请求尚未配置演示数据')
     const requestConfig = config as InternalRequestConfig
     const userStore = useUserStore()
+    if (requestConfig._sessionVersion !== undefined && requestConfig._sessionVersion !== userStore.sessionVersion) {
+      throw new Error(t('request.loginExpiredShort'))
+    }
+    requestConfig._sessionVersion = userStore.sessionVersion
     const token = userStore.getToken()
     const tokenType = userStore.getTokenType() || 'Bearer'
 
@@ -166,14 +180,13 @@ service.interceptors.request.use(
       if (expires && expires - Date.now() <= refreshThresholdMs) {
         if (!refreshToken) {
           triggerLogout(t('request.loginExpired'))
+          throw new Error(t('request.loginExpiredShort'))
         } else {
           const newToken = await ensureFreshToken()
-          if (newToken) {
-            const nextTokenType = userStore.getTokenType() || 'Bearer'
-            const headers = (requestConfig.headers || {}) as AxiosRequestHeaders
-            headers.Authorization = `${nextTokenType} ${newToken}`
-            requestConfig.headers = headers
-          }
+          if (!newToken) throw new Error(t('request.loginExpiredShort'))
+          const headers = (requestConfig.headers || {}) as AxiosRequestHeaders
+          headers.Authorization = `${userStore.getTokenType() || 'Bearer'} ${newToken}`
+          requestConfig.headers = headers
         }
       }
     }
@@ -181,7 +194,6 @@ service.interceptors.request.use(
     return requestConfig
   },
   (error) => {
-    console.error('请求错误:', error)
     return Promise.reject(error)
   }
 )
@@ -189,9 +201,17 @@ service.interceptors.request.use(
 // 响应拦截器
 service.interceptors.response.use(
   async (response: AxiosResponse<ApiResponse<unknown>>) => {
+    if ((response.config as InternalRequestConfig)._sessionVersion !== useUserStore().sessionVersion) {
+      throw new Error(t('request.loginExpiredShort'))
+    }
     if (response.config.responseType === 'blob' && response.data instanceof Blob) {
-      if (!String(response.headers['content-type'] || '').includes('json')) return response
-      response.data = JSON.parse(await response.data.text()) as ApiResponse<unknown>
+      if (/^attachment\b/i.test(String(response.headers['content-disposition'] || '')) || !String(response.headers['content-type'] || '').includes('json')) return response
+      // Object storage can serve a JSON document without exposing Content-Disposition.
+      let payload: ApiResponse<unknown> | null
+      try { payload = JSON.parse(await response.data.text()) } catch { return response }
+      if (!payload || typeof payload !== 'object' || !(payload.success === false ||
+        (typeof payload.code === 'number' && payload.code !== 0 && payload.code !== 200 && typeof payload.message === 'string'))) return response
+      response.data = payload
     }
     response.data = normalizeApiResponse(response.data) as ApiResponse<unknown>
     const { data } = response
@@ -238,7 +258,9 @@ service.interceptors.response.use(
     return Promise.reject(new Error(normalizedMessage))
   },
   (error) => {
-    console.error('响应错误:', error)
+    if (error.config && error.config._sessionVersion !== useUserStore().sessionVersion) {
+      return Promise.reject(new Error(t('request.loginExpiredShort')))
+    }
 
     let message = t('request.networkError')
 
@@ -256,8 +278,8 @@ service.interceptors.response.use(
             config.headers = headers
             return service.request(config)
           }
-          triggerLogout(t('request.loginExpired'))
-          return Promise.reject(error)
+          if (config._sessionVersion === useUserStore().sessionVersion) triggerLogout(t('request.loginExpired'))
+          throw new Error(t('request.loginExpiredShort'))
         })
       }
       switch (status) {
@@ -266,9 +288,7 @@ service.interceptors.response.use(
           break
         case 401:
           message = t('request.unauthorized')
-          const userStore = useUserStore()
-          userStore.logout()
-          router.push('/')
+          if (!config?._skipAuthRefresh) triggerLogout()
           break
         case 403:
           message = t('request.forbidden')
@@ -293,7 +313,8 @@ service.interceptors.response.use(
       }
       const responseData = error.response?.data as ApiResponseLike<Record<string, unknown>> | undefined
       const normalized = responseData ? normalizeApiResponse(responseData) : undefined
-      if (isRefreshInvalidCode(normalized?.code)) {
+      if (typeof normalized?.message === 'string' && normalized.message.trim()) message = normalized.message
+      if (!config?._skipAuthRefresh && config?._sessionVersion === useUserStore().sessionVersion && isRefreshInvalidCode(normalized?.code)) {
         triggerLogout(t('request.loginExpired'))
       }
     } else if (error.request) {
@@ -302,14 +323,11 @@ service.interceptors.response.use(
       message = error.message || t('request.requestFailed')
     }
 
-    if (error && typeof error === 'object') {
-      ;(error as Error).message = message
-    }
     const skipErrorMessage = Boolean((error?.config as RequestConfig | undefined)?.skipErrorMessage)
     if (!skipErrorMessage) {
       ElMessage.error(message)
     }
-    return Promise.reject(error)
+    return Promise.reject(new Error(message))
   }
 )
 
@@ -326,8 +344,12 @@ export const request = {
   async stream<T>(url: string, data: Record<string, unknown>, onEvent: (event: T) => void, signal?: AbortSignal): Promise<void> {
     const userStore = useUserStore()
     if (isMockEnabled()) throw new Error('该流式请求尚未配置演示数据')
+    const version = userStore.sessionVersion
     const expires = userStore.getTokenExpires()
-    if (expires && expires - Date.now() <= refreshThresholdMs && userStore.getRefreshToken()) await ensureFreshToken()
+    if (expires && expires - Date.now() <= refreshThresholdMs && !(await ensureFreshToken())) {
+      throw new Error(t('request.loginExpiredShort'))
+    }
+    if (version !== userStore.sessionVersion || userStore.sameIdentity?.() === false) throw new Error(t('request.loginExpiredShort'))
     const token = userStore.getToken()
     const controller = new AbortController()
     let idle: ReturnType<typeof setTimeout> | undefined
@@ -349,10 +371,14 @@ export const request = {
       })
       if (!response.ok || !response.headers.get('Content-Type')?.includes('text/event-stream') || !response.body) {
         const payload = await response.json().catch(() => undefined) as { message?: string; code?: number } | undefined
-        if (response.status === 401 || isAuthInvalidCode(payload?.code)) triggerLogout(t('request.loginExpired'))
+        if (userStore.sessionVersion === version && (response.status === 401 || isAuthInvalidCode(payload?.code))) triggerLogout(t('request.loginExpired'))
         throw new Error(payload?.message || (response.status === 403 ? t('request.forbidden') : '无法建立流式连接'))
       }
-      await readEventStream<T>(response.body, event => { resetDeadline(); onEvent(event) })
+      await readEventStream<T>(response.body, event => {
+        if (version !== userStore.sessionVersion || userStore.sameIdentity?.() === false) throw new Error(t('request.loginExpiredShort'))
+        resetDeadline()
+        onEvent(event)
+      })
     } catch (error) {
       if (stalled) throw new Error('超过45秒未收到执行进度，连接已中断，请查看本轮状态后重试')
       throw error

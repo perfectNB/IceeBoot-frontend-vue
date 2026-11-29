@@ -4,10 +4,10 @@ import { isMockEnabled } from '@/config/mock'
 import { MockPermissionService } from '@/mock/services/permission'
 
 // 获取权限列表
-export const getPermissions = async (params: PageParams): Promise<PageResult<Permission>> => {
+export const getPermissionPage = async (params: PageParams): Promise<PageResult<Permission>> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockPermissionService.getPermissions(params)
+    return await MockPermissionService.getPermissionPage(params)
   } else {
     // 调用真实API
     return await request.get<PageResult<Permission>>('/api/v1/permissions/page', params)
@@ -27,25 +27,25 @@ export const getAllPermissions = async (): Promise<Permission[]> => {
 }
 
 // 创建权限
-export const createPermission = async (data: Partial<Permission>): Promise<Permission> => {
+export const createPermission = async (data: Partial<Permission>): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockPermissionService.createPermission(data)
+    await MockPermissionService.createPermission(data)
   } else {
     // 调用真实API
-    return await request.post<Permission>('/api/v1/permissions', data)
+    await request.post<void>('/api/v1/permissions', data)
   }
 }
 
 // 更新权限
-export const updatePermission = async (id: string | number, data: Partial<Permission>): Promise<Permission> => {
+export const updatePermission = async (id: string | number, data: Partial<Permission>): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockPermissionService.updatePermission(Number(id), data)
+    await MockPermissionService.updatePermission(Number(id), data)
   } else {
     // 调用真实API - 后端PUT请求需要在请求体中包含ID
     const requestData = { ...data, id }
-    return await request.put<Permission>('/api/v1/permissions', requestData)
+    await request.put<void>('/api/v1/permissions', requestData)
   }
 }
 
@@ -91,3 +91,6 @@ export const getPermissionById = async (id: string | number): Promise<Permission
     return await request.get<Permission>(`/api/v1/permissions/${id}`)
   }
 }
+
+/** @deprecated 请使用 getPermissionPage。 */
+export const getPermissions = getPermissionPage

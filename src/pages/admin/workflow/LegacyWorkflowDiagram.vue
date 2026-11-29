@@ -72,10 +72,10 @@
 </template>
 
 <script setup lang="ts">
-import { normalizeDiagramImage } from '@/utils/workflowDiagram'
+import { normalizeDiagramImage } from '@/utils/workflow-diagram'
 import { useRoute } from 'vue-router'
 import { hasPermission } from '@/utils/permission'
-import WorkflowRunPicker from './WorkflowRunPicker.vue'
+import WorkflowRunPicker from './components/WorkflowRunPicker.vue'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -84,7 +84,7 @@ import {
   getWorkflowDefinitionDiagram,
   getWorkflowDefinitionNodes,
   getWorkflowDefinitions,
-  workflowInstanceDiagram,
+  getWorkflowInstanceDiagram,
   getWorkflowProcessNodes,
   type WorkflowDefinition,
   type WorkflowNode
@@ -188,7 +188,7 @@ const loadDiagram = async () => {
   try {
     const readNodes = hasPermission(definition ? 'workflow:definition:nodes:api' : 'workflow:process:nodes:api')
     const [image, nodes] = await Promise.all([
-      definition ? getWorkflowDefinitionDiagram(id) : workflowInstanceDiagram(id),
+      definition ? getWorkflowDefinitionDiagram(id) : getWorkflowInstanceDiagram(id),
       readNodes ? (definition ? getWorkflowDefinitionNodes(id) : getWorkflowProcessNodes(id)) : []
     ])
     if (request !== diagramRequest) return

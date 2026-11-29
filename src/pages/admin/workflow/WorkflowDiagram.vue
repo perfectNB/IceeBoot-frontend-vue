@@ -3,14 +3,14 @@
   <div v-else-if="hasPermission('workflow:approval:published:api')" class="admin-page">
     <ApprovalCatalog diagram />
   </div>
-  <el-empty v-else description="没有发起审批的访问权限" />
+  <el-empty v-else :description="$t('workbench.approval.youDoNotHavePermissionToSubmit')" />
 </template>
 <script setup lang="ts">
 import './approval.css'
 import { computed, defineAsyncComponent } from 'vue'
 import { useRoute } from 'vue-router'
 import { hasPermission } from '@/utils/permission'
-import ApprovalCatalog from './ApprovalCatalog.vue'
+import ApprovalCatalog from './components/ApprovalCatalog.vue'
 const route = useRoute()
 const legacy = computed(
   () =>

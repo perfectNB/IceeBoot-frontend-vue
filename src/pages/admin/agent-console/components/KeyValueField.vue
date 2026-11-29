@@ -87,13 +87,14 @@ defineExpose({ validate: () => !errors.value.some(Boolean) })
         />
       </div>
       <div class="kv-value">
-        <label :for="`${fieldId}-value-${row.id}`">{{ valueLabel }}<span v-if="secret && row.value === '********'" class="kv-saved">已保存</span></label>
+        <label :for="`${fieldId}-value-${row.id}`">{{ valueLabel }}<span v-if="secret && row.value === '********'" class="kv-saved">{{ $t('workbench.saved') }}</span></label>
         <el-input
           :id="`${fieldId}-value-${row.id}`"
           v-model="row.value"
           :aria-label="`${label}${valueLabel} ${index + 1}`"
           :type="multiline ? 'textarea' : secret ? 'password' : 'text'"
-          :rows="multiline ? 6 : undefined"
+          :autosize="multiline ? { minRows: 4, maxRows: 12 } : false"
+          :resize="multiline ? 'vertical' : undefined"
           :show-password="secret && !multiline"
           :placeholder="valuePlaceholder"
           autocomplete="off"
@@ -104,9 +105,9 @@ defineExpose({ validate: () => !errors.value.some(Boolean) })
       <el-button class="kv-remove" text :icon="Delete" :aria-label="`删除${label} ${index + 1}`" @click="remove(index)">{{ multiline ? '移除资源' : '移除' }}</el-button>
       <p v-if="errors[index]" role="alert" class="kv-error">{{ errors[index] }}</p>
     </div>
-    <div class="kv-bottom"><el-button :icon="Plus" plain :disabled="maxEntries !== undefined && rows.length >= maxEntries" @click="append">添加{{ label }}</el-button><span v-if="rows.length">{{ rows.length }} 项<span v-if="maxEntries"> / 最多 {{ maxEntries }} 项</span></span></div>
+    <div class="kv-bottom"><el-button :icon="Plus" plain :disabled="maxEntries !== undefined && rows.length >= maxEntries" @click="append">{{ $t('workbench.add') }}{{ label }}</el-button><span v-if="rows.length">{{ rows.length }} {{ $t('workbench.agentEditor.items') }}<span v-if="maxEntries"> {{ $t('workbench.fields.maximum') }} {{ maxEntries }} {{ $t('workbench.agentEditor.items') }}</span></span></div>
     <p v-if="hint" class="kv-help">{{ hint }}</p>
-    <p v-if="secret" class="kv-help">已保存的值仅显示 ********。保留占位符表示不修改，移除整行表示删除；更改名称时请重新填写内容。</p>
+    <p v-if="secret" class="kv-help">{{ $t('workbench.fields.savedValuesAppearAsKeepThePlaceholder') }}</p>
   </div>
 </template>
 <style scoped>

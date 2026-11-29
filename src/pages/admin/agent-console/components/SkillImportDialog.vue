@@ -117,86 +117,86 @@ async function commit() {
 function close() { if (!loading.value && !saving.value) emit('close') }
 </script>
 <template>
-  <el-dialog :model-value="true" title="导入技能" :width="drafts.length ? 'min(1000px, calc(100vw - 32px))' : 'min(760px, calc(100vw - 32px))'"
+  <el-dialog :model-value="true" :title="$t('workbench.importSkills')" :width="drafts.length ? 'min(1000px, calc(100vw - 32px))' : 'min(760px, calc(100vw - 32px))'"
     class="skill-import-dialog" align-center :close-on-click-modal="false"
     :close-on-press-escape="!loading && !saving" :show-close="!loading && !saving" @close="close">
     <template #header="{ titleId }">
       <div class="import-heading">
         <span class="import-heading-icon" aria-hidden="true"><el-icon><Files /></el-icon></span>
-        <div><h2 :id="titleId">导入技能</h2><p>将现成的 Skill 加入你的技能库。</p></div>
+        <div><h2 :id="titleId">{{ $t('workbench.importSkills') }}</h2><p>{{ $t('workbench.skillImport.addAnExistingSkillToYourLibrary') }}</p></div>
       </div>
     </template>
 
-    <div class="import-steps" aria-label="导入进度">
-      <span :class="{ current: !drafts.length, complete: drafts.length }" :aria-current="!drafts.length ? 'step' : undefined"><i><el-icon v-if="drafts.length"><Check /></el-icon><template v-else>1</template></i>选择来源</span>
+    <div class="import-steps" :aria-label="$t('workbench.skillImport.importProgress')">
+      <span :class="{ current: !drafts.length, complete: drafts.length }" :aria-current="!drafts.length ? 'step' : undefined"><i><el-icon v-if="drafts.length"><Check /></el-icon><template v-else>1</template></i>{{ $t('workbench.skillImport.selectSource') }}</span>
       <span class="step-line" aria-hidden="true"></span>
-      <span :class="{ current: drafts.length }" :aria-current="drafts.length ? 'step' : undefined"><i>2</i>预览并导入</span>
+      <span :class="{ current: drafts.length }" :aria-current="drafts.length ? 'step' : undefined"><i>2</i>{{ $t('workbench.skillImport.previewAndImport') }}</span>
     </div>
 
     <template v-if="!drafts.length">
-      <div class="source-options" role="group" aria-label="导入来源">
+      <div class="source-options" role="group" :aria-label="$t('workbench.skillImport.importSource')">
         <button v-if="hasPermission('ai:skill:import:archive:api')" type="button" class="source-option"
           :class="{ 'is-active': mode === 'archive' }" :aria-pressed="mode === 'archive'" :disabled="loading || saving" @click="changeMode('archive')">
-          <el-icon aria-hidden="true"><Files /></el-icon><span><strong>上传压缩包</strong><small>从本地文件导入</small></span><el-icon v-if="mode === 'archive'" class="source-check" aria-hidden="true"><CircleCheck /></el-icon>
+          <el-icon aria-hidden="true"><Files /></el-icon><span><strong>{{ $t('workbench.uploadArchive') }}</strong><small>{{ $t('workbench.skillImport.importALocalFile') }}</small></span><el-icon v-if="mode === 'archive'" class="source-check" aria-hidden="true"><CircleCheck /></el-icon>
         </button>
         <button v-if="hasPermission('ai:skill:import:github:api')" type="button" class="source-option"
           :class="{ 'is-active': mode === 'github' }" :aria-pressed="mode === 'github'" :disabled="loading || saving" @click="changeMode('github')">
-          <el-icon aria-hidden="true"><Connection /></el-icon><span><strong>GitHub 仓库</strong><small>从公开仓库导入</small></span><el-icon v-if="mode === 'github'" class="source-check" aria-hidden="true"><CircleCheck /></el-icon>
+          <el-icon aria-hidden="true"><Connection /></el-icon><span><strong>{{ $t('workbench.skillImport.githubRepository') }}</strong><small>{{ $t('workbench.skillImport.importFromAPublicRepository') }}</small></span><el-icon v-if="mode === 'github'" class="source-check" aria-hidden="true"><CircleCheck /></el-icon>
         </button>
       </div>
 
-      <section v-if="mode === 'archive'" class="archive-source" aria-label="上传压缩包">
-        <input ref="filePicker" class="file-input-hidden" type="file" accept=".zip,.tar.gz,.tgz" aria-label="选择技能压缩包" tabindex="-1" :disabled="loading || saving" @change="choose" />
+      <section v-if="mode === 'archive'" class="archive-source" :aria-label="$t('workbench.uploadArchive')">
+        <input ref="filePicker" class="file-input-hidden" type="file" accept=".zip,.tar.gz,.tgz" :aria-label="$t('workbench.skillImport.selectSkillArchive')" tabindex="-1" :disabled="loading || saving" @change="choose" />
         <button v-if="!file" type="button" class="archive-dropzone" :class="{ 'is-dragging': dragging, 'is-loading': loading }"
           :disabled="loading || saving" @click="filePicker?.click()" @dragover.prevent="dragging = true" @dragleave.prevent="dragging = false" @drop.prevent="dropFile">
           <span class="upload-symbol" aria-hidden="true"><el-icon><UploadFilled /></el-icon></span>
-          <strong>点击上传，或将压缩包拖到这里</strong>
-          <span>支持 ZIP、tar.gz、tgz · 不超过 20 MiB</span>
+          <strong>{{ $t('workbench.skillImport.clickToUploadOrDropAnArchive') }}</strong>
+          <span>{{ $t('workbench.skillImport.zipTarGzOrTgzUpTo') }}</span>
         </button>
         <div v-else class="selected-archive" @dragover.prevent @drop.prevent="dropFile">
           <span class="archive-file-icon" aria-hidden="true"><el-icon><Files /></el-icon></span>
-          <div class="archive-file-details"><strong :title="file.name">{{ file.name }}</strong><span>{{ fileSize(file.size) }}<i></i>已就绪，等待预览</span></div>
-          <el-button text :disabled="loading || saving" @click="filePicker?.click()">更换文件</el-button>
-          <el-button text :icon="Close" aria-label="移除所选文件" :disabled="loading || saving" @click="removeFile" />
+          <div class="archive-file-details"><strong :title="file.name">{{ file.name }}</strong><span>{{ fileSize(file.size) }}<i></i>{{ $t('workbench.skillImport.readyForPreview') }}</span></div>
+          <el-button text :disabled="loading || saving" @click="filePicker?.click()">{{ $t('workbench.skillImport.replaceFile') }}</el-button>
+          <el-button text :icon="Close" :aria-label="$t('workbench.skillImport.removeSelectedFile')" :disabled="loading || saving" @click="removeFile" />
         </div>
-        <div class="source-tip"><el-icon aria-hidden="true"><Document /></el-icon><p>每个技能目录需包含 <code>SKILL.md</code>，一个压缩包可导入多个技能。</p></div>
+        <div class="source-tip"><el-icon aria-hidden="true"><Document /></el-icon><p>{{ $t('workbench.skillImport.eachSkillDirectoryMustContain') }} <code>SKILL.md</code>{{ $t('workbench.skillImport.anArchiveCanIncludeMultipleSkills') }}</p></div>
       </section>
 
-      <section v-else class="github-source" aria-label="GitHub 导入">
+      <section v-else class="github-source" :aria-label="$t('workbench.skillImport.githubImport')">
         <el-form label-position="top" @submit.prevent="preview">
-          <el-form-item label="仓库地址" class="repository-field"><el-input v-model="url" :prefix-icon="Connection" :disabled="loading || saving" placeholder="https://github.com/owner/repository" maxlength="1000" clearable /><p class="field-caption">支持公开仓库地址，也可直接粘贴 tree 目录链接。</p></el-form-item>
+          <el-form-item :label="$t('workbench.skillImport.repositoryURL')" class="repository-field"><el-input v-model="url" :prefix-icon="Connection" :disabled="loading || saving" placeholder="https://github.com/owner/repository" maxlength="1000" clearable /><p class="field-caption">{{ $t('workbench.skillImport.pasteAPublicRepositoryURLOrA') }}</p></el-form-item>
           <div class="github-options">
-            <el-form-item><template #label>分支 / Tag / 提交 <span class="optional">可选</span></template><el-input v-model="branch" :disabled="loading || saving" placeholder="默认分支" maxlength="200" /></el-form-item>
-            <el-form-item><template #label>子目录 <span class="optional">可选</span></template><el-input v-model="directory" :disabled="loading || saving" placeholder="例如 skills/pdf" maxlength="500" /></el-form-item>
+            <el-form-item><template #label>{{ $t('workbench.skillImport.branchTagCommit') }} <span class="optional">{{ $t('workbench.optional') }}</span></template><el-input v-model="branch" :disabled="loading || saving" :placeholder="$t('workbench.skillImport.defaultBranch')" maxlength="200" /></el-form-item>
+            <el-form-item><template #label>{{ $t('workbench.skillImport.subdirectory') }} <span class="optional">{{ $t('workbench.optional') }}</span></template><el-input v-model="directory" :disabled="loading || saving" :placeholder="$t('workbench.skillImport.forExampleSkillsPdf')" maxlength="500" /></el-form-item>
           </div>
-          <p class="source-footnote">分支名含 / 时，请分别填写完整分支和子目录。</p>
+          <p class="source-footnote">{{ $t('workbench.skillImport.forBranchesContainingEnterTheFullBranch') }}</p>
         </el-form>
       </section>
-      <p class="format-note">支持技能说明、脚本和参考文档等 UTF-8 文本，暂不支持二进制附件。每个技能最多 500 个配套资源，UTF-8 内容总量不超过 20MB。</p>
+      <p class="format-note">{{ $t('workbench.skillImport.skillInstructionsScriptsAndReferencesMustBe') }}</p>
       <p v-if="loading" class="parsing-status" role="status">{{ mode === 'github' ? '正在读取仓库并解析技能，请稍候…' : '正在解析压缩包，请稍候…' }}</p>
     </template>
 
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon class="import-notice" />
     <el-alert v-for="warning in warnings" :key="warning" :title="warning" type="warning" :closable="false" class="import-notice" />
 
-    <section v-if="drafts.length" aria-label="技能导入预览" class="preview-panel">
-      <div class="source-summary"><span><el-icon aria-hidden="true"><component :is="mode === 'archive' ? Files : Connection" /></el-icon><strong>{{ mode === 'archive' ? file?.name : url }}</strong></span><el-button text :disabled="saving" @click="resetPreview">重新选择</el-button></div>
-      <header class="preview-heading"><div><h3>选择要导入的技能 <span>{{ drafts.length }}</span></h3><p>可以修改名称和编码，重复编码需修改后再导入。</p></div><el-button text :disabled="saving" @click="toggleSelection">{{ selected.length === drafts.length ? '取消全选' : '全选' }}</el-button></header>
+    <section v-if="drafts.length" :aria-label="$t('workbench.skillImport.skillImportPreview')" class="preview-panel">
+      <div class="source-summary"><span><el-icon aria-hidden="true"><component :is="mode === 'archive' ? Files : Connection" /></el-icon><strong>{{ mode === 'archive' ? file?.name : url }}</strong></span><el-button text :disabled="saving" @click="resetPreview">{{ $t('workbench.skillImport.chooseAgain') }}</el-button></div>
+      <header class="preview-heading"><div><h3>{{ $t('workbench.skillImport.selectSkillsToImport') }} <span>{{ drafts.length }}</span></h3><p>{{ $t('workbench.skillImport.youCanEditNamesAndCodesResolve') }}</p></div><el-button text :disabled="saving" @click="toggleSelection">{{ selected.length === drafts.length ? '取消全选' : '全选' }}</el-button></header>
       <el-table :data="drafts" row-key="sourcePath" max-height="340" class="skills-preview-table">
-        <el-table-column type="expand" width="36"><template #default="{ row }"><div class="skill-detail"><p>来源目录：{{ row.sourcePath }}</p><p>{{ row.description || '没有说明' }}</p><p>资源 {{ Object.keys(row.resources).length }} 个：{{ Object.keys(row.resources).join('、') || '无' }}</p><pre>{{ row.content }}</pre></div></template></el-table-column>
-        <el-table-column label="选择" width="56"><template #default="{ row }"><el-checkbox v-model="row.selected" :disabled="saving" :aria-label="`选择 ${row.name}`" /></template></el-table-column>
-        <el-table-column label="名称" min-width="190"><template #default="{ row }"><el-input v-model="row.name" :disabled="saving" maxlength="120" :aria-label="`技能名称 ${row.sourcePath}`" /><small class="skill-path">{{ row.sourcePath }}</small></template></el-table-column>
-        <el-table-column label="唯一编码" min-width="210"><template #default="{ row }"><el-input v-model="row.code" :disabled="saving" maxlength="64" :aria-label="`技能编码 ${row.sourcePath}`" /><small v-if="row.selected && codeError(row)" class="code-error">{{ codeError(row) }}</small></template></el-table-column>
-        <el-table-column label="资源" width="70"><template #default="{ row }"><span class="resource-count">{{ Object.keys(row.resources).length }} 项</span></template></el-table-column>
-        <el-table-column label="启用" width="70"><template #default="{ row }"><el-switch v-model="row.enabled" :disabled="saving" :aria-label="`启用 ${row.name}`" /></template></el-table-column>
+        <el-table-column type="expand" width="36"><template #default="{ row }"><div class="skill-detail"><p>{{ $t('workbench.skillImport.sourceDirectory') }}{{ row.sourcePath }}</p><p>{{ row.description || '没有说明' }}</p><p>{{ $t('workbench.resources') }} {{ Object.keys(row.resources).length }} {{ $t('workbench.skillImport.items') }}{{ Object.keys(row.resources).join('、') || '无' }}</p><pre>{{ row.content }}</pre></div></template></el-table-column>
+        <el-table-column :label="$t('workbench.skillImport.select')" width="56"><template #default="{ row }"><el-checkbox v-model="row.selected" :disabled="saving" :aria-label="`选择 ${row.name}`" /></template></el-table-column>
+        <el-table-column :label="$t('workbench.name')" min-width="190"><template #default="{ row }"><el-input v-model="row.name" :disabled="saving" maxlength="120" :aria-label="`技能名称 ${row.sourcePath}`" /><small class="skill-path">{{ row.sourcePath }}</small></template></el-table-column>
+        <el-table-column :label="$t('workbench.uniqueCode')" min-width="210"><template #default="{ row }"><el-input v-model="row.code" :disabled="saving" maxlength="64" :aria-label="`技能编码 ${row.sourcePath}`" /><small v-if="row.selected && codeError(row)" class="code-error">{{ codeError(row) }}</small></template></el-table-column>
+        <el-table-column :label="$t('workbench.resources')" width="70"><template #default="{ row }"><span class="resource-count">{{ Object.keys(row.resources).length }} {{ $t('workbench.agentEditor.items') }}</span></template></el-table-column>
+        <el-table-column :label="$t('workbench.enable')" width="70"><template #default="{ row }"><el-switch v-model="row.enabled" :disabled="saving" :aria-label="`启用 ${row.name}`" /></template></el-table-column>
       </el-table>
     </section>
 
     <template #footer>
       <div class="import-footer"><span class="footer-note"><el-icon aria-hidden="true"><CircleCheck /></el-icon>{{ drafts.length ? `已选择 ${selected.length} 个技能，已有技能不会被覆盖` : '预览确认后才会导入' }}</span><div class="footer-actions">
-        <el-button :disabled="loading || saving" @click="close">取消</el-button>
-        <el-button v-if="!drafts.length" type="primary" :loading="loading" :disabled="saving || (mode === 'archive' ? !file : !url.trim())" @click="preview">预览技能<el-icon v-if="!loading" class="action-arrow"><ArrowRight /></el-icon></el-button>
-        <el-button v-else-if="hasPermission('ai:skill:import:commit:api')" type="primary" :loading="saving" :disabled="!valid || loading" @click="commit">确认导入 {{ selected.length ? `(${selected.length})` : '' }}</el-button>
+        <el-button :disabled="loading || saving" @click="close">{{ $t('common.cancel') }}</el-button>
+        <el-button v-if="!drafts.length" type="primary" :loading="loading" :disabled="saving || (mode === 'archive' ? !file : !url.trim())" @click="preview">{{ $t('workbench.skillImport.previewSkills') }}<el-icon v-if="!loading" class="action-arrow"><ArrowRight /></el-icon></el-button>
+        <el-button v-else-if="hasPermission('ai:skill:import:commit:api')" type="primary" :loading="saving" :disabled="!valid || loading" @click="commit">{{ $t('workbench.skillImport.confirmImport') }} {{ selected.length ? `(${selected.length})` : '' }}</el-button>
       </div></div>
     </template>
   </el-dialog>

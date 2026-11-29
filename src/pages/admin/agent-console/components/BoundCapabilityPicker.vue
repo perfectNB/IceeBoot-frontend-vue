@@ -16,7 +16,7 @@ const selected = computed(() => props.options.filter((option) => props.modelValu
       </el-select>
     </el-form-item>
     <p class="picker-help">{{ hint }}</p>
-    <div v-if="!options.length" class="picker-empty"><el-icon><Connection /></el-icon><strong>暂无可用{{ title }}</strong><p>{{ emptyText }}</p></div>
+    <div v-if="!options.length" class="picker-empty"><el-icon><Connection /></el-icon><strong>{{ $t('workbench.bindings.noneAvailable') }}{{ title }}</strong><p>{{ emptyText }}</p></div>
     <div v-else-if="selected.length" class="binding-preview-list">
       <div v-for="option in selected" :key="option.id" class="binding-preview">
         <span class="binding-preview-icon"><el-icon><Connection /></el-icon></span>
@@ -24,7 +24,7 @@ const selected = computed(() => props.options.filter((option) => props.modelValu
         <el-tag size="small" type="info">{{ option.kind === 'TOOL' ? (option.tool?.kind === 'SCRIPT' ? '沙箱脚本' : 'HTTP 工具') : '已挂载' }}</el-tag>
       </div>
     </div>
-    <div v-else class="picker-empty"><strong>还未挂载{{ title }}</strong><p>这是可选配置，可根据智能体职责按需添加。</p></div>
+    <div v-else class="picker-empty"><strong>{{ $t('workbench.bindings.nothingAttachedYet') }}{{ title }}</strong><p>{{ $t('workbench.bindings.addThisOptionalConfigurationWhenTheAgent') }}</p></div>
   </div>
 </template>
 <style scoped>

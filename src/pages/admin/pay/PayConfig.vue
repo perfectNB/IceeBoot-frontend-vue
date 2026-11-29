@@ -220,6 +220,7 @@
 </template>
 
 <script setup lang="ts">
+import { useLatestLoad } from '@/composables/useLatestLoad'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, reactive, onMounted, computed } from 'vue'
 import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
@@ -237,7 +238,7 @@ import QrcodeVue from 'qrcode.vue'
 import { createPaymentOrder, paymentChannels, updatePaymentConfigStatus, type PaymentChannel } from '@/api/pay'
 import type { PaymentConfigVO, PaymentConfigQueryParams } from '@/api/pay'
 import {
-  getPaymentConfigs,
+  getPaymentConfigPage,
   createPaymentConfig,
   updatePaymentConfig,
   deletePaymentConfig,
@@ -263,7 +264,6 @@ interface ConfigForm {
 }
 
 // 响应式数据
-const loading = ref(false)
 const submitting = ref(false)
 const dialogVisible = ref(false)
 const isEdit = ref(false)
@@ -337,9 +337,8 @@ const handleAmountChange = (value: string) => {
 }
 
 // 加载配置数据
-const loadConfigs = async () => {
-  loading.value = true
-  try {
+const { loading, load: loadConfigs } = useLatestLoad(
+  () => {
     const params: PaymentConfigQueryParams = {
       pageNum: pagination.current,
       pageSize: pagination.size
@@ -352,19 +351,17 @@ const loadConfigs = async () => {
     }
 
     if (searchForm.status) params.status = searchForm.status
-    const result = await getPaymentConfigs(params)
+    return getPaymentConfigPage(params)
+  },
+  result => {
     tableData.value = result.records
     pagination.total = result.total
     pagination.pages = result.pages
     pagination.current = result.current
     pagination.size = result.size
-  } catch (error) {
-    console.error('加载配置数据失败:', error)
-    ElMessage.error(t('payConfig.loadFailed'))
-  } finally {
-    loading.value = false
-  }
-}
+  },
+  () => ElMessage.error(t('payConfig.loadFailed')),
+)
 
 // 搜索
 const handleSearch = () => {

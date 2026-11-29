@@ -13,7 +13,7 @@ export const mockStudents: Student[] = [
     sex: '男',
     hobby: 'pc',
     createTime: '2025-08-01 10:00:00',
-    updateTime: '2028-08-01 10:00:00'
+    updateTime: '2025-08-01 10:00:00'
   },
   {
     id: 2,
@@ -22,7 +22,7 @@ export const mockStudents: Student[] = [
     sex: '男',
     hobby: 'mmc',
     createTime: '2025-08-02 10:00:00',
-    updateTime: '2028-08-02 10:00:00'
+    updateTime: '2025-08-02 10:00:00'
   },
   {
     id: 3,
@@ -31,16 +31,16 @@ export const mockStudents: Student[] = [
     sex: '男',
     hobby: 'mmk',
     createTime: '2025-08-03 10:00:00',
-    updateTime: '2028-08-03 10:00:00'
+    updateTime: '2025-08-03 10:00:00'
   },
   {
     id: 4,
     name: '萧炎',
     age: 18,
     sex: '男',
-    hobby: '踩点救人',
+    hobby: '游泳',
     createTime: '2025-08-04 10:00:00',
-    updateTime: '2028-08-04 10:00:00'
+    updateTime: '2025-08-04 10:00:00'
   },
   {
     id: 5,
@@ -49,7 +49,7 @@ export const mockStudents: Student[] = [
     sex: '男',
     hobby: '忘记了',
     createTime: '2025-08-05 10:00:00',
-    updateTime: '2028-08-05 10:00:00'
+    updateTime: '2025-08-05 10:00:00'
   },
   {
     id: 6,
@@ -58,34 +58,34 @@ export const mockStudents: Student[] = [
     sex: '男',
     hobby: '文盲',
     createTime: '2025-08-06 10:00:00',
-    updateTime: '2028-08-06 10:00:00'
+    updateTime: '2025-08-06 10:00:00'
   },
   {
     id: 7,
     name: '石昊',
     age: 29,
     sex: '男',
-    hobby: '装大逼',
+    hobby: '画画',
     createTime: '2025-08-07 10:00:00',
-    updateTime: '2028-08-07 10:00:00'
+    updateTime: '2025-08-07 10:00:00'
   },
   {
     id: 8,
     name: '叶凡',
     age: 28,
     sex: '男',
-    hobby: '装逼',
+    hobby: '跑步',
     createTime: '2025-08-08 10:00:00',
-    updateTime: '2028-08-08 10:00:00'
+    updateTime: '2025-08-08 10:00:00'
   },
   {
     id: 9,
     name: '伊藤诚',
     age: 16,
     sex: '男',
-    hobby: '分家',
+    hobby: '篮球',
     createTime: '2025-08-09 10:00:00',
-    updateTime: '2028-08-09 10:00:00'
+    updateTime: '2025-08-09 10:00:00'
   },
   {
     id: 10,
@@ -94,16 +94,16 @@ export const mockStudents: Student[] = [
     sex: '男',
     hobby: '针线活',
     createTime: '2025-08-10 10:00:00',
-    updateTime: '2028-08-10 10:00:00'
+    updateTime: '2025-08-10 10:00:00'
   },
   {
     id: 11,
     name: '唐三',
-    age: 10000,
+    age: 19,
     sex: '男',
-    hobby: '取死之道',
+    hobby: '看书',
     createTime: '2025-08-10 10:00:00',
-    updateTime: '2028-08-10 10:00:00'
+    updateTime: '2025-08-10 10:00:00'
   }
 ]
 

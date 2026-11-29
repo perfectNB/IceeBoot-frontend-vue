@@ -1,3 +1,5 @@
+import type { PageResult } from '@/types'
+export type { PageResult } from '@/types'
 /**
  * 支付管理相关 API
  */
@@ -74,15 +76,7 @@ export interface PayRecordQueryParams {
 /**
  * 分页结果
  */
-export interface PageResult<T> {
-  records: T[]
-  total: number
-  current: number
-  size: number
-  pages: number
-  hasPrevious: boolean
-  hasNext: boolean
-}
+
 
 /**
  * 支付配置查询参数
@@ -105,10 +99,10 @@ export interface PaymentConfigQueryParams {
 /**
  * 分页查询支付配置列表
  */
-export const getPaymentConfigs = async (params?: PaymentConfigQueryParams): Promise<PageResult<PaymentConfigVO>> => {
+export const getPaymentConfigPage = async (params?: PaymentConfigQueryParams): Promise<PageResult<PaymentConfigVO>> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    const response = await MockPayService.getPaymentConfigsService(params || {})
+    const response = await MockPayService.getPaymentConfigPage(params || {})
     const apiResponse = normalizeApiResponse<PageResult<PaymentConfigVO>>(response)
     if (!apiResponse || !apiResponse.data) {
       throw new Error('获取支付配置列表响应数据格式错误')
@@ -187,10 +181,10 @@ export const updatePaymentConfigStatus = async (id: number | string, status: 'ac
 /**
  * 获取支付记录列表（分页）
  */
-export const getPayRecords = async (params: PayRecordQueryParams): Promise<PageResult<PayRecordVO>> => {
+export const getPayRecordPage = async (params: PayRecordQueryParams): Promise<PageResult<PayRecordVO>> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    const response = await MockPayService.getPayRecordsService(params)
+    const response = await MockPayService.getPayRecordPage(params)
     const apiResponse = normalizeApiResponse<PageResult<PayRecordVO>>(response)
     if (!apiResponse || !apiResponse.data) {
       throw new Error('获取支付记录列表响应数据格式错误')
@@ -254,3 +248,9 @@ export async function retryPaymentBusiness(id: number): Promise<boolean> {
   if (isMockEnabled()) return MockPayService.retryBusiness(id)
   return request.put(`/api/v1/pay/records/${id}/retry-business`, {})
 }
+
+/** @deprecated 请使用 getPayRecordPage。 */
+export const getPayRecords = getPayRecordPage
+
+/** @deprecated 请使用 getPaymentConfigPage。 */
+export const getPaymentConfigs = getPaymentConfigPage

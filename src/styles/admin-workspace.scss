@@ -1,6 +1,6 @@
 // Opt in on management pages. Canvas editors and full-screen dialogs own their inner layout.
-.admin-layout .content > .admin-page {
-  --admin-gap: clamp(16px, 2vw, 24px);
+.admin-layout .content .admin-page {
+  --admin-gap: clamp(18px, 2vw, 28px);
   --admin-radius: 14px;
   --admin-surface: var(--el-bg-color);
   --admin-line: var(--el-border-color-light);

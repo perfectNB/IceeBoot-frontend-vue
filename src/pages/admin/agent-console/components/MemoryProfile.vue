@@ -19,6 +19,10 @@ const can = (action: string) => hasPermission('ai:memory:' + (administered ? 'us
 const rows = computed(() => Object.entries(profile.value?.fields ?? {}).map(([name, type]) =>
   ({ name, type, forgotten: profile.value?.forgottenFields.includes(name), value: profile.value?.values[name] })))
 
+const visibleRows = computed(() => props.scope === 'AGENT_USER'
+  ? rows.value.filter(row => row.value != null || row.forgotten)
+  : rows.value)
+
 async function load() {
   const current = administered ? await memoryApi.userProfile(props.userId!) : await memoryApi.profile(props.scope, props.agent)
   if (!alive) return
@@ -73,29 +77,29 @@ onMounted(refresh)
 
 <template>
   <section v-loading="busy">
-    <div class="section-title"><div><h3>已保存的记忆 <span class="memory-count">{{ rows.filter(row => row.value != null && !row.forgotten).length }}</span></h3><p class="hint">查看智能体保留的信息，随时编辑或选择忘记。</p></div><el-button @click="refresh">刷新记忆</el-button></div>
-    <el-table :data="rows" empty-text="当前范围还没有配置画像字段" class="memory-profile-table">
-      <el-table-column prop="name" label="字段" min-width="140" />
-      <el-table-column label="当前值" min-width="160"><template #default="{ row }">{{ row.forgotten ? '已忘记' : (row.value ?? '未记录') }}</template></el-table-column>
-      <el-table-column label="操作" width="130"><template #default="{ row }">
-        <el-button v-if="can('edit')" link type="primary" @click="edit(row.name)">编辑</el-button>
-        <el-button v-if="!row.forgotten && can('forget')" link type="danger" @click="forget(row.name)">忘记</el-button>
+    <div class="section-title"><div><h3>{{ $t('workbench.memories.savedMemories') }} <span class="memory-count">{{ rows.filter(row => row.value != null && !row.forgotten).length }}</span></h3><p class="hint">{{ $t('workbench.memories.reviewTheInformationRetainedByTheAgent') }}</p></div><el-button @click="refresh">{{ $t('workbench.memories.refreshMemories') }}</el-button></div>
+    <el-table :data="visibleRows" :empty-text="scope === 'AGENT_USER' ? $t('agentMemory.noPersonalValues') : $t('workbench.memoryPolicy.noFieldsYet')" class="memory-profile-table">
+      <el-table-column prop="name" :label="$t('workbench.memories.field')" min-width="140" />
+      <el-table-column :label="$t('workbench.memories.currentValue')" min-width="160"><template #default="{ row }">{{ row.forgotten ? '已忘记' : (row.value ?? '未记录') }}</template></el-table-column>
+      <el-table-column :label="$t('common.action')" width="130"><template #default="{ row }">
+        <el-button v-if="can('edit')" link type="primary" @click="edit(row.name)">{{ $t('common.edit') }}</el-button>
+        <el-button v-if="!row.forgotten && can('forget')" link type="danger" @click="forget(row.name)">{{ $t('workbench.memories.forget') }}</el-button>
       </template></el-table-column>
     </el-table>
     <template v-if="can('review-read')">
-      <div class="review-heading"><h3>待确认记忆 <span class="memory-count">{{ candidates.length }}</span></h3><p class="hint">确认提取结果后，再将它加入长期记忆。</p></div>
-      <div v-if="!candidates.length" class="review-empty"><span class="review-empty-mark">✓</span><div><strong>暂无待确认内容</strong><p class="hint">新的记忆提议会显示在这里。</p></div></div>
+      <div class="review-heading"><h3>{{ $t('workbench.memories.pendingMemories') }} <span class="memory-count">{{ candidates.length }}</span></h3><p class="hint">{{ $t('workbench.memories.confirmASuggestionToAddItTo') }}</p></div>
+      <div v-if="!candidates.length" class="review-empty"><span class="review-empty-mark">✓</span><div><strong>{{ $t('workbench.memories.noSuggestionsAwaitingReview') }}</strong><p class="hint">{{ $t('workbench.memories.newMemorySuggestionsAppearHere') }}</p></div></div>
       <article v-for="item in candidates" :key="item.id" class="candidate">
-        <div v-for="(val, name) in item.values" :key="name"><strong>{{ name }}</strong> · {{ val }}<p class="hint">依据原文「{{ item.evidence[name] }}」</p></div>
+        <div v-for="(val, name) in item.values" :key="name"><strong>{{ name }}</strong> · {{ val }}<p class="hint">{{ $t('workbench.memories.sourceExcerpt') }}{{ item.evidence[name] }}」</p></div>
         <template v-if="can('review')">
-          <el-button size="small" type="primary" @click="review(item.id, true)">确认保存</el-button>
-          <el-button size="small" @click="review(item.id, false)">拒绝</el-button>
+          <el-button size="small" type="primary" @click="review(item.id, true)">{{ $t('workbench.memories.confirmAndSave') }}</el-button>
+          <el-button size="small" @click="review(item.id, false)">{{ $t('workbench.memories.reject') }}</el-button>
         </template>
       </article>
     </template>
-    <el-dialog v-model="editing" title="编辑记忆" width="min(460px, 92vw)" append-to-body>
+    <el-dialog v-model="editing" :title="$t('workbench.memories.editMemory')" width="min(460px, 92vw)" append-to-body>
       <el-form label-position="top"><el-form-item :label="field"><el-input v-model="value" maxlength="240" show-word-limit /></el-form-item></el-form>
-      <template #footer><el-button @click="editing = false">取消</el-button><el-button type="primary" :loading="busy" :disabled="!value.trim()" @click="save">保存</el-button></template>
+      <template #footer><el-button @click="editing = false">{{ $t('common.cancel') }}</el-button><el-button type="primary" :loading="busy" :disabled="!value.trim()" @click="save">{{ $t('common.save') }}</el-button></template>
     </el-dialog>
   </section>
 </template>

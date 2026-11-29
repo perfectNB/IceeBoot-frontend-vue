@@ -8,7 +8,7 @@ export interface User {
   phone?: string
   roles?: string[]
   roleList?: Role[] | string[]
-  roleIds?: Role[] | string[]
+  roleIds?: string[]
   permissions?: string[]
   menus?: MenuItem[]
   status?: 'active' | 'inactive'
@@ -44,7 +44,8 @@ export interface MenuItem {
   parentId?: string | number | null
   sort?: number
   type: 'menu' | 'button' | 'api' | 'link'
-  // hidden?: boolean
+  hidden?: boolean
+  keepAlive?: boolean
   requiresAuth?: boolean
   permissions?: string[]
   link?: string

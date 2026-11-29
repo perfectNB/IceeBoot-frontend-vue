@@ -14,6 +14,19 @@ function api() {
   return { memory: ctx.exports.memoryApi, calls }
 }
 
+test('agent lookup reads one agent and preserves large account IDs in detail requests', () => {
+  const { memory, calls } = api()
+  const query = { pageNum: 2, pageSize: 10, keyword: 'alice' }
+  memory.agentUsers(17, query)
+  memory.agentUsers(17, { pageNum: 1, pageSize: 20, userId: '9007199254740993' })
+  memory.agentProfile(17, '9007199254740993')
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    ['get', '/users/by-agent/17', query],
+    ['get', '/users/by-agent/17', { pageNum: 1, pageSize: 20, userId: '9007199254740993' }],
+    ['get', '/users/by-agent/17/9007199254740993', null],
+  ])
+})
+
 test('private and public memory changes use separate permissions and carry the displayed revision', () => {
   const { memory, calls } = api()
   memory.edit('AGENT_USER', 7, 'language', 'Java', 2)
@@ -48,8 +61,9 @@ test('the platform policy uses a separate endpoint from agent policy changes', (
 const vue = require('vue')
 function settings(permissions = () => true) {
   const source = fs.readFileSync(__dirname + '/../src/pages/admin/agent-console/components/AgentMemorySettings.vue', 'utf8')
-    .match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + '\nexport const state = {scope,tab,scopeId,scopes,openedScopes,sharingOpened,editors,sharing,savePending,isDirty,busy,tabs}'
+    .match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + '\nexport const state = {scope,tab,scopeId,scopes,openedScopes,editors,savePending,isDirty,busy,tabs}'
   const context = { exports: {}, defineProps: () => ({ agentId: 7 }), defineExpose() {}, require: name => {
+    if (name === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
     if (name === 'vue') return vue
     if (name === '@/utils/permission') return { hasPermission: permissions }
     if (name.endsWith('.vue')) return {}
@@ -62,7 +76,7 @@ function settings(permissions = () => true) {
 test('agent settings expose only agent-specific scopes, with the current agent fixed', async () => {
   const s = settings()
   assert.equal(s.scopeId.value, 7)
-  assert.deepEqual(Array.from(s.scopes, item => item.value), ['AGENT_USER', 'AGENT'])
+  assert.deepEqual(Array.from(s.scopes.value, item => item.value), ['AGENT_USER', 'AGENT'])
   s.scope.value = 'AGENT'; await vue.nextTick()
   assert.equal(s.scopeId.value, 7)
   assert.deepEqual([...s.openedScopes.value], ['AGENT_USER', 'AGENT'])
@@ -86,7 +100,7 @@ test('switching tabs keeps pending policies and saves all visited scopes before 
 test('invalid policy blocks publish and returns to the scope requiring correction', async () => {
   const s = settings()
   s.editors.AGENT_USER = { isDirty: true, busy: false, savePending: async () => false }
-  s.scope.value = 'AGENT'; await vue.nextTick(); s.tab.value = 'sharing'; await vue.nextTick()
+  s.scope.value = 'AGENT'; await vue.nextTick(); s.tab.value = 'profile'; await vue.nextTick()
   assert.equal(await s.savePending(), false)
   assert.equal(s.scope.value, 'AGENT_USER'); assert.equal(s.tab.value, 'policy')
 })
@@ -101,11 +115,13 @@ test('a loading policy blocks save; a revoked policy permission cannot expose it
   assert.deepEqual([...restricted.tabs.value], ['profile'])
 })
 
-test('pending sharing authorization is saved for the fixed agent and network failure blocks publish', async () => {
+test('private agent configuration contains rules only and keeps shared experience review accessible', async () => {
   const s = settings()
-  let called = 0
-  s.sharing.value = { isDirty: true, busy: false, savePending: async () => { called++; return true } }
-  assert.equal(await s.savePending(), true); assert.equal(called, 1)
+  assert.deepEqual([...s.tabs.value], ['policy'])
+  s.scope.value = 'AGENT'; await vue.nextTick()
+  assert.deepEqual([...s.tabs.value], ['policy', 'profile'])
+  s.tab.value = 'profile'; s.scope.value = 'AGENT_USER'; await vue.nextTick()
+  assert.equal(s.tab.value, 'policy')
   s.editors.AGENT_USER = { isDirty: true, busy: false, savePending: async () => { throw Error('offline') } }
   await assert.rejects(s.savePending(), /offline/)
 })
@@ -113,11 +129,12 @@ test('pending sharing authorization is saved for the fixed agent and network fai
 function policyEditor(respond) {
   const unmount = []
   const source = fs.readFileSync(__dirname + '/../src/pages/admin/agent-console/components/MemoryPolicyEditor.vue', 'utf8')
-    .match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + '\nexport const state={load,form,newName,add,isDirty,savePending,busy,error}'
+    .match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + '\nexport const state={load,form,newName,newType,add,isDirty,savePending,busy,fieldError,promptMissing}'
   const context = { exports: {}, defineProps: () => ({ scope: 'AGENT_USER', agent: 7 }), defineExpose() {}, require: name => {
     if (name === 'vue') return { ...vue, onMounted() {}, onBeforeUnmount: fn => unmount.push(fn) }
     if (name === '@/utils/permission') return { hasPermission: () => true }
     if (name === 'element-plus') return { ElMessage: { success() {} } }
+    if (name === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
     if (name === '@/api/agentMemory') return { memoryApi: respond }
     throw Error(name)
   } }
@@ -131,10 +148,20 @@ test('policy draft validation, revision and dirty state stay consistent with the
   const { s } = policyEditor({ policy: async () => saved || policy, savePolicy: async (scope, agent, body) => { saved = { ...JSON.parse(JSON.stringify(body)), revision: 5 } } })
   await s.load(); assert.equal(s.isDirty.value, false)
   s.form.value.prompt = ''; assert.equal(await s.savePending(), false); assert.equal(saved, undefined)
-  s.form.value.prompt = 'explicit user facts'; s.newName.value = 'occupation'
-  assert.equal(await s.savePending(), false)
-  s.add(); assert.equal(await s.savePending(), true)
-  assert.equal(saved.fields.occupation, 'TEXT'); assert.equal(s.form.value.revision, 5); assert.equal(s.isDirty.value, false)
+  assert.equal(s.promptMissing.value, true)
+  s.form.value.prompt = 'explicit user facts'
+  for (const [input, expected] of [['bad field', 'invalidFieldName'], ['language', 'duplicateField']]) {
+    s.newName.value = input
+    assert.equal(await s.savePending(), false)
+    assert.equal(s.fieldError.value, expected)
+    assert.equal(s.newName.value, input)
+    assert.equal(saved, undefined)
+  }
+  s.newName.value = 'sex'
+  assert.equal(await s.savePending(), true)
+  assert.equal(s.newName.value, '')
+  assert.equal(saved.reviewRequired, false)
+  assert.equal(saved.fields.sex, 'TEXT'); assert.equal(s.form.value.revision, 5); assert.equal(s.isDirty.value, false)
 })
 
 test('a late policy response cannot write into an unmounted agent editor', async () => {

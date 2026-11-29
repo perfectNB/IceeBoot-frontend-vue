@@ -99,25 +99,6 @@
                 <p>{{ t('login.qrCodeLoading') }}</p>
               </div>
 
-              <div v-else-if="qrCode" class="qrcode">
-                <div class="qrcode-media">
-                  <img v-if="qrCodeMode === 'image'" :src="qrCode" alt="微信登录二维码"/>
-                  <iframe
-                    v-else
-                    :src="qrCode"
-                    class="qrcode-iframe"
-                    title="微信登录二维码"
-                  />
-                </div>
-                <p class="qrcode-tip">{{ t('login.qrCodeTip') }}</p>
-                <el-button @click="refreshQrCode" text>
-                  <el-icon>
-                    <Refresh/>
-                  </el-icon>
-                  {{ t('login.refreshQrCode') }}
-                </el-button>
-              </div>
-
               <div v-else class="qrcode-error">
                 <el-icon>
                   <Warning/>
@@ -139,7 +120,7 @@
 <script setup lang="ts">
 import {ref, computed, watch} from 'vue'
 import {ElMessage, type FormInstance, type FormRules} from 'element-plus'
-import {User, Lock, Loading, Refresh, Warning, Right} from '@element-plus/icons-vue'
+import {User, Lock, Loading, Warning, Right} from '@element-plus/icons-vue'
 import BrandMascot from './BrandMascot.vue'
 import {useUserStore} from '@/stores/user'
 import {getWechatAuthUrl} from '@/api/auth'
@@ -156,6 +137,7 @@ interface Emits {
   (e: 'update:modelValue', value: boolean): void
 
   (e: 'success'): void
+  (e: 'wechat-redirect'): void
 }
 
 const props = defineProps<Props>()
@@ -196,9 +178,7 @@ const loginRules = computed<FormRules>(() => ({
 const loading = ref(false)
 
 // 微信登录相关
-const qrCode = ref('')
 const qrCodeLoading = ref(false)
-const qrCodeMode = ref<'image' | 'iframe'>('image')
 
 const normalizeAuthUrl = (value?: string): string => {
   if (!value) return ''
@@ -206,7 +186,10 @@ const normalizeAuthUrl = (value?: string): string => {
   cleaned = cleaned.replace(/^`+|`+$/g, '')
   cleaned = cleaned.replace(/^"+|"+$/g, '')
   cleaned = cleaned.replace(/^'+|'+$/g, '')
-  return cleaned.trim()
+  try {
+    const url = new URL(cleaned.trim(), window.location.origin)
+    return ['https:', 'http:'].includes(url.protocol) ? url.href : ''
+  } catch { return '' }
 }
 
 const resolveAuthUrl = (payload: unknown): string => {
@@ -260,41 +243,38 @@ const handleLogin = async () => {
   }
 }
 
+let qrRequest = 0
 const generateQrCode = async () => {
+  const request = ++qrRequest
   // 检查是否为Mock模式
   if (isMockEnabled()) {
     ElMessage.warning(t('login.mockWechatWarning'))
-    qrCode.value = ''
     return
   }
 
   try {
     qrCodeLoading.value = true
     const response = await getWechatAuthUrl()
+    if (request !== qrRequest || !dialogVisible.value || activeTab.value !== 'wechat') return
     const authUrl = resolveAuthUrl(response)
     if (!authUrl) {
       throw new Error(t('login.authUrlEmpty'))
     }
-    qrCode.value = authUrl
-    qrCodeMode.value = 'iframe'
+    emit('wechat-redirect')
     window.location.href = authUrl
   } catch (error) {
+    if (request !== qrRequest) return
     console.error('生成二维码失败:', error)
     ElMessage.error(t('login.generateQrCodeFailed'))
   } finally {
-    qrCodeLoading.value = false
+    if (request === qrRequest) qrCodeLoading.value = false
   }
 }
 
-// 刷新二维码
-const refreshQrCode = () => {
-  qrCode.value = ''
-  qrCodeMode.value = 'image'
-  generateQrCode()
-}
 
 // 关闭对话框
 const handleClose = () => {
+  if (loading.value) return
   dialogVisible.value = false
 
 }
@@ -307,14 +287,13 @@ const resetForm = () => {
     username: '',
     password: ''
   }
-  qrCode.value = ''
-  qrCodeMode.value = 'image'
   activeTab.value = 'account'
 }
 
 // 监听标签页切换
-watch(activeTab, (newTab) => {
-  if (newTab === 'wechat' && !qrCode.value) {
+watch([activeTab, dialogVisible], ([newTab, visible], _, onCleanup) => {
+  onCleanup(() => { qrRequest++; qrCodeLoading.value = false })
+  if (visible && newTab === 'wechat') {
     generateQrCode()
   }
 })

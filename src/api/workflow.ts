@@ -221,8 +221,8 @@ export const completeTask = async (taskId: string, data?: TaskCompleteDTO): Prom
   await request.post(`/api/v1/workflow/task/${encodeURIComponent(taskId)}/complete`, data as unknown as Record<string, unknown>)
 }
 
-export async function myWorkflowTasks(): Promise<TaskItem[]> {
-  return isMockEnabled() ? MockWorkflowService.myTasks() : request.get('/api/v1/workflow/tasks/my')
+export async function getMyWorkflowTasks(): Promise<TaskItem[]> {
+  return isMockEnabled() ? MockWorkflowService.getMyWorkflowTasks() : request.get('/api/v1/workflow/tasks/my')
 }
 
 export async function claimWorkflowTask(id: string, release = false): Promise<void> {
@@ -230,7 +230,13 @@ export async function claimWorkflowTask(id: string, release = false): Promise<vo
   await request.post(`/api/v1/workflow/task/${encodeURIComponent(id)}/${release ? 'unclaim' : 'claim'}`, {})
 }
 
-export async function workflowInstanceDiagram(id: string): Promise<Record<string, unknown>> {
-  return isMockEnabled() ? MockWorkflowService.instanceDiagram(id)
+export async function getWorkflowInstanceDiagram(id: string): Promise<Record<string, unknown>> {
+  return isMockEnabled() ? MockWorkflowService.getWorkflowInstanceDiagram(id)
     : request.get(`/api/v1/workflow/process/${encodeURIComponent(id)}/diagram`)
 }
+
+/** @deprecated 请使用 getMyWorkflowTasks。 */
+export const myWorkflowTasks = getMyWorkflowTasks
+
+/** @deprecated 请使用 getWorkflowInstanceDiagram。 */
+export const workflowInstanceDiagram = getWorkflowInstanceDiagram

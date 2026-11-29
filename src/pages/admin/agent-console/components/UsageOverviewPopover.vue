@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { ArrowDown, Close, DataLine, Refresh } from '@element-plus/icons-vue'
 import { agentConsole, type UsageOverview, type UsagePeriod, type UsageRow } from '@/api/agentConsole'
-import { costText, reportedTokens, sumUsage, totalTokens } from '@/utils/agentUsage'
+import { costText, reportedTokens, sumUsage, totalTokens } from '@/utils/agent-usage'
 import UsageDetailTable from './UsageDetailTable.vue'
 
 const periods = { TODAY: '今日', MONTH: '本月', ALL: '累计' } as const
@@ -25,7 +25,7 @@ async function refresh() {
   loading.value = true
   failed.value = false
   try {
-    const response = await agentConsole.usageOverview(requested)
+    const response = await agentConsole.getUsageOverview(requested)
     if (requested === 'MONTH' && current === latestMonthRequest) monthly.value = sumUsage(response.models)
     if (current === revision) data.value = response
   } catch {
@@ -70,52 +70,52 @@ const breakdown = [
     :width="details ? 'min(960px, calc(100vw - 24px))' : 'min(570px, calc(100vw - 24px))'"
     :popper-style="{ padding: '0', borderRadius: '14px' }">
     <template #reference>
-      <el-button class="usage-trigger" :icon="DataLine" aria-label="本月消耗，查看用量概览" :aria-expanded="visible">
-        本月消耗 <b>{{ monthly ? reportedTokens(monthly, totalTokens(monthly), true) : '—' }}</b> Token
+      <el-button class="usage-trigger" :icon="DataLine" :aria-label="$t('workbench.usage.monthlyUsageViewOverview')" :aria-expanded="visible">
+        {{ $t('workbench.usage.monthlyUsage') }} <b>{{ monthly ? reportedTokens(monthly, totalTokens(monthly), true) : '—' }}</b> Token
         <span v-if="monthly?.costCny != null" class="trigger-cost">{{ monthly.pricedCalls < monthly.calls ? '已计价 ' : '约 ' }}{{ costText(monthly.costCny) }}</span>
         <el-icon><ArrowDown /></el-icon>
       </el-button>
     </template>
-    <section class="usage-panel" aria-label="全部智能体用量概览" @keydown.esc="visible = false">
+    <section class="usage-panel" :aria-label="$t('workbench.usage.usageAcrossAllAgents')" @keydown.esc="visible = false">
       <header class="usage-head">
-        <h2>用量概览</h2>
-        <el-radio-group v-model="period" size="small" aria-label="统计周期">
+        <h2>{{ $t('workbench.usage.usageOverview') }}</h2>
+        <el-radio-group v-model="period" size="small" :aria-label="$t('workbench.usage.reportingPeriod')">
           <el-radio-button v-for="(name, key) in periods" :key="key" :value="key">{{ name }}</el-radio-button>
         </el-radio-group>
-        <el-button text circle :icon="Refresh" :loading="loading" aria-label="刷新用量" @click="refresh" />
-        <el-button text circle :icon="Close" aria-label="关闭用量概览" @click="visible = false" />
+        <el-button text circle :icon="Refresh" :loading="loading" :aria-label="$t('workbench.usage.refreshUsage')" @click="refresh" />
+        <el-button text circle :icon="Close" :aria-label="$t('workbench.usage.closeUsageOverview')" @click="visible = false" />
       </header>
       <div class="usage-body" :aria-busy="loading">
-        <p v-if="failed" role="alert">用量加载失败。<el-button link type="primary" @click="refresh">重试</el-button></p>
-        <p v-else-if="!data" role="status">正在读取用量…</p>
+        <p v-if="failed" role="alert">{{ $t('workbench.usage.couldNotLoadUsage') }}<el-button link type="primary" @click="refresh">{{ $t('workbench.retry') }}</el-button></p>
+        <p v-else-if="!data" role="status">{{ $t('workbench.usage.loadingUsage') }}</p>
         <template v-else>
           <div class="figures">
             <div><small>{{ periods[period] }} Token</small><strong>{{ reportedTokens(summary, totalTokens(summary)) }}</strong></div>
-            <div><small>预估费用（CNY）</small><strong>{{ costText(summary.costCny) }}</strong></div>
+            <div><small>{{ $t('workbench.usage.estimatedCostCNY') }}</small><strong>{{ costText(summary.costCny) }}</strong></div>
           </div>
           <div class="breakdown">
             <span v-for="[label, field] in breakdown" :key="field">{{ label }} <b>{{ reportedTokens(summary, summary[field]) }}</b></span>
           </div>
           <div class="footnote">
-            <span v-if="summary.knownCalls < summary.calls">{{ summary.calls - summary.knownCalls }} 次调用未返回用量</span>
-            <span v-if="summary.pricedCalls < summary.calls">已计价 {{ summary.pricedCalls }} / {{ summary.calls }} 次</span>
-            <time :datetime="data.updatedAt">更新于 {{ data.updatedAt.replace('T', ' ').slice(0, 16) }}</time>
+            <span v-if="summary.knownCalls < summary.calls">{{ summary.calls - summary.knownCalls }} {{ $t('workbench.usage.callsWithoutUsageData') }}</span>
+            <span v-if="summary.pricedCalls < summary.calls">{{ $t('workbench.usage.priced') }} {{ summary.pricedCalls }} / {{ summary.calls }} {{ $t('workbench.runs.times') }}</span>
+            <time :datetime="data.updatedAt">{{ $t('workbench.usage.updatedAt') }} {{ data.updatedAt.replace('T', ' ').slice(0, 16) }}</time>
           </div>
-          <nav class="controls" aria-label="用量视图">
+          <nav class="controls" :aria-label="$t('workbench.usage.usageViews')">
             <template v-if="!details">
               <button v-for="tab in (['models', 'trend'] as const)" :key="tab" :aria-pressed="view === tab" @click="view = tab">{{ tab === 'models' ? '模型分布' : '每日趋势' }}</button>
             </template>
-            <b v-else>{{ periods[period] }}用量明细</b>
+            <b v-else>{{ periods[period] }}{{ $t('workbench.usage.usageDetails') }}</b>
             <el-button link type="primary" @click="details = !details">{{ details ? '返回图表' : '查看明细 ›' }}</el-button>
           </nav>
-          <p v-if="!data.models.length" class="empty">该时段暂无模型调用记录</p>
+          <p v-if="!data.models.length" class="empty">{{ $t('workbench.usage.noModelCallsInThisPeriod') }}</p>
           <template v-else-if="details">
-            <p class="note">输入已含缓存用量。缓存仅汇总可确认的数量，缺少记录以「—」显示。</p>
+            <p class="note">{{ $t('workbench.usage.inputIncludesCacheUsageOnlyConfirmedCache') }}</p>
             <UsageDetailTable :rows="data.models" />
             <UsageDetailTable :rows="days" daily />
           </template>
           <template v-else>
-            <div class="legend"><span>{{ view === 'models' ? data.models.length + ' 个模型 / 供应商' : (period === 'ALL' ? '近 30 天' : periods[period]) }}</span><i />输入<i class="output" />输出</div>
+            <div class="legend"><span>{{ view === 'models' ? data.models.length + ' 个模型 / 供应商' : (period === 'ALL' ? '近 30 天' : periods[period]) }}</span><i />{{ $t('workbench.input') }}<i class="output" />{{ $t('workbench.output') }}</div>
             <template v-if="view === 'models'">
               <div v-for="row in shown" :key="JSON.stringify([row.label, row.provider])" class="model-row">
                 <div class="model-name"><b :title="row.label">{{ row.label }}</b><small>{{ row.provider || '供应商未记录' }}</small></div>
@@ -125,7 +125,7 @@ const breakdown = [
               <el-button v-if="data.models.length > 6" link type="primary" @click="expanded = !expanded">{{ expanded ? '收起' : '展开其余 ' + (data.models.length - 6) + ' 个模型' }}</el-button>
             </template>
             <template v-else>
-              <div class="day-chart" aria-label="每日输入与输出 Token">
+              <div class="day-chart" :aria-label="$t('workbench.usage.dailyInputAndOutputTokens')">
                 <div v-for="row in days" :key="row.label" :title="row.label + ' · 输入 ' + reportedTokens(row, row.inputTokens) + ' · 输出 ' + reportedTokens(row, row.outputTokens)">
                   <i class="output" :style="{ height: width(row.outputTokens, dayMax) }" /><i :style="{ height: width(row.inputTokens, dayMax) }" />
                 </div>

@@ -4,11 +4,10 @@
       :default-active="activeMenu"
       :collapse="collapsed"
       :unique-opened="true"
-      router
       class="menu"
     >
       <template v-for="menu in menus" :key="menu.id">
-        <SidebarMenuItem :menu="menu" :collapsed="collapsed" />
+        <SidebarMenuItem v-if="!menu.hidden" :menu="menu" :collapsed="collapsed" />
       </template>
     </el-menu>
   </div>

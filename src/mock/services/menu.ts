@@ -2,39 +2,70 @@
  * Mock菜单服务
  */
 
+import { defaultMenuGrant, permissionsForRole } from './grants'
 import type { MenuItem } from '@/types'
 import { demoUserId } from './auth'
 import { mockUsers } from '../data/user'
-import { mockMenus } from '../data'
+import { mockMenus, mockRoles } from '../data'
 import { mockLog, mockDelay } from '@/config/mock'
+
+function locate(id: MenuItem['id'], siblings: MenuItem[] = mockMenus): { menu: MenuItem; siblings: MenuItem[] } | undefined {
+  for (const menu of siblings) {
+    if (String(menu.id) === String(id)) return { menu, siblings }
+    if (menu.children?.length) {
+      const child = locate(id, menu.children)
+      if (child) return child
+    }
+  }
+}
+
+function childrenOf(id: MenuItem['parentId']): MenuItem[] {
+  if (id == null || String(id) === '0') return mockMenus
+  const parent = locate(id)?.menu
+  if (!parent) throw new Error('父菜单不存在')
+  return parent.children ??= []
+}
+
+function highestId(rows: MenuItem[]): number {
+  return rows.reduce((highest, menu) => Math.max(highest, Number(menu.id), highestId(menu.children ?? [])), 0)
+}
+
+let nextMenuId = highestId(mockMenus) + 1
 
 export class MockMenuService {
 
+
   // 获取用户菜单
-  static async getUserMenus(userId?: number): Promise<MenuItem[]> {
+  static async getUserMenus(): Promise<MenuItem[]> {
     await mockDelay()
-    mockLog('获取用户菜单', { userId })
+    mockLog('获取当前用户菜单')
 
     const user = mockUsers.find(row => Number(row.id) === demoUserId())
     if (!user) return []
-    if (user.roles?.includes('admin')) return structuredClone(mockMenus)
-    const allowed = new Set(user.permissions)
+    const grants = (user.roles || []).flatMap(code => {
+      const role = mockRoles.find(item => item.code === code)
+      const permissions = permissionsForRole(code)
+      if (role?.status === 'inactive' || (!role && !permissions.size)) return []
+      return [{ code, permissions, menus: role?.menus && new Set(role.menus.map(String)) }]
+    })
     function visible(rows: MenuItem[]): MenuItem[] {
       return rows.flatMap(row => {
-        if (row.permissions?.length && !row.permissions.some(code => allowed.has(code))) return []
-        if (!row.children?.length) return [{ ...row }]
-        const children = visible(row.children)
-        return children.length ? [{ ...row, children }] : []
+        const granted = grants.some(role => role.menus
+          ? role.menus.has(String(row.id))
+          : defaultMenuGrant(role.code, row.permissions, role.permissions))
+        const children = visible(row.children || [])
+        if (!granted && !children.length) return []
+        return [{ ...row, children: row.children ? children : undefined }]
       })
     }
-    return visible(mockMenus)
+    return structuredClone(visible(mockMenus))
   }
 
   // 获取所有菜单
   static async getAllMenus(): Promise<MenuItem[]> {
     await mockDelay()
     mockLog('获取所有菜单')
-    return [...mockMenus]
+    return structuredClone(mockMenus)
   }
 
   // 根据ID获取菜单
@@ -42,137 +73,66 @@ export class MockMenuService {
     await mockDelay()
     mockLog('根据ID获取菜单', { menuId })
 
-    const findMenuRecursive = (menus: MenuItem[], id: number): MenuItem | null => {
-      for (const menu of menus) {
-        if (menu.id === id) {
-          return menu
-        }
-        if (menu.children) {
-          const found = findMenuRecursive(menu.children, id)
-          if (found) return found
-        }
-      }
-      return null
-    }
-
-    const menu = findMenuRecursive(mockMenus, menuId)
-    if (!menu) {
-      throw new Error('菜单不存在')
-    }
-
-    return menu
+    const menu = locate(menuId)?.menu
+    if (!menu) throw new Error('菜单不存在')
+    return structuredClone(menu)
   }
 
-  // 创建菜单
   static async createMenu(menuData: Partial<MenuItem>): Promise<MenuItem> {
     await mockDelay()
-    mockLog('创建菜单', menuData)
-
-    const getAllMenuIds = (menus: MenuItem[]): number[] => {
-      const ids: number[] = []
-      menus.forEach(menu => {
-        ids.push(Number(menu.id))
-        if (menu.children) {
-          ids.push(...getAllMenuIds(menu.children))
-        }
-      })
-      return ids
-    }
-
-    const newMenu: MenuItem = {
-      id: Math.max(...getAllMenuIds(mockMenus)) + 1,
-      title: menuData.title || '',
-      name: menuData.name || '',
-      path: menuData.path || '',
-      component: menuData.component,
-      icon: menuData.icon,
-      parentId: menuData.parentId,
-      sort: menuData.sort || 0,
-      type: menuData.type || 'menu',
-      // hidden: menuData.hidden || false,
-      // keepAlive: menuData.keepAlive || false,
+    const siblings = childrenOf(menuData.parentId)
+    const menu: MenuItem = {
+      ...menuData,
+      id: nextMenuId++,
+      title: menuData.title ?? '',
+      name: menuData.name ?? '',
+      path: menuData.path ?? '',
+      sort: menuData.sort ?? 0,
+      type: menuData.type ?? 'menu',
       requiresAuth: menuData.requiresAuth !== false,
-      permissions: menuData.permissions || [],
-      link: menuData.link
+      permissions: [...(menuData.permissions ?? [])],
     }
+    delete menu.children
+    siblings.push(menu)
+    return structuredClone(menu)
+  }
 
-    // 如果有父级菜单，添加到父级的children中
-    if (menuData.parentId) {
-      const addToParent = (menus: MenuItem[]): boolean => {
-        for (const menu of menus) {
-          if (menu.id === menuData.parentId) {
-            if (!menu.children) menu.children = []
-            menu.children.push(newMenu)
-            return true
-          }
-          if (menu.children && addToParent(menu.children)) {
-            return true
-          }
-        }
-        return false
-      }
-      addToParent(mockMenus)
+  static async updateMenu(menuId: number, data: Partial<MenuItem>): Promise<MenuItem> {
+    await mockDelay()
+    const source = locate(menuId)
+    if (!source) throw new Error('菜单不存在')
+    const { menu, siblings } = source
+    const parentId = 'parentId' in data ? data.parentId : menu.parentId
+    if (parentId != null && locate(parentId, [menu])) throw new Error('不能将菜单移到自身或其子菜单下')
+    const destination = childrenOf(parentId)
+    const updated = { ...menu, ...data, id: menu.id, parentId, children: menu.children }
+    if (data.permissions) updated.permissions = [...data.permissions]
+    const index = siblings.indexOf(menu)
+    if (siblings === destination) {
+      siblings[index] = updated
     } else {
-      // 顶级菜单
-      mockMenus.push(newMenu)
+      siblings.splice(index, 1)
+      destination.push(updated)
     }
-
-    return newMenu
+    return structuredClone(updated)
   }
 
-  // 更新菜单
-  static async updateMenu(menuId: number, menuData: Partial<MenuItem>): Promise<MenuItem> {
+  static async deleteMenus(ids: number[]): Promise<boolean> {
     await mockDelay()
-    mockLog('更新菜单', { menuId, menuData })
-
-    const updateMenuRecursive = (menus: MenuItem[]): boolean => {
-      for (let i = 0; i < menus.length; i++) {
-        if (menus[i].id === menuId) {
-          menus[i] = {
-            ...menus[i],
-            ...menuData,
-            id: menuId,
-
-          }
-          return true
-        }
-        if (menus[i].children && updateMenuRecursive(menus[i].children!)) {
-          return true
-        }
+    const targets = [...new Set(ids)].map(id => {
+      const target = locate(id)
+      if (!target) throw new Error('菜单不存在')
+      if (target.menu.children?.length) throw new Error('菜单存在子菜单，无法删除')
+      if (mockRoles.some(role => role.menus?.some(menuId => String(menuId) === String(id)))) {
+        throw new Error('菜单已关联角色，无法删除')
       }
-      return false
-    }
-
-    if (!updateMenuRecursive(mockMenus)) {
-      throw new Error('菜单不存在')
-    }
-
-    // 返回更新后的菜单
-    return await this.getMenuById(menuId)
-  }
-
-  // 删除菜单
-  static async deleteMenu(menuId: number): Promise<boolean> {
-    await mockDelay()
-    mockLog('删除菜单', { menuId })
-
-    const deleteMenuRecursive = (menus: MenuItem[]): boolean => {
-      for (let i = 0; i < menus.length; i++) {
-        if (menus[i].id === menuId) {
-          menus.splice(i, 1)
-          return true
-        }
-        if (menus[i].children && deleteMenuRecursive(menus[i].children!)) {
-          return true
-        }
-      }
-      return false
-    }
-
-    if (!deleteMenuRecursive(mockMenus)) {
-      throw new Error('菜单不存在')
-    }
-
+      return target
+    })
+    for (const { menu, siblings } of targets) siblings.splice(siblings.indexOf(menu), 1)
     return true
+  }
+
+  static deleteMenu(menuId: number): Promise<boolean> {
+    return this.deleteMenus([menuId])
   }
 }

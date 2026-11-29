@@ -7,8 +7,8 @@
         <el-button v-if="hasPermission('workflow:task:my:api')" :icon="Refresh" @click="loadMyTasks">{{ t('bpmnDesign.myTasks') }}</el-button>
       </div>
       <div class="panel-tools">
-        <el-button v-if="hasPermission('workflow:task:user:api')" link @click="handleLoadUserTasks">我的办理任务</el-button>
-        <el-button v-if="hasPermission('workflow:task:candidate:api')" link @click="handleLoadCandidateTasks">我的候选任务</el-button>
+        <el-button v-if="hasPermission('workflow:task:user:api')" link @click="handleLoadUserTasks">{{ $t('workbench.approval.myAssignedTasks') }}</el-button>
+        <el-button v-if="hasPermission('workflow:task:candidate:api')" link @click="handleLoadCandidateTasks">{{ $t('workbench.approval.myCandidateTasks') }}</el-button>
       </div>
 
       <el-table :data="tasks" v-loading="loadingTasks" :empty-text="t('bpmnDesign.noTasks')" style="width: 100%">
@@ -19,8 +19,8 @@
         <el-table-column :label="t('workflowTasks.operation')" width="200" fixed="right">
           <template #default="{ row }">
             <el-button v-if="isMine(row) && hasPermission('workflow:task:complete:api')" type="primary" size="small" :icon="Check" @click="openCompleteDialog(row)">{{ t('workflowTasks.complete') }}</el-button>
-            <el-button v-if="!row.assignee && hasPermission('workflow:task:claim:api')" link type="primary" @click="claim(row, false)">认领</el-button>
-            <el-button v-if="isMine(row) && hasPermission('workflow:task:unclaim:api')" link @click="claim(row, true)">取消认领</el-button>
+            <el-button v-if="!row.assignee && hasPermission('workflow:task:claim:api')" link type="primary" @click="claim(row, false)">{{ $t('workbench.approval.claim') }}</el-button>
+            <el-button v-if="isMine(row) && hasPermission('workflow:task:unclaim:api')" link @click="claim(row, true)">{{ $t('workbench.approval.releaseClaim') }}</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -51,7 +51,7 @@ import { reactive, ref, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Check, Refresh } from '@element-plus/icons-vue'
 import { useI18n } from 'vue-i18n'
-import { completeTask, getCandidateTasks, getUserTasks, myWorkflowTasks, claimWorkflowTask, type TaskCompleteDTO, type TaskItem } from '@/api'
+import { completeTask, getCandidateTasks, getUserTasks, getMyWorkflowTasks, claimWorkflowTask, type TaskCompleteDTO, type TaskItem } from '@/api'
 
 import { useUserStore } from '@/stores/user'
 import { hasPermission } from '@/utils/permission'
@@ -82,7 +82,7 @@ async function loadMyTasks() {
   listTitle.value = t('bpmnDesign.myTasks')
   reload = loadMyTasks
   loadingTasks.value = true
-  try { tasks.value = await myWorkflowTasks() }
+  try { tasks.value = await getMyWorkflowTasks() }
   catch { ElMessage.error(t('workflowTasks.queryTasksFailed')) }
   finally { loadingTasks.value = false }
 }

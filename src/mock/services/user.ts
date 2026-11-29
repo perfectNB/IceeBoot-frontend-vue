@@ -1,3 +1,4 @@
+import { effectiveUser } from './grants'
 /**
  * Mock用户服务
  */
@@ -7,14 +8,14 @@ import { mockUsers, mockLoginUsers, mockRoles } from '../data'
 import { mockLog, mockDelay } from '@/config/mock'
 
 function roleCodes(items: NonNullable<User['roleIds']>) {
-  const ids = new Set(items.map(item => String(typeof item === 'object' ? item.id : item)))
+  const ids = new Set(items.map(String))
   return mockRoles.filter(role => ids.has(String(role.id))).map(role => role.code)
 }
 
 export class MockUserService {
   
   // 获取用户信息
-  static async getUserInfo(userId: number): Promise<User> {
+  static async getUserById(userId: number): Promise<User> {
     await mockDelay()
     mockLog('获取用户信息', { userId })
     
@@ -23,11 +24,14 @@ export class MockUserService {
       throw new Error('用户不存在')
     }
     
-    return user
+    return effectiveUser(user)
   }
   
+  /** @deprecated 请使用 getUserById。 */
+  static getUserInfo = MockUserService.getUserById
+
   // 获取用户列表
-  static async getUserList(params: PageParams): Promise<PageResult<User>> {
+  static async getUserPage(params: PageParams): Promise<PageResult<User>> {
     await mockDelay()
     mockLog('获取用户列表', params)
     
@@ -57,7 +61,12 @@ export class MockUserService {
     const total = filteredUsers.length
     const start = (pageNum - 1) * pageSize
     const end = start + pageSize
-    const records = filteredUsers.slice(start, end).map(user => ({ ...user, roleList: mockRoles.filter(role => user.roles?.includes(role.code)) }))
+    const records = filteredUsers.slice(start, end).map(user => {
+      const row = { ...user, roleList: mockRoles.filter(role => user.roles?.includes(role.code)) }
+      delete row.permissions
+      delete row.menus
+      return row
+    })
     const pages = Math.ceil(total / pageSize)
     
     return {
@@ -175,4 +184,7 @@ export class MockUserService {
     
     mockUsers[userIndex] = updatedUser
   }
+
+  /** @deprecated 请使用 getUserPage。 */
+  static getUserList = MockUserService.getUserPage
 }

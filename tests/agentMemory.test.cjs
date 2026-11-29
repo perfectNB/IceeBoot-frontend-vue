@@ -242,3 +242,14 @@ test('managed profile never falls back to current-user APIs when editing another
   assert.ok(calls.some(call => JSON.stringify(call) === JSON.stringify(['review', '7', 9, true])))
   assert.equal(s.can('edit'), true)
 })
+
+test('promoting experience saves a draft and publishes its exact displayed revision on the shared endpoint', () => {
+  const { memory, calls } = api()
+  const draft = { revision: 3, title: 'Toolchain', body: 'Use JDK 21', publish: false }
+  memory.saveKnowledge(7, 'toolchain', draft)
+  memory.saveKnowledge(7, 'toolchain', { ...draft, revision: 4, publish: true })
+  assert.deepEqual(calls, [
+    ['put', '/shared/7/knowledge/toolchain', draft],
+    ['put', '/shared/7/knowledge/toolchain', { ...draft, revision: 4, publish: true }],
+  ])
+})

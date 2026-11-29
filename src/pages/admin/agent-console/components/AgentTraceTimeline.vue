@@ -11,7 +11,7 @@ function eventTime(timestamp: number) { return new Date(timestamp).toLocaleTimeS
   <p v-if="loading" class="panel-hint" role="status">{{ $t('workbench.conversation.loadingRunActivity') }}</p>
   <div v-else-if="error" class="panel-error" role="alert"><p>{{ error }}</p><el-button text size="small" @click="$emit('reload')">{{ $t('workbench.reload') }}</el-button></div>
   <div v-else-if="!events.length" class="inspector-empty"><el-icon aria-hidden="true"><Operation /></el-icon><strong>{{ $t('workbench.conversation.noActivityYet') }}</strong><p>{{ $t('workbench.conversation.liveProgressWillAppearHere') }}</p></div>
-  <ol v-else class="trace-list"><li v-for="event in events" :key="event.sequence" :class="{ 'trace-error': eventFailed(event) }"><span class="trace-dot" aria-hidden="true" /><div><header><strong>{{ event.title }}</strong><time :title="eventTime(event.timestamp)">{{ event.durationMs == null ? eventTime(event.timestamp) : formatDuration(event.durationMs) }}</time></header><small v-if="event.parentRunId" class="trace-agent">{{ $t('workbench.conversation.childAgent') }} {{ event.agentCode }}</small><details v-if="event.text && event.type !== 'RUN_FINISHED'" class="trace-result" :open="event.type === 'REASONING_DELTA'"><summary>{{ event.type.startsWith('REASONING_') ? '模型返回的分析内容' : event.type === 'TOOL_STARTED' ? '调用参数摘要' : '查看结果摘要' }}</summary><pre>{{ event.text }}</pre></details></div></li></ol>
+  <ol v-else class="trace-list"><li v-for="event in events" :key="event.sequence" :class="{ 'trace-error': eventFailed(event), 'trace-memory': event.type === 'MEMORY' }"><span class="trace-dot" aria-hidden="true" /><div><header><strong>{{ event.title }}</strong><time :title="eventTime(event.timestamp)">{{ event.durationMs == null ? eventTime(event.timestamp) : formatDuration(event.durationMs) }}</time></header><small v-if="event.parentRunId" class="trace-agent">{{ $t('workbench.conversation.childAgent') }} {{ event.agentCode }}</small><details v-if="event.text && event.type !== 'RUN_FINISHED'" class="trace-result" :open="event.type === 'REASONING_DELTA'"><summary>{{ event.type.startsWith('REASONING_') ? '模型返回的分析内容' : event.type === 'TOOL_STARTED' ? '调用参数摘要' : '查看结果摘要' }}</summary><pre>{{ event.text }}</pre></details></div></li></ol>
 </template>
 <style scoped>
 .inspector-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 11px; padding: 52px 10px; text-align: center; color: var(--el-text-color-secondary); }
@@ -31,6 +31,8 @@ function eventTime(timestamp: number) { return new Date(timestamp).toLocaleTimeS
 .trace-result { margin-top: 6px; }
 .trace-result summary { padding: 3px 0; cursor: pointer; color: var(--el-text-color-regular); font-size: 11px; }
 .trace-result pre { max-height: 320px; overflow: auto; margin: 7px 0 0; padding: 10px; border-radius: 6px; background: var(--el-fill-color-lighter); white-space: pre-wrap; overflow-wrap: anywhere; font: 11px/1.7 'SFMono-Regular', Consolas, monospace; }
+.trace-memory strong { color: var(--el-text-color-primary); }
+.trace-memory .trace-dot { background: var(--el-color-success); }
 .trace-error { color: var(--el-color-danger) !important; }
 .trace-error .trace-dot { background: var(--el-color-danger); }
 </style>

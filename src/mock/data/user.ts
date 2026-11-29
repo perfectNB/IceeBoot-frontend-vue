@@ -122,6 +122,7 @@ export const mockUsers: User[] = [
       'ai:memory:user-list:api',
       'ai:memory:user-agent-list:api',
       'ai:memory:user-agent-read:api',
+      'ai:memory:knowledge-publish:api',
       'ai:memory:user-read:api',
       'ai:memory:user-edit:api',
       'ai:memory:user-forget:api',

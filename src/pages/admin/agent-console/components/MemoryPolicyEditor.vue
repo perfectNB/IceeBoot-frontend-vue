@@ -96,6 +96,10 @@ onMounted(async () => {
             <p v-if="fieldError" class="field-help field-error" role="alert">{{ t('agentMemory.' + fieldError) }}</p>
             <p v-else class="field-help">{{ $t('workbench.memoryPolicy.startFieldNamesWithALowercaseLetter') }}</p>
           </section>
+          <section v-if="scope === 'AGENT_USER'" class="policy-review">
+            <div><h3>{{ $t('agentMemory.entities') }}</h3><p>{{ $t('agentMemory.entityPolicy') }}</p></div>
+            <el-switch v-model="form.entitiesEnabled" :aria-label="$t('agentMemory.entities')" />
+          </section>
           <section v-if="scope !== 'AGENT_USER'" class="policy-review"><div><h3>{{ $t('workbench.requireReviewBeforeApplying') }}</h3><p>{{ scope === 'AGENT' ? '公共经验需经审核，才能对其他用户生效。' : '开启后，提取出的新记忆会先进入待确认列表。' }}</p></div><el-switch v-model="form.reviewRequired" :disabled="scope === 'AGENT'" :aria-label="$t('workbench.requireReviewBeforeApplying')" /></section>
         </div>
         <aside class="policy-guide"><span class="guide-eyebrow">{{ $t('workbench.memoryPolicy.configurationOverview') }}</span><h3>{{ $t('workbench.memoryPolicy.keepMemoryUsefulAndManageable') }}</h3><dl><div><dt>{{ $t('workbench.memoryPolicy.memoryScope') }}</dt><dd>{{ { USER: '通用画像（所有用户）', AGENT_USER: '我的专属画像', AGENT: '智能体公共经验' }[scope] }}</dd></div><div><dt>{{ $t('workbench.memoryPolicy.definedFields') }}</dt><dd>{{ Object.keys(form.fields).length }} {{ $t('workbench.agentEditor.items') }}</dd></div><div><dt>{{ $t('workbench.memoryPolicy.updateMethod') }}</dt><dd>{{ scope === 'AGENT' || form.reviewRequired ? '人工确认后保存' : '符合规则后自动保存' }}</dd></div></dl><div class="guide-divider" /><h4>{{ $t('workbench.memoryPolicy.whenDoesThisTakeEffect') }}</h4><p>{{ scope === 'USER' ? '规则统一应用于所有用户，从下一轮对话生效。画像内容仍分别保存，智能体只能读取用户授权的字段。' : '保存后重新发布智能体，并创建新会话使用策略。停用会立即阻止后续轮次读取。' }}</p><h4>{{ $t('workbench.memoryPolicy.startWithAFewFields') }}</h4><p>{{ $t('workbench.memoryPolicy.prioritizeStablePreferencesAndBackgroundKeepTemporary') }}</p></aside>

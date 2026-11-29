@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import MemoryEntities from './MemoryEntities.vue'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowRight, Search } from '@element-plus/icons-vue'
-import { memoryApi, type MemoryUser, type MemoryUserQuery } from '@/api/agentMemory'
+import { memoryApi, type MemoryEntity, type MemoryUser, type MemoryUserQuery } from '@/api/agentMemory'
 
 const props = defineProps<{ agent: number }>()
 const users = ref<MemoryUser[]>([])
 const selected = ref<MemoryUser>()
+const entities = ref<MemoryEntity[]>([])
 const values = ref<Record<string, string>>({})
 const keyword = ref('')
 const mode = ref<'keyword' | 'userId'>('keyword')
@@ -37,6 +39,7 @@ let detailRequest = 0
 function clearSelection() {
   detailRequest++
   selected.value = undefined
+  entities.value = []
   values.value = {}
   detailLoading.value = false
   detailFailed.value = false
@@ -44,12 +47,16 @@ function clearSelection() {
 async function loadDetail(user: MemoryUser) {
   const request = ++detailRequest
   selected.value = user
+  entities.value = []
   values.value = {}
   detailFailed.value = false
   detailLoading.value = true
   try {
     const result = await memoryApi.agentProfile(props.agent, user.userId)
-    if (request === detailRequest) values.value = result.values
+    if (request === detailRequest) {
+      values.value = result.values
+      entities.value = result.entities ?? []
+    }
   } catch {
     if (request === detailRequest) detailFailed.value = true
   } finally {
@@ -142,6 +149,7 @@ onBeforeUnmount(() => { listRequest++; detailRequest++ })
               </div>
             </dl>
             <p v-else>{{ $t('agentMemory.noEffectiveValues') }}</p>
+            <MemoryEntities :entities="entities" />
           </template>
         </div>
       </div>

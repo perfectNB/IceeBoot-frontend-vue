@@ -9,14 +9,24 @@ export interface MemoryPolicyRequest {
   revision: number
   enabled: boolean
   entitiesEnabled?: boolean
+  backgroundExtraction?: boolean
+  expiryDays?: Record<string, number>
   reviewRequired: boolean
   prompt: string
   fields: Record<string, FieldType>
 }
 export type MemoryPolicy = Readonly<MemoryPolicyRequest>
-export interface MemoryEntity { name: string; relation: string; field: string; value: string }
+export interface MemoryEntity { id?: string; aliases?: string[]; name: string; relation: string; field: string; value: string }
 export interface MemoryArticle { title: string; body: string; published: boolean }
+export interface MemorySource { messageId: number; session?: string; quote?: string; at: number }
+export interface MemoryDetail {
+  source?: MemorySource
+  history: { value: string; replacedAt: number; source?: MemorySource }[]
+  expiresAt?: number
+  archived: boolean
+}
 export interface Profile {
+  details?: Record<string, MemoryDetail>
   entities?: MemoryEntity[]
   knowledge?: Record<string, MemoryArticle>
   forgottenFields: string[]

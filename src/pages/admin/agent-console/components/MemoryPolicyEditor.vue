@@ -26,6 +26,18 @@ async function load() {
   original.value = Object.keys(policy.fields)
   snapshot.value = JSON.stringify(form.value)
 }
+function retention(field: string, days: number | undefined) {
+  if (!form.value) return
+  const expiry = { ...form.value.expiryDays }
+  if (days) expiry[field] = days
+  else delete expiry[field]
+  form.value.expiryDays = expiry
+}
+function remove(field: string) {
+  if (!form.value) return
+  delete form.value.fields[field]
+  retention(field, 0)
+}
 function add() {
   const name = newName.value.trim()
   if (!form.value) return false
@@ -88,13 +100,20 @@ onMounted(async () => {
           </section>
           <section class="policy-section">
             <header class="policy-section-heading"><span class="section-index">02</span><div><h3>{{ $t('workbench.memoryPolicy.chooseFieldsToRemember') }} <span class="field-count">{{ Object.keys(form.fields).length }}</span></h3><p>{{ $t('workbench.memoryPolicy.onlyDefinedFieldsCanBeExtracted') }}</p></div></header>
+            <p class="field-help">{{ $t('agentMemory.retentionHelp') }}</p>
             <div class="field-list">
-              <div v-for="(type, name) in form.fields" :key="name" class="memory-field-row"><code>{{ name }}</code><el-tag size="small" type="info" effect="plain">{{ { TEXT: '文本', NUMBER: '数字', BOOLEAN: '布尔值' }[type] }}</el-tag><span v-if="original.includes(String(name))" class="field-persisted">{{ $t('workbench.saved') }}</span><el-button v-else-if="editable" link type="danger" :aria-label="`移除字段 ${name}`" @click="delete form.fields[name]">{{ $t('workbench.remove') }}</el-button></div>
+              <div v-for="(type, name) in form.fields" :key="name" class="memory-field-row"><code>{{ name }}</code><el-tag size="small" type="info" effect="plain">{{ { TEXT: '文本', NUMBER: '数字', BOOLEAN: '布尔值' }[type] }}</el-tag><el-input-number v-if="!busy" class="expiry-days" :model-value="form.expiryDays?.[name] ?? 0" :min="0" :max="3650" :precision="0"
+                size="small" controls-position="right" :aria-label="$t('agentMemory.retention') + ' ' + name"
+                @update:model-value="retention(String(name), $event)" /><span v-if="original.includes(String(name))" class="field-persisted">{{ $t('workbench.saved') }}</span><el-button v-else-if="editable" link type="danger" :aria-label="`移除字段 ${name}`" @click="remove(String(name))">{{ $t('workbench.remove') }}</el-button></div>
               <div v-if="!Object.keys(form.fields).length" class="field-empty"><strong>{{ $t('workbench.memoryPolicy.noFieldsYet') }}</strong><span>{{ $t('workbench.memoryPolicy.startWithAPreferredLanguageAreaOf') }}</span></div>
             </div>
             <div v-if="editable" class="new-field"><el-input v-model="newName" :aria-label="$t('workbench.memoryPolicy.newFieldName')" :placeholder="$t('workbench.memoryPolicy.fieldNameEGPrimaryLanguage')" maxlength="48" :aria-invalid="!!fieldError" @input="fieldError = ''" @keydown.enter.prevent="!$event.isComposing && add()" /><el-select v-model="newType" :aria-label="$t('workbench.memoryPolicy.fieldType')"><el-option :label="$t('workbench.text')" value="TEXT" /><el-option :label="$t('workbench.number')" value="NUMBER" /><el-option :label="$t('workbench.memoryPolicy.boolean')" value="BOOLEAN" /></el-select><el-button @click="add">{{ $t('workbench.memoryPolicy.addField') }}</el-button></div>
             <p v-if="fieldError" class="field-help field-error" role="alert">{{ t('agentMemory.' + fieldError) }}</p>
             <p v-else class="field-help">{{ $t('workbench.memoryPolicy.startFieldNamesWithALowercaseLetter') }}</p>
+          </section>
+          <section class="policy-review">
+            <div><h3>{{ $t('agentMemory.background') }}</h3><p>{{ $t('agentMemory.backgroundHelp') }}</p></div>
+            <el-switch v-model="form.backgroundExtraction" :aria-label="$t('agentMemory.background')" />
           </section>
           <section v-if="scope === 'AGENT_USER'" class="policy-review">
             <div><h3>{{ $t('agentMemory.entities') }}</h3><p>{{ $t('agentMemory.entityPolicy') }}</p></div>
@@ -130,6 +149,7 @@ h3 { margin: 0; color: var(--el-text-color-primary); font-size: 14px; font-weigh
 .policy-section :deep(.el-form-item__label) { font-size: 12px; color: var(--el-text-color-secondary); }
 .policy-section :deep(.el-textarea__inner) { padding: 12px 14px 24px; line-height: 1.8; }
 .field-count { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--el-fill-color); font-size: 11px; color: var(--el-text-color-regular); font-weight: 500; }
+.expiry-days { max-width: 95px; }
 .field-list { display: grid; gap: 0; margin-bottom: 12px; }
 .memory-field-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--el-border-color-lighter); margin-top: -1px; }
 .memory-field-row:first-child { border-radius: 7px 7px 0 0; }.memory-field-row:last-child { border-radius: 0 0 7px 7px; }.memory-field-row:only-child { border-radius: 7px; }

@@ -129,7 +129,7 @@ test('private agent configuration contains rules only and keeps shared experienc
 function policyEditor(respond) {
   const unmount = []
   const source = fs.readFileSync(__dirname + '/../src/pages/admin/agent-console/components/MemoryPolicyEditor.vue', 'utf8')
-    .match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + '\nexport const state={load,form,newName,newType,add,isDirty,savePending,busy,fieldError,promptMissing}'
+    .match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + '\nexport const state={load,form,newName,newType,add,retention,isDirty,savePending,busy,fieldError,promptMissing}'
   const context = { exports: {}, defineProps: () => ({ scope: 'AGENT_USER', agent: 7 }), defineExpose() {}, require: name => {
     if (name === 'vue') return { ...vue, onMounted() {}, onBeforeUnmount: fn => unmount.push(fn) }
     if (name === '@/utils/permission') return { hasPermission: () => true }
@@ -162,6 +162,23 @@ test('policy draft validation, revision and dirty state stay consistent with the
   assert.equal(s.newName.value, '')
   assert.equal(saved.reviewRequired, false)
   assert.equal(saved.fields.sex, 'TEXT'); assert.equal(s.form.value.revision, 5); assert.equal(s.isDirty.value, false)
+})
+
+test('per-field retention and background extraction survive saving a legacy policy', async () => {
+  let policy = { revision: 1, enabled: true, prompt: 'stable facts', fields: { city: 'TEXT', name: 'TEXT' } }
+  const { s } = policyEditor({
+    policy: async () => policy,
+    savePolicy: async (_, __, body) => { policy = { ...JSON.parse(JSON.stringify(body)), revision: policy.revision + 1 } },
+  })
+  await s.load()
+  s.retention('city', 7)
+  s.form.value.backgroundExtraction = true
+  assert.equal(await s.savePending(), true)
+  assert.deepEqual(policy.expiryDays, { city: 7 })
+  assert.equal(s.form.value.backgroundExtraction, true)
+  s.retention('city', 0)
+  assert.equal(await s.savePending(), true)
+  assert.deepEqual(policy.expiryDays, {})
 })
 
 test('a late policy response cannot write into an unmounted agent editor', async () => {

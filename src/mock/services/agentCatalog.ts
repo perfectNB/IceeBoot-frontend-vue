@@ -61,8 +61,18 @@ export function release(id: number, releaseId: string) {
   if (!row) throw new Error('发布版本不存在')
   return row
 }
+export function validateFallback(draft: AgentSpec) {
+  if (draft.fallbackModelConfigId != null) {
+    const primary = models.find(model => model.id === draft.modelConfigId)
+    const backup = models.find(model => model.id === draft.fallbackModelConfigId)
+    if (!backup?.enabled || !primary) throw new Error('请选择有效的主模型和兜底模型')
+    if (backup.provider === primary.provider && backup.model.trim().toLowerCase() === primary.model.trim().toLowerCase()) throw new Error('兜底模型必须与主模型不同')
+  }
+}
+
 export function publish(id: number, spec = agentById(id).draft): ReleaseView {
   const agent = agentById(id)
+  validateFallback(spec)
   const row = { id: String(nextId()), version: agent.activeVersion + 1, createdAt: new Date().toISOString(), createdBy: 'Demo', spec: copy(spec) }
   history.set(id, [row, ...releases(id)])
   agent.activeReleaseId = row.id

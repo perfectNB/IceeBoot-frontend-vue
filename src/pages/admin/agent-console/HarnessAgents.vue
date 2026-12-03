@@ -62,6 +62,11 @@ const sections = computed(() => [
 ])
 const activeModels = computed(() => models.value.filter((model) => model.enabled))
 const selectedModel = computed(() => models.value.find((model) => model.id === form.value.modelConfigId))
+const fallbackModels = computed(() => activeModels.value.filter(model => model.id !== selectedModel.value?.id &&
+  !(model.provider === selectedModel.value?.provider && model.model.trim().toLowerCase() === selectedModel.value.model.trim().toLowerCase())))
+function changePrimary() {
+  if (!fallbackModels.value.some(model => model.id === form.value.fallbackModelConfigId)) form.value.fallbackModelConfigId = undefined
+}
 const selectedChildren = computed(() => agents.value.filter((agent) => form.value.childAgentIds.includes(agent.draft.id!)))
 const boundCount = computed(() => form.value.skillIds.length + form.value.toolIds.length + form.value.mcpIds.length + form.value.knowledgeIds.length)
 const isDirty = computed(() => JSON.stringify(form.value) !== savedSnapshot.value || !!memorySettings.value?.isDirty)
@@ -329,7 +334,7 @@ onMounted(refreshDirectory)
               </el-form-item>
             </div>
             <el-form-item label="运行模型" prop="modelConfigId" :rules="[{ required: true, message: '请选择运行模型', trigger: 'change' }]">
-              <el-select v-model="form.modelConfigId" :loading="modelState === 'loading'" filterable placeholder="选择模型连接">
+              <el-select v-model="form.modelConfigId" @change="changePrimary" :loading="modelState === 'loading'" filterable placeholder="选择模型连接">
                 <el-option
                   v-for="m in activeModels"
                   :key="m.id"
@@ -341,6 +346,12 @@ onMounted(refreshDirectory)
               <p v-else-if="modelState === 'error'" class="field-help">模型加载失败。<el-button link type="primary" @click="loadModels">重试</el-button></p>
               <p v-else-if="!activeModels.length" class="field-help">暂无可用模型，请先在「模型连接」新增并启用一个连接，再刷新此页。</p>
               <p v-else class="field-help">{{ selectedModel ? `${selectedModel.provider} · ${selectedModel.model}` : '选择后台已配置的模型连接，无需重复填写密钥。' }}</p>
+            </el-form-item>
+            <el-form-item label="兜底模型（可选）">
+              <el-select v-model="form.fallbackModelConfigId" clearable filterable placeholder="选择备用模型" :disabled="!selectedModel">
+                <el-option v-for="model in fallbackModels" :key="model.id" :value="model.id!" :label="model.name + ' · ' + model.model" />
+              </el-select>
+              <p class="field-help">主模型在返回首个响应前失败时，自动尝试此模型一次。</p>
             </el-form-item>
             <div v-if="selectedModel" class="selection-summary"><el-icon><Cpu /></el-icon><div><strong>{{ selectedModel.name }}</strong><span>{{ selectedModel.model }} · 模型参数默认继承此连接</span></div></div>
             <el-collapse class="advanced-settings">

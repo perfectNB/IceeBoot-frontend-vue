@@ -28,6 +28,8 @@ export interface ModelConfig {
   baseUrl: string
   apiKey: string
   model: string
+  inputPricePerMillion?: number
+  outputPricePerMillion?: number
   contextWindow?: number
   enabled: boolean
   generation: Generation
@@ -74,6 +76,7 @@ export interface AgentSpec {
   avatar: string
   prompt: string
   modelConfigId?: number
+  fallbackModelConfigId?: number
   maxRounds: number
   enabled: boolean
   sandboxEnabled: boolean
@@ -351,6 +354,8 @@ function capabilityPayload(value: Capability) {
 
 export type UsagePeriod = 'TODAY' | 'MONTH' | 'ALL'
 export interface UsageRow {
+  agentId?: number
+  agentName?: string
   label: string
   provider: string | null
   calls: number
@@ -364,6 +369,7 @@ export interface UsageRow {
 }
 export interface UsageOverview {
   updatedAt: string
+  agents: UsageRow[]
   models: UsageRow[]
   days: UsageRow[]
 }

@@ -4,7 +4,7 @@ export const totalTokens = (row: UsageRow) => row.inputTokens + row.outputTokens
 export const numberText = (value: number | null) => value == null ? '—' : value.toLocaleString('zh-CN')
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 1 })
 export const shortNumber = (value: number) => compact.format(value)
-const cny = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
+const cny = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 8 })
 export const costText = (value: number | null) => value == null ? '未计价' : cny.format(value)
 
 export function sumUsage(rows: UsageRow[], label = ''): UsageRow {

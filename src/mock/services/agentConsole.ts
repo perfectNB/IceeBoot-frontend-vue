@@ -1,6 +1,6 @@
 import { mockUsageOverview } from './agentUsage'
 import type { AgentConsoleApi, AgentSchedule, AgentScheduleRequest, AgentSpec, SkillImportDraft } from '@/api/agentConsole'
-import { agents, agentById, capabilities, copy, models, nextId, publish, release, releases, removeRow, saveRow } from './agentCatalog'
+import { agents, validateFallback, agentById, capabilities, copy, models, nextId, publish, release, releases, removeRow, saveRow } from './agentCatalog'
 import { chat } from './agentConversation'
 import { demoUserId } from './auth'
 
@@ -28,7 +28,13 @@ export const mockAgentConsole: AgentConsoleApi = {
   usageOverview: mockUsageOverview,
   ...chat,
   models: async () => copy(models),
-  saveModel: async body => saveRow(models, { ...body, apiKey: body.apiKey ? '********' : '' }),
+  saveModel: async body => {
+    if ((body.inputPricePerMillion == null) !== (body.outputPricePerMillion == null) ||
+        [body.inputPricePerMillion, body.outputPricePerMillion].some(price => price != null && (!Number.isFinite(price) || price < 0))) {
+      throw new Error('请填写有效的输入和输出单价')
+    }
+    return saveRow(models, { ...body, apiKey: body.apiKey ? '********' : '' })
+  },
   deleteModel: async id => removeRow(models, row => row.id === id),
   invokeModel: async (_id, input) => '演示回复：' + input,
   capabilities: async kind => copy(capabilities.filter(row => !kind || row.kind === kind)),
@@ -46,6 +52,7 @@ export const mockAgentConsole: AgentConsoleApi = {
   },
   agents: async () => copy(agents),
   saveAgent: async body => {
+    validateFallback(body)
     if (agents.some(row => row.draft.code === body.code && row.draft.id !== body.id)) throw new Error('智能体编码重复')
     if (body.id != null) {
       const agent = agentById(body.id)

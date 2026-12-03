@@ -604,3 +604,19 @@ test('personal approval search filters the case title before paging each authori
   await login('admin')
   assert.equal((await api.casePage('mine', 1, 10, '', 'VOID')).total, 0)
 })
+
+test('agent fallback rejects duplicate connections to one model and keeps distinct models and tariffs', async () => {
+  const { load } = demo()
+  const { mockAgentConsole: api } = load('@/mock/services/agentConsole')
+  const [primary] = await api.models()
+  const { draft } = (await api.agents())[0]
+  const alias = await api.saveModel({ ...primary, id: undefined, name: 'same model' })
+  await assert.rejects(api.saveAgent({ ...draft, fallbackModelConfigId: alias.id }), /兜底模型/)
+  await assert.rejects(api.saveModel({ ...alias, inputPricePerMillion: 1 }), /单价/)
+  const backup = await api.saveModel({ ...alias, model: 'backup', inputPricePerMillion: 2, outputPricePerMillion: 8 })
+  const saved = await api.saveAgent({ ...draft, fallbackModelConfigId: backup.id })
+  assert.equal(saved.draft.fallbackModelConfigId, backup.id)
+  assert.equal((await api.models()).find(model => model.id === backup.id).outputPricePerMillion, 8)
+  const overview = await api.usageOverview('ALL')
+  assert.equal(overview.agents[0].costCny, overview.models.reduce((sum, model) => sum + model.costCny, 0))
+})

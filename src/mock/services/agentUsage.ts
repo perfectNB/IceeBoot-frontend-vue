@@ -23,5 +23,5 @@ export async function mockUsageOverview(period: UsagePeriod, now = new Date()): 
     if (period !== 'ALL' || offset < 30) days.push(sumUsage(entries, label))
   }
   const models = [...groups].map(([model, rows]) => ({ ...sumUsage(rows, model), provider: rows[0]!.provider }))
-  return { updatedAt: now.toLocaleString('sv-SE').replace(' ', 'T'), models: models.sort((a, b) => totalTokens(b) - totalTokens(a)), days }
+  return { updatedAt: now.toLocaleString('sv-SE').replace(' ', 'T'), agents: models.length ? [{ ...sumUsage(models, 'ops-demo'), agentId: 1, agentName: '运行助手' }] : [], models: models.sort((a, b) => totalTokens(b) - totalTokens(a)), days }
 }

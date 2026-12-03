@@ -78,6 +78,10 @@ function providerChanged(value: Provider) {
 }
 async function save() {
   if (!jsonValid.value || !(await formRef.value?.validate().catch(() => false))) return
+  if ((form.value.inputPricePerMillion == null) !== (form.value.outputPricePerMillion == null)) {
+    ElMessage.warning('请同时填写输入和输出单价')
+    return
+  }
   saving.value = true
   try {
     await agentConsole.saveModel(form.value)
@@ -188,6 +192,11 @@ onMounted(load)
           <el-form-item label="模型名称" prop="model" :rules="[{ required: true, whitespace: true, message: '请填写实际模型名称', trigger: 'blur' }]"><el-input v-model="form.model" placeholder="填写服务提供方的实际模型名称" /><p class="field-help">这是请求中的模型标识，不是上方的连接名称。</p></el-form-item>
           <el-form-item label="API Key" prop="apiKey" :rules="[{ required: true, message: '请填写 API Key', trigger: 'blur' }]"><el-input v-model="form.apiKey" type="password" show-password autocomplete="new-password" :placeholder="form.id ? '保留星号表示不修改' : '填写此连接使用的 API Key'" /><p class="field-help">{{ form.id ? '保留 ******** 表示继续使用原密钥；输入新值会替换。' : '保存后加密存储，后续编辑只显示脱敏占位符。' }}</p></el-form-item>
         </div>
+        <div class="form-grid">
+          <el-form-item label="输入单价（元 / 百万 Token）"><el-input-number v-model="form.inputPricePerMillion" :min="0" :max="99999999.999999" :precision="6" :controls="false" placeholder="可选" /></el-form-item>
+          <el-form-item label="输出单价（元 / 百万 Token）"><el-input-number v-model="form.outputPricePerMillion" :min="0" :max="99999999.999999" :precision="6" :controls="false" placeholder="可选" /></el-form-item>
+        </div>
+        <p class="field-help">填 0 表示免费。新单价用于后续调用，已记录费用保留原金额。</p>
         <div class="setting-switch-row"><div><strong>启用连接</strong><p>启用后，智能体可以选择此连接作为运行模型。</p></div><el-switch v-model="form.enabled" aria-label="启用模型连接" /></div>
         <el-collapse v-model="advanced" class="advanced-settings">
           <el-collapse-item title="默认模型参数 · 可选" name="generation">

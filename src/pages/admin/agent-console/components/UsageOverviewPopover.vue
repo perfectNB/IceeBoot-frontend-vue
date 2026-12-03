@@ -8,7 +8,7 @@ import UsageDetailTable from './UsageDetailTable.vue'
 const periods = { TODAY: '今日', MONTH: '本月', ALL: '累计' } as const
 const visible = ref(false)
 const period = ref<UsagePeriod>('MONTH')
-const view = ref<'models' | 'trend'>('models')
+const view = ref<'models' | 'agents' | 'trend'>('models')
 const details = ref(false)
 const expanded = ref(false)
 const data = ref<UsageOverview>()
@@ -103,7 +103,7 @@ const breakdown = [
           </div>
           <nav class="controls" aria-label="用量视图">
             <template v-if="!details">
-              <button v-for="tab in (['models', 'trend'] as const)" :key="tab" :aria-pressed="view === tab" @click="view = tab">{{ tab === 'models' ? '模型分布' : '每日趋势' }}</button>
+              <button v-for="tab in (['models', 'agents', 'trend'] as const)" :key="tab" :aria-pressed="view === tab" @click="view = tab">{{ tab === 'models' ? '模型分布' : tab === 'agents' ? '智能体费用' : '每日趋势' }}</button>
             </template>
             <b v-else>{{ periods[period] }}用量明细</b>
             <el-button link type="primary" @click="details = !details">{{ details ? '返回图表' : '查看明细 ›' }}</el-button>
@@ -112,15 +112,17 @@ const breakdown = [
           <template v-else-if="details">
             <p class="note">输入已含缓存用量。缓存仅汇总可确认的数量，缺少记录以「—」显示。</p>
             <UsageDetailTable :rows="data.models" />
+            <UsageDetailTable :rows="data.agents || []" agent />
             <UsageDetailTable :rows="days" daily />
           </template>
+          <UsageDetailTable v-else-if="view === 'agents'" :rows="data.agents || []" agent />
           <template v-else>
             <div class="legend"><span>{{ view === 'models' ? data.models.length + ' 个模型 / 供应商' : (period === 'ALL' ? '近 30 天' : periods[period]) }}</span><i />输入<i class="output" />输出</div>
             <template v-if="view === 'models'">
               <div v-for="row in shown" :key="JSON.stringify([row.label, row.provider])" class="model-row">
                 <div class="model-name"><b :title="row.label">{{ row.label }}</b><small>{{ row.provider || '供应商未记录' }}</small></div>
                 <div class="bars" aria-hidden="true"><i :style="{ width: width(row.inputTokens, modelMax) }" /><i class="output" :style="{ width: width(row.outputTokens, modelMax) }" /></div>
-                <span>{{ reportedTokens(row, totalTokens(row), true) }} <small>{{ totalTokens(summary) ? (100 * totalTokens(row) / totalTokens(summary)).toFixed(1) + '%' : '—' }}</small></span>
+                <span>{{ costText(row.costCny) }} <small v-if="row.pricedCalls && row.pricedCalls < row.calls">部分计价</small> · {{ reportedTokens(row, totalTokens(row), true) }} <small>{{ totalTokens(summary) ? (100 * totalTokens(row) / totalTokens(summary)).toFixed(1) + '%' : '—' }}</small></span>
               </div>
               <el-button v-if="data.models.length > 6" link type="primary" @click="expanded = !expanded">{{ expanded ? '收起' : '展开其余 ' + (data.models.length - 6) + ' 个模型' }}</el-button>
             </template>

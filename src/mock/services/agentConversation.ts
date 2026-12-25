@@ -3,12 +3,20 @@ import type { AgentConsoleApi, AgentInteraction, AgentFile, AgentMessage, AgentP
 import { agents, agentById, copy, nextId, release } from './agentCatalog'
 import { demoUserId } from './auth'
 
+// @author CodeIcee
+interface DemoRun {
+  run: RunView
+  events: AgentProgress[]
+  interactions: AgentInteraction[]
+  resume?: () => void
+  subscribers: Set<(event: AgentProgress) => void>
+}
 interface Conversation {
   user: number
   session: AgentSession
   messages: AgentMessage[]
   files: Map<string, { info: AgentFile; blob: Blob; runId: string }>
-  runs: Map<string, { run: RunView; events: AgentProgress[]; interactions: AgentInteraction[] }>
+  runs: Map<string, DemoRun>
 }
 const history: Conversation[] = []
 const now = () => new Date().toISOString()
@@ -24,15 +32,39 @@ function create(agentId: number, title = '新对话') {
   history.push({ user: demoUserId(), session, messages: [], files: new Map(), runs: new Map() })
   return copy(session)
 }
+// 访问已超时的演示挂起任务时清理待办，离开页面无需保留轮询器。
 function locate(runId: string) {
   for (const row of own()) {
     const entry = row.runs.get(runId)
-    if (entry) return entry
+    if (!entry) continue
+    if (entry.interactions.some(item => item.status === 'PENDING' && item.expiresAt <= Date.now())) entry.resume?.()
+    return entry
   }
   throw new Error('运行记录不存在')
 }
 
-// 按会话发布版本决定演示任务是否等待提问和工具授权。
+// 关闭页面只取消订阅，用户回到会话时继续从同一演示任务接收事件。
+function subscribe(entry: DemoRun, emit: (event: AgentProgress) => void, signal?: AbortSignal) {
+  return new Promise<void>(resolve => {
+    // 清理本次连接的监听器。
+    function finish() {
+      signal?.removeEventListener('abort', finish)
+      entry.subscribers.delete(receive)
+      resolve()
+    }
+    // 每个订阅者持有独立事件副本。
+    function receive(event: AgentProgress) {
+      emit(copy(event))
+      if (event.type === 'RUN_FINISHED' || event.type === 'ERROR') finish()
+    }
+    if (signal?.aborted) return finish()
+    signal?.addEventListener('abort', finish, { once: true })
+    entry.subscribers.add(receive)
+    entry.events.forEach(receive)
+  })
+}
+
+// 演示任务独立于页面运行，挂起后只等人工答复或显式停止。
 async function execute(code: string, input: string, sessionId?: string, emit?: (event: AgentProgress) => void, signal?: AbortSignal, attachments: string[] = []) {
   const agent = agents.find(row => row.draft.code === code)
   if (!agent?.draft.id || !agent.activeVersion) throw new Error('请先发布智能体')
@@ -42,6 +74,9 @@ async function execute(code: string, input: string, sessionId?: string, emit?: (
   const run: RunView = { id: runId, rootRunId: runId, parentRunId: '', agentId: id, agentCode: code, version: chat.session.version,
     userId: String(chat.user), status: 'RUNNING', input, output: '', error: '', inputTokens: 0, outputTokens: 0, usageKnown: false, startedAt: now(), finishedAt: '' }
   const events: AgentProgress[] = []
+  const interactions: AgentInteraction[] = []
+  const entry: DemoRun = { run, events, interactions, subscribers: new Set() }
+  chat.runs.set(runId, entry)
   // 模拟 SSE 进度包，人工协作阶段返回实际待办标识。
   function event(type: AgentProgress['type'], title: string, text = '', item?: AgentInteraction) {
     const row = { sequence: events.length + 1, type, rootRunId: runId, runId, parentRunId: '', agentCode: code,
@@ -52,21 +87,23 @@ async function execute(code: string, input: string, sessionId?: string, emit?: (
       row.status = 'WAITING_HUMAN'
     }
     events.push(row)
-    emit?.(copy(row))
+    if (!signal?.aborted) emit?.(copy(row))
+    for (const listener of entry.subscribers) listener(row)
   }
-  const interactions: AgentInteraction[] = []
-  chat.runs.set(runId, { run, events, interactions })
+
   for (const key of attachments) {
     const file = chat.files.get(key)
     if (file) file.runId = runId
   }
   if (chat.session.title === '新对话') chat.session.title = input.slice(0, 80)
   chat.messages.push({ id: nextId(), runId, role: 'user', content: input, status: 'SUCCEEDED', createTime: now() })
+  const response: AgentMessage = { id: nextId(), runId, role: 'assistant', content: '', status: 'RUNNING', createTime: now() }
+  chat.messages.push(response)
   agent.callCount++
   event('RUN_STARTED', '开始演示')
   if (emit) {
     const spec = release(id, chat.session.releaseId).spec
-    const base = { runId, agentCode: code, expiresAt: Date.now() + 60000, status: 'PENDING' as const }
+    const base = { runId, agentCode: code, expiresAt: Date.now() + 24 * 60 * 60 * 1000, status: 'PENDING' as const }
     if (spec.askHumanEnabled) interactions.push({ ...base, id: String(nextId()), kind: 'QUESTION',
       question: '希望以什么格式查看演示结果？', options: ['简要说明', '详细列表'], toolName: 'ask_human', preview: '' })
     if (spec.confirmTools?.length) {
@@ -75,19 +112,18 @@ async function execute(code: string, input: string, sessionId?: string, emit?: (
       interactions.push({ ...base, id: String(nextId()), kind: 'CONFIRM', question: '是否允许本次演示操作？',
         options: [], toolName, preview: '本地演示，不执行外部请求。' })
     }
-    for (const item of interactions) event('PHASE', '等待你的回复', item.question, item)
-    while (interactions.some(item => item.status === 'PENDING')) {
-      if (signal?.aborted || run.cancelRequested || interactions.some(item => item.status === 'REJECTED')) {
-        run.status = 'CANCELLED'
-        break
-      }
-      if (Date.now() >= base.expiresAt) {
-        run.status = 'TIMED_OUT'
-        break
-      }
-      await new Promise(resolve => setTimeout(resolve, 100))
+    if (interactions.length) {
+      run.status = 'WAITING_HUMAN'
+      response.status = run.status
+      const decision = new Promise<void>(resolve => { entry.resume = resolve })
+      for (const item of interactions) event('PHASE', '等待你的回复', item.question, item)
+      await decision
+      entry.resume = undefined
+      if (Date.now() >= base.expiresAt) run.status = 'TIMED_OUT'
+      else if (run.cancelRequested || interactions.some(item => item.status === 'REJECTED')) run.status = 'CANCELLED'
+      else run.status = 'RUNNING'
+      response.status = run.status
     }
-    if (interactions.some(item => item.status === 'REJECTED')) run.status = 'CANCELLED'
     for (const item of interactions) {
       if (item.status !== 'PENDING') continue
       if (run.status === 'TIMED_OUT') item.status = 'EXPIRED'
@@ -98,7 +134,7 @@ async function execute(code: string, input: string, sessionId?: string, emit?: (
   for (const part of ['这是本地演示回复。', '收到你的消息：', input]) {
     await new Promise(resolve => setTimeout(resolve, 100))
     if (run.status !== 'RUNNING') break
-    if (signal?.aborted || run.cancelRequested) { run.status = 'CANCELLED'; break }
+    if (run.cancelRequested) { run.status = 'CANCELLED'; break }
     run.output += part
     event('TEXT_DELTA', '输出回复', part)
   }
@@ -111,7 +147,8 @@ async function execute(code: string, input: string, sessionId?: string, emit?: (
   }
   run.finishedAt = now()
   chat.session.updateTime = run.finishedAt
-  chat.messages.push({ id: nextId(), runId, role: 'assistant', content: run.output, status: run.status, createTime: now() })
+  response.status = run.status
+  response.content = run.output
   event(run.status === 'SUCCEEDED' ? 'RUN_FINISHED' : 'ERROR', '结束演示', run.status === 'SUCCEEDED' ? run.output : '已停止')
   return { sessionId: chat.session.sessionId, runId, output: run.output, inputTokens: 0, outputTokens: 0, usageKnown: false }
 }
@@ -128,12 +165,13 @@ export const chat: Pick<AgentConsoleApi, ChatMethods> = {
   reply: async (code, runId, id, value) => {
     const entry = locate(runId)
     const item = entry.interactions.find(row => row.id === id)
-    if (entry.run.agentCode !== code || !item || item.status !== 'PENDING' || item.expiresAt <= Date.now()) return false
+    if (entry.run.agentCode !== code || entry.run.cancelRequested || !item || item.status !== 'PENDING' || item.expiresAt <= Date.now()) return false
     if (item.kind === 'QUESTION' && 'answer' in value && value.answer.trim()) item.status = 'ANSWERED'
     else if (item.kind === 'CONFIRM' && 'approved' in value) {
       if (value.approved) item.status = 'APPROVED'
       else item.status = 'REJECTED'
     } else return false
+    if (item.status === 'REJECTED' || !entry.interactions.some(row => row.status === 'PENDING')) entry.resume?.()
     return true
   },
   // 模拟授权画像和已完成轮次的原文检索。
@@ -157,8 +195,20 @@ export const chat: Pick<AgentConsoleApi, ChatMethods> = {
   createSession: async (id, title) => create(id, title),
   messages: async (id, session, before) => copy(conversation(id, session).messages.filter(row => before == null || row.id < before).slice(-100)),
   invoke: execute,
-  invokeStream: async (code, input, session, onEvent, signal, attachments) => {
-    await execute(code, input, session, onEvent, signal, attachments)
+  // 模拟提交回执，在断线时立即释放页面等待，不取消任务。
+  invokeStream: async (code, input, session, onEvent, signal, attachments, accepted) => {
+    await new Promise<void>((resolve, reject) => {
+      // 模拟事件到达前先交付原任务编号。
+      const receive = (event: AgentProgress) => {
+        if (event.type === 'RUN_STARTED') accepted?.(event.rootRunId)
+        onEvent(event)
+      }
+      // 模拟卸载，只释放等待本次流的页面。
+      const detach = () => resolve()
+      signal?.addEventListener('abort', detach, { once: true })
+      execute(code, input, session, receive, signal, attachments).then(detach, reject)
+        .finally(() => signal?.removeEventListener('abort', detach))
+    })
   },
   // 演示环境按当前用户和智能体查找会话回执。
   jobStatus: async (code, id) => {
@@ -168,12 +218,28 @@ export const chat: Pick<AgentConsoleApi, ChatMethods> = {
     return { runId: id, sessionId: session.sessionId, status: run.status, lastSequence: events.length,
       output: run.output, error: run.error }
   },
-  resumeRun: async (_code, id, onEvent) => { locate(id).events.forEach(onEvent) },
-  stopJob: async (_code, id) => { locate(id).run.cancelRequested = true },
+  // 只重放当前账号在指定智能体下的任务。
+  resumeRun: async (code, id, onEvent, signal) => {
+    const entry = locate(id)
+    if (entry.run.agentCode !== code) throw new Error('任务不存在')
+    await subscribe(entry, onEvent, signal)
+  },
+  // 取消后立刻唤醒挂起任务，禁止再答复。
+  stopJob: async (code, id) => {
+    const entry = locate(id)
+    if (entry.run.agentCode !== code) throw new Error('任务不存在')
+    entry.run.cancelRequested = true
+    entry.resume?.()
+  },
   progress: async (id, session, run) => copy(conversation(id, session).runs.get(run)?.events ?? []),
   runs: async () => copy(own().flatMap(row => [...row.runs.values()].map(entry => entry.run)).reverse()),
   run: async id => ({ agents: [copy(locate(id).run)], modelCalls: [], totalInputTokens: 0, totalOutputTokens: 0, usageKnown: false }),
-  cancelRun: async id => { locate(id).run.cancelRequested = true },
+  // 从运行记录取消同样唤醒本地等待任务。
+  cancelRun: async id => {
+    const entry = locate(id)
+    entry.run.cancelRequested = true
+    entry.resume?.()
+  },
   quota: async () => ({ usageDay: now().slice(0, 10), usedRequests: own().flatMap(row => [...row.runs.values()]).filter(row => row.run.startedAt.slice(0, 10) === now().slice(0, 10)).length, dailyLimit: 0, remainingRequests: null }),
   uploadFile: async (id, session, file, progress) => {
     const info: AgentFile = { id: String(nextId()), kind: 'ATTACHMENT', name: file.name, sizeBytes: file.size, sha256: '', createTime: now() }

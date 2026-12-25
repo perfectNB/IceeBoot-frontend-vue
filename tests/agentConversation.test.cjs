@@ -10,9 +10,9 @@ function page(api, permissions=()=>true, sessionStorage, owner=1, timer=()=>0) {
  if (!api.invokeStream) api.invokeStream = (code, text, session) => api.invoke?.(code, text, session)
  const unmount=[]
  const source=fs.readFileSync(__dirname+'/../src/pages/admin/agent-console/components/AgentConversation.vue','utf8').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]+`
- export const state={select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,interactionSignal,interactionRun,loadTrace,stop,streamError,showTrace,eventFailed,upload,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
+ export const state={select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,interactionSignal,interactionRun,loadTrace,stop,streamError,showTrace,eventFailed,upload,pasteImage,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
- const context={exports:{},sessionStorage,AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:timer,clearTimeout:()=>{},require:(name)=>{
+ const context={exports:{},URL,sessionStorage,AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:timer,clearTimeout:()=>{},require:(name)=>{
   if(name==='vue') return {...vue,onMounted:()=>{},onBeforeUnmount:(fn)=>unmount.push(fn)}
   if(name==='markdown-it') return {default:require('markdown-it')}
   if(name==='element-plus') return {ElMessage:{error:()=>{},warning:()=>{}},ElMessageBox:{confirm:async()=>{}}}
@@ -155,6 +155,18 @@ test('uploads stay in the selected session and oversized batches are rejected be
  assert.equal(picker.value,'')
  await s.upload({target:{files:[{name:'big',size:21*1024*1024}],value:'selected'}})
  assert.equal(calls.length,1)
+})
+test('PDF and Word files can be added together in the current conversation', async () => {
+  const { s } = page({
+    messages: async () => [],
+    uploadFile: async (_, sessionId, file) => ({
+      id: sessionId + '/' + file.name, name: file.name, sizeBytes: file.size, kind: 'ATTACHMENT',
+    }),
+  })
+  await s.select(session('docs'))
+  const files = [new File(['pdf'], '说明.pdf'), new File(['docx'], '合同.docx')]
+  await s.upload({ target: { files, value: 'selected' } })
+  assert.deepEqual(s.pendingAttachments.value.map(item => item.id), ['docs/说明.pdf', 'docs/合同.docx'])
 })
 test('a conversation cannot switch during an attachment upload',async()=>{
  let resolve
@@ -446,4 +458,88 @@ test('waiting phase targets the root conversation and leaves the subscription op
   await request
   assert.equal(s.sending.value, false)
   assert.equal(s.interactionRun.value, '')
+})
+
+
+// @author CodeIcee
+test('挂起后切换会话只释放读者，回到原任务后再排队且不重发输入', async () => {
+  const savedReply = { id: 2, runId: 'r', role: 'assistant', content: '', status: 'WAITING_HUMAN' }
+  let resumes = 0
+  let posts = 0
+  let stops = 0
+  let detached = 0
+  let finish
+  const { s } = page({
+    messages: async (_, id) => {
+      if (id === 'a') return [{ ...savedReply }]
+      return []
+    },
+    stopJob: async () => { stops++ },
+    invokeStream: async () => { posts++ },
+    resumeRun: async (code, id, emit, signal, _reconnect, status) => {
+      assert.equal(code, 'chat')
+      assert.equal(id, 'r')
+      resumes++
+      status({ runId: id, sessionId: 'a', status: 'WAITING_HUMAN' })
+      if (resumes === 1) {
+        await new Promise(resolve => signal.addEventListener('abort', () => { detached++; resolve() }))
+        emit({ type: 'ERROR', text: '旧订阅', status: 'FAILED' })
+        return
+      }
+      status({ runId: id, sessionId: 'a', status: 'QUEUED' })
+      await new Promise(resolve => { finish = resolve })
+      savedReply.status = 'SUCCEEDED'
+      savedReply.content = '完成'
+      emit({ type: 'RUN_FINISHED', sequence: 2, rootRunId: id, runId: id, text: savedReply.content })
+    },
+  })
+  await s.select(session('a'))
+  await new Promise(setImmediate)
+  assert.equal(s.interactionRun.value, 'r')
+  s.input.value = '禁止再次提交'
+  await s.send()
+  await s.chooseSession(session('b'))
+  assert.equal(s.current.value.sessionId, 'b')
+  assert.equal(s.streamError.value, '')
+  assert.equal(detached, 1)
+  await s.chooseSession(session('a'))
+  await new Promise(setImmediate)
+  assert.equal(s.messages.value.at(-1).status, 'QUEUED')
+  finish()
+  await new Promise(setImmediate)
+  assert.equal(s.messages.value.at(-1).content, '完成')
+  assert.equal(resumes, 2)
+  assert.equal(posts, 0)
+  assert.equal(stops, 0)
+})
+
+
+// 仅对有权限用户主动粘贴的截图进行上传，本地预览随卸载释放。
+test('截图粘贴保留普通文本输入行为，屏蔽无权限上传', async () => {
+  let calls = 0
+  let blocked = 0
+  let allowed = false
+  const { s, unmount } = page({
+    messages: async () => [],
+    uploadFile: async (_, id, file) => {
+      calls++
+      assert.equal(id, 'photo')
+      return { id: 'f', name: file.name, sizeBytes: file.size }
+    },
+  }, permission => permission !== 'ai:file:upload:api' || allowed)
+  const photo = new File(['demo'], 'screenshot.png', { type: 'image/png' })
+  const paste = text => s.pasteImage({ clipboardData: { files: [photo], getData: () => text },
+    preventDefault: () => blocked++ })
+  await s.select(session('photo'))
+  await paste('')
+  allowed = true
+  await paste('文字')
+  assert.equal(calls, 0)
+  await paste('')
+  assert.equal(calls, 1)
+  assert.equal(blocked, 1)
+  const url = s.pendingAttachments.value[0].previewUrl
+  assert.match(url, /^blob:/)
+  unmount()
+  assert.equal(require('node:buffer').resolveObjectURL(url), undefined)
 })

@@ -101,6 +101,7 @@ export const mockUsers: User[] = [
       'ai:knowledge:update:api',
       'ai:mcp',
       'ai:mcp:create:api',
+      'ai:mcp:discover:api',
       'ai:mcp:delete:api',
       'ai:mcp:detail:api',
       'ai:mcp:list:api',

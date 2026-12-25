@@ -71,7 +71,18 @@ export const mockAgentConsole: AgentConsoleApi = {
   deleteModel: async id => removeRow(models, row => row.id === id),
   invokeModel: async (_id, input) => '演示回复：' + input,
   capabilities: async kind => copy(capabilities.filter(row => !kind || row.kind === kind)),
-  saveCapability: async body => saveRow(capabilities, body),
+  // 测试演示连接仅返回静态目录，不访问用户提供的地址。
+  discoverMcp: async () => [
+    { name: 'list_projects', description: '列出可访问的项目', signature: '1'.repeat(64), inputSchema: { type: 'object', properties: {} } },
+    { name: 'search_docs', description: '根据关键词搜索文档', signature: '2'.repeat(64),
+      inputSchema: { type: 'object', required: ['query'], properties: { query: { type: 'string', description: '关键词' } } } },
+  ],
+  // 演示模式同样不回显或保存 MCP 明文凭据。
+  saveCapability: async body => {
+    if (body.kind !== 'MCP' || !body.mcp) return saveRow(capabilities, body)
+    const headers = Object.fromEntries(Object.keys(body.mcp.headers).map(name => [name, '********']))
+    return saveRow(capabilities, { ...body, mcp: { ...body.mcp, headers } })
+  },
   deleteCapability: async (id, kind) => removeRow(capabilities, row => row.id === id && row.kind === kind),
   previewSkillArchive: async file => preview(file.name),
   previewGithubSkills: async body => preview(body.url),

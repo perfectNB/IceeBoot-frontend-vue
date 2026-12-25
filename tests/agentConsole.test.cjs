@@ -409,8 +409,8 @@ test('recall and human interactions use encoded owner paths and separate request
   ])
 })
 
-// 在独立上下文中验证弹窗和待办面板，保留组件自己的异步状态控制。
-function workbenchPanel(name, keys, props, api, permitted = () => true) {
+// 在独立上下文运行弹窗和待办面板，支持模拟工具选择的双向绑定。
+function workbenchPanel(name, keys, props, api, permitted = () => true, emit = () => {}) {
   const vue = require('vue')
   const source = fs.readFileSync(path.join(__dirname, '../src/pages/admin/agent-console/components', name + '.vue'), 'utf8')
     .match(/<script setup lang="ts">([\s\S]+?)<\/script>/)[1]
@@ -420,7 +420,7 @@ function workbenchPanel(name, keys, props, api, permitted = () => true) {
   let stop, mount, cleared = false
   const scope = vue.effectScope()
   const ctx = {
-    exports: {}, TextDecoder, defineProps: () => props, defineEmits: () => () => {},
+    exports: {}, URL, TextDecoder, defineProps: () => props, defineEmits: () => emit,
     setInterval: () => 43, clearInterval: id => { if (id === 43) cleared = true },
     require(name) {
       if (name === 'vue') return { ...vue, onMounted: f => { mount = f }, onBeforeUnmount: f => { stop = f } }
@@ -551,7 +551,7 @@ test('confirmation picker includes bound and inherited tools and supports exclus
   const vue = require('vue')
   const source = fs.readFileSync(path.join(__dirname, '../src/pages/admin/agent-console/HarnessAgents.vue'), 'utf8')
     .match(/<script setup lang="ts">([\s\S]+?)<\/script>/)[1]
-  const script = ts.transpileModule(source + '\nexport const state={form,section,confirmationTools,changeConfirmTools,agents}', {
+  const script = ts.transpileModule(source + '\nexport const state={form,section,confirmationTools,changeConfirmTools,agents,models,save}', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText
   const rows = {
@@ -570,6 +570,7 @@ test('confirmation picker includes bound and inherited tools and supports exclus
   try {
     scope.run(() => vm.runInNewContext(script, ctx))
     const s = ctx.exports.state
+    assert.deepEqual(clean(s.form.value.runLimits), { maxModelRequests: 50, maxToolCalls: 50, maxCallsPerTool: 15, repeatWarn: 3, repeatStop: 5 })
     assert.equal(s.form.value.askHumanEnabled, false)
     assert.equal(s.form.value.confirmTools.length, 0)
     Object.assign(s.form.value, { toolIds: [1], skillIds: [5], mcpIds: [4], knowledgeIds: [6], childAgentIds: [7], sandboxEnabled: true })
@@ -579,6 +580,12 @@ test('confirmation picker includes bound and inherited tools and supports exclus
     const codes = s.confirmationTools.value.map(item => item.code)
     for (const code of ['email', 'send', 'kb__search', 'policy', 'agent_helper', 'execute', 'deliver_artifact']) assert.ok(codes.includes(code))
     assert.equal(codes.includes('unused'), false)
+    assert.equal(codes.includes('view_image'), false)
+    s.models.value = [{ id: 101, visionEnabled: true }]
+    s.form.value.modelConfigId = 101
+    assert.ok(s.confirmationTools.value.some(item => item.code === 'view_image'))
+    s.form.value.sandboxEnabled = false
+    assert.equal(s.confirmationTools.value.some(item => item.code === 'view_image'), false)
     s.changeConfirmTools(['email', '*'])
     assert.deepEqual(clean(s.form.value.confirmTools), ['*'])
     s.changeConfirmTools(['*', ' send ', 'send'])
@@ -586,4 +593,97 @@ test('confirmation picker includes bound and inherited tools and supports exclus
   } finally {
     scope.stop()
   }
+})
+
+
+// @author CodeIcee
+test('MCP 测试只发连接字段，已选择的签名可随配置往返', async () => {
+  const result = { name: 'search', inputSchema: { type: 'object' }, description: '查找资料', signature: '1'.repeat(64) }
+  const body = { ...resources.MCP, id: 3, name: '测试', code: 'test', toolSignatures: { search: result.signature }, enabled: true }
+  const { api, calls } = apiWithMock((method, url, data) => {
+    if (url.endsWith('/discover')) return [result]
+    if (method === 'get') return [body]
+    return data
+  })
+  assert.deepEqual(await api.discoverMcp(body), [result])
+  assert.deepEqual(calls[0], { method: 'post', url: '/api/v1/agent-console/mcps/discover',
+    body: { id: body.id, url: body.url, headers: body.headers } })
+  const [row] = await api.capabilities('MCP')
+  assert.deepEqual(clean(row.mcp.toolSignatures), body.toolSignatures)
+  await api.saveCapability(row)
+  assert.deepEqual(calls.at(-1).body.toolSignatures, body.toolSignatures)
+  assert.deepEqual(calls.at(-1).body.allowedTools, ['search'])
+})
+
+// 变更需明确接受，已经下架和未授权的工具不能悄悄加入白名单。
+test('MCP 目录保留白名单、提示缺失工具、拦截签名变化及认证头跨地址复用', async () => {
+  const vue = require('vue')
+  const config = { ...resources.MCP, allowedTools: ['search', 'removed'], toolSignatures: { search: 'old', removed: 'removed' } }
+  const props = vue.reactive({ validHeaders: true, id: 1, originalUrl: config.url, modelValue: config })
+  const allowed = vue.ref(false)
+  let calls = 0
+  const mock = { discoverMcp: async () => {
+    calls++
+    return [{ name: 'search', signature: 'new' }, { name: 'extra', signature: 'other' }]
+  } }
+  const panel = workbenchPanel('McpToolPicker', 'valid,changes,missing,select,toggle,discover,credentialsChanged,catalog',
+    props, mock, () => allowed.value, (key, value) => { if (key === 'update:modelValue') props.modelValue = value })
+  const d = panel.state
+  try {
+    await d.discover()
+    assert.equal(calls, 0)
+    allowed.value = true
+    await d.discover()
+    assert.equal(d.valid.value, false)
+    assert.deepEqual(clean(d.changes.value), ['search'])
+    assert.deepEqual(clean(d.missing.value), ['removed'])
+    d.toggle('removed', false)
+    assert.equal(props.modelValue.toolSignatures.search, 'old')
+    assert.equal(d.valid.value, false)
+    d.select(props.modelValue.allowedTools, 'search')
+    assert.equal(d.valid.value, true)
+    assert.deepEqual(clean(props.modelValue.allowedTools), ['search'])
+    assert.deepEqual(clean(props.modelValue.toolSignatures), { search: 'new' })
+    props.modelValue.url = 'https://second.example/mcp'
+    await vue.nextTick()
+    assert.equal(d.credentialsChanged.value, true)
+    assert.equal(d.valid.value, false)
+    assert.equal(d.catalog.value, undefined)
+    assert.deepEqual(clean(props.modelValue.allowedTools), [])
+    await d.discover()
+    assert.equal(calls, 1)
+  } finally { panel.stop() }
+})
+
+// 同一根任务挂起后重新排队，游标仍保持单调，不得重新提交输入。
+test('等待人工的回执可以续接并跳过重复事件', async () => {
+  let count = 0
+  const { api, calls } = apiWithMock((method, url, emit) => {
+    if (method === 'get') return { status: 'WAITING_HUMAN', runId: 'r' }
+    count++
+    if (count === 1) emit({ type: 'PHASE', status: 'WAITING_HUMAN', sequence: 1 })
+    else {
+      emit({ type: 'PHASE', status: 'WAITING_HUMAN', sequence: 1 })
+      emit({ type: 'RUN_FINISHED', status: 'SUCCEEDED', sequence: 2 })
+    }
+  })
+  const rows = []
+  await api.resumeRun('chat', 'r', event => rows.push(event))
+  assert.deepEqual(rows.map(event => event.sequence), [1, 2])
+  assert.equal(calls.filter(row => row.method === 'post').length, 0)
+  assert.equal(calls.at(-1).url, '/api/v1/agents/chat/runs/r/events?after=1')
+})
+
+// 模型视觉能力和预算直接随对应表单提交，历史配置缺省时不补预算。
+test('模型和智能体配置分别传递图片开关和预算参数', async () => {
+  const { api, calls } = apiWithMock((_method, _url, body) => body)
+  await api.saveModel({ id: 9, name: '图片助手', visionEnabled: true })
+  assert.deepEqual(calls[0], { method: 'put', url: '/api/v1/agent-console/models', body: { id: 9, name: '图片助手', visionEnabled: true } })
+  const runLimits = { maxCost: 2, maxDailyCost: 10, maxSandboxSeconds: 300, maxInputTokens: 10000, maxOutputTokens: 2000,
+    maxTotalTokens: 12000, maxModelRequests: 20, maxToolCalls: 50, maxCallsPerTool: 15, repeatWarn: 3, repeatStop: 5 }
+  await api.saveAgent({ code: 'photo', runLimits })
+  assert.equal(calls[1].method, 'post')
+  assert.deepEqual(calls[1].body.runLimits, runLimits)
+  await api.saveAgent({ id: 7, code: 'old' })
+  assert.equal('runLimits' in calls[2].body, false)
 })

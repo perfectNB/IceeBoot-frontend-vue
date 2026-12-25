@@ -688,3 +688,38 @@ test('published demo assistant resumes after a question and confirmation and exp
     await run
   }
 })
+
+
+// @author CodeIcee
+test('演示控制台支持工具发现、隐藏认证头及等待人工时切换会话', async () => {
+  const { load, login } = demo()
+  const { agentConsole: api } = load('@/api/agentConsole')
+  await login('admin')
+  const [server] = await api.capabilities('MCP')
+  const [tool] = await api.discoverMcp(server.mcp)
+  server.mcp.headers = { Authorization: 'demo' }
+  server.mcp.allowedTools = [tool.name]
+  server.mcp.toolSignatures = { [tool.name]: tool.signature }
+  const saved = await api.saveCapability(server)
+  assert.equal(saved.mcp.headers.Authorization, '********')
+  assert.equal(saved.mcp.toolSignatures[tool.name], tool.signature)
+  const [agent] = await api.agents()
+  const { code, id } = agent.draft
+  await api.saveAgent({ ...agent.draft, askHumanEnabled: true, runLimits: { repeatStop: 5 } })
+  await api.publish(id)
+  const session = await api.createSession(id)
+  const controller = new AbortController()
+  let runId
+  const first = api.invokeStream(code, '继续任务', session.sessionId, () => {}, controller.signal, [], value => { runId = value })
+  controller.abort()
+  await first
+  assert.equal((await api.jobStatus(code, runId)).status, 'WAITING_HUMAN')
+  const [item] = await api.interactions(code, runId)
+  const events = []
+  const second = api.resumeRun(code, runId, event => events.push(event))
+  assert.ok(await api.reply(code, runId, item.id, { answer: '简要说明' }))
+  await second
+  assert.equal(events.at(-1).type, 'RUN_FINISHED')
+  assert.equal((await api.messages(id, session.sessionId)).length, 2)
+  assert.equal((await api.jobStatus(code, runId)).status, 'SUCCEEDED')
+})

@@ -32,6 +32,7 @@ const formRef = ref<FormInstance>(),
   input = ref(''),
   output = ref(''),
   selected = ref<ModelConfig>()
+// 只有用户明确开启图片输入后，模型才可接收图片。
 function empty(): ModelConfig {
   return {
     name: '',
@@ -41,6 +42,7 @@ function empty(): ModelConfig {
     apiKey: '',
     model: '',
     enabled: true,
+    visionEnabled: false,
     contextWindow: 128000,
     generation: { maxTokens: 8192, thinking: false, extra: {} },
   }
@@ -63,14 +65,18 @@ async function load() {
     loading.value = false
   }
 }
+// 兼容未配置视觉能力的旧版连接。
 function edit(row?: ModelConfig) {
   form.value = row ? JSON.parse(JSON.stringify(row)) : empty()
   form.value.generation ||= { extra: {} }
+  form.value.visionEnabled ??= false
   jsonValid.value = true
   advanced.value = []
   visible.value = true
 }
+// 切换供应商后需要重新确认其模型是否支持视觉。
 function providerChanged(value: Provider) {
+  form.value.visionEnabled = false
   form.value.baseUrl = providerBaseUrls[value]
   form.value.protocol =
     value === 'CLAUDE' ? 'ANTHROPIC' : value === 'GEMINI' ? 'GEMINI' : 'OPENAI_CHAT'
@@ -161,7 +167,7 @@ onMounted(load)
             <el-button v-if="!rows.length && hasPermission('ai:model:write')" type="primary" :icon="Plus" @click="edit()">新建连接</el-button>
           </el-empty>
         </template>
-        <el-table-column label="连接 / 模型" min-width="220"><template #default="{ row }"><div class="model-identity"><span class="provider-mark">{{ row.provider.slice(0, 2) }}</span><div><strong>{{ row.name }}</strong><span>{{ row.model }}</span></div></div></template></el-table-column>
+        <el-table-column label="连接 / 模型" min-width="220"><template #default="{ row }"><div class="model-identity"><span class="provider-mark">{{ row.provider.slice(0, 2) }}</span><div><strong>{{ row.name }} <el-tag v-if="row.visionEnabled" size="small" effect="plain">视觉</el-tag></strong><span>{{ row.model }}</span></div></div></template></el-table-column>
         <el-table-column prop="provider" label="供应商" width="130" />
         <el-table-column label="接入地址" min-width="220" show-overflow-tooltip><template #default="{ row }"><span class="model-endpoint">{{ row.baseUrl }}</span></template></el-table-column>
         <el-table-column label="协议" min-width="150"><template #default="{ row }"><span class="protocol-caption">{{ protocolLabels[row.protocol] || row.protocol }}</span></template></el-table-column>
@@ -197,6 +203,10 @@ onMounted(load)
           <el-form-item label="输出单价（元 / 百万 Token）"><el-input-number v-model="form.outputPricePerMillion" :min="0" :max="99999999.999999" :precision="6" :controls="false" placeholder="可选" /></el-form-item>
         </div>
         <p class="field-help">填 0 表示免费。新单价用于后续调用，已记录费用保留原金额。</p>
+        <div class="setting-switch-row">
+          <div><strong>图片输入</strong><p>确认此模型支持视觉后开启。智能体可直接看图，启用沙箱后还可查看工作区图片。</p></div>
+          <el-switch v-model="form.visionEnabled" aria-label="支持图片输入" />
+        </div>
         <div class="setting-switch-row"><div><strong>启用连接</strong><p>启用后，智能体可以选择此连接作为运行模型。</p></div><el-switch v-model="form.enabled" aria-label="启用模型连接" /></div>
         <el-collapse v-model="advanced" class="advanced-settings">
           <el-collapse-item title="默认模型参数 · 可选" name="generation">

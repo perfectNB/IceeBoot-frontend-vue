@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ChatLineSquare, CircleCheck, Clock, Cpu, Plus, Promotion, Search, User, VideoPause, Close, Document, Operation, Refresh, Paperclip, CopyDocument, ArrowDown } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
@@ -92,12 +92,19 @@ function applyPending(result?: AgentMessage | AgentJob) {
 const current = ref<AgentSession>()
 const messages = ref<AgentMessage[]>([])
 const input = ref('')
-const pendingAttachments = ref<(AgentFile & { reused?: boolean })[]>([])
+const pendingAttachments = ref<(AgentFile & { reused?: boolean; previewUrl?: string })[]>([])
+// 只保留本地待发送图片的临时预览，移除附件、切换会话或关闭面板时释放。
+watch(() => pendingAttachments.value.map(file => file.previewUrl), (activeUrls, previousUrls) => {
+  for (const url of previousUrls) {
+    if (url && !activeUrls.includes(url)) URL.revokeObjectURL(url)
+  }
+})
 const runFiles = ref<Record<string, AgentFile[]>>({})
 const fileLoading = ref<Record<string, boolean>>({})
 const fileErrors = ref<Record<string, string>>({})
 const uploading = ref(false), uploadPercent = ref(0), recovering = ref(false)
 const filePicker = ref<HTMLInputElement>()
+const attachmentHint = '可粘贴截图。每轮最多 5 个文件，共 20 MiB。无需沙箱可直接阅读 UTF-8 文本（TXT、MD、Markdown，每份 64 KiB 内）和普通 PDF、DOCX 正文（每份 2 MiB 内，PDF 最多 30 页，正文最多 64 KiB）。视觉模型可读 JPG、JPEG、PNG（每份 5 MiB、1600 万像素以内）。其他文件需使用沙箱。以本会话的发布版本为准。'
 function fileSize(bytes: number) { return bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB` }
 async function loadFiles(runId: string, event?: Event, refresh = false) {
   if (event && !(event.target as HTMLDetailsElement).open) return
@@ -127,12 +134,33 @@ async function removeAttachment(file: AgentFile & { reused?: boolean }) {
   if (!file.reused) await agentConsole.deleteFile(agentId(), current.value.sessionId, file.id)
   pendingAttachments.value = pendingAttachments.value.filter(row => row.id !== file.id)
 }
+// 只拦截主动粘贴的图片，普通文字仍由输入框接收。
+async function pasteImage(event: ClipboardEvent) {
+  if (!hasPermission('ai:file:upload:api') || !event.clipboardData || event.clipboardData.getData('text/plain')) return
+  const images = [...event.clipboardData.files].filter(file => ['image/jpeg', 'image/png'].includes(file.type))
+  if (!images.length) return
+  event.preventDefault()
+  await addAttachments(images)
+}
+
+// 清空文件选择器，移除之后仍可重复选取同一张图片。
 async function upload(event: Event) {
   const picker = event.target as HTMLInputElement
   const files = [...(picker.files || [])]
-  if (!files.length || uploading.value || sending.value || loading.value || pending.value) return
+  picker.value = ''
+  await addAttachments(files)
+}
+
+// 仅校验通用限制，图片输入与沙箱权限由后端依据会话的发布版本确认。
+async function addAttachments(files: File[]) {
+  if (!files.length || uploading.value || sending.value || loading.value || pending.value || failed.value || recovering.value) return
+  if (!hasPermission('ai:file:upload:api')) return
+  if (!current.value && !hasPermission('ai:session:create:api')) {
+    ElMessage.warning('请先选择已有会话，当前账号无法创建会话。')
+    return
+  }
   const total = files.reduce((sum, file) => sum + file.size, 0) + pendingAttachments.value.reduce((sum, file) => sum + file.sizeBytes, 0)
-  if (files.some(file => !file.size || file.size > 20 * 1024 * 1024) || total > 20 * 1024 * 1024 || files.length + pendingAttachments.value.length > 5) { ElMessage.warning('本轮最多 5 个附件，总量不超过 20MiB'); picker.value = ''; return }
+  if (files.some(file => !file.size || file.size > 20 * 1024 * 1024) || total > 20 * 1024 * 1024 || files.length + pendingAttachments.value.length > 5) { ElMessage.warning('本轮最多 5 个附件，总量不超过 20MiB'); return }
   uploading.value = true
   try {
     if (!current.value) {
@@ -145,9 +173,11 @@ async function upload(event: Event) {
       uploadPercent.value = 0
       const saved = await agentConsole.uploadFile(agentId(), session, file, percent => { if (alive) uploadPercent.value = percent })
       if (!alive) return
-      pendingAttachments.value.push(saved)
+      if (['image/jpeg', 'image/png'].includes(file.type) && file.size <= 5 * 1024 * 1024) {
+        pendingAttachments.value.push({ ...saved, previewUrl: URL.createObjectURL(file) })
+      } else pendingAttachments.value.push(saved)
     }
-  } finally { if (alive) uploading.value = false; picker.value = '' }
+  } finally { if (alive) uploading.value = false }
 }
 async function recover(message: AgentMessage) {
   if (!current.value || sending.value || pending.value || uploading.value || recovering.value) return
@@ -245,8 +275,9 @@ function toggleInspector() {
   if (inspectorOpen.value) inspectorOpen.value = false
   else void openInspector(canViewActivity.value ? inspectorTab.value : 'files')
 }
+// 挂起状态允许回到其他会话，切换仅断开当前订阅。
 async function chooseSession(session: AgentSession) {
-  if (sending.value || uploading.value || creating.value || recovering.value) return
+  if (cannotSwitch.value || uploading.value || creating.value || recovering.value) return
   if (current.value?.sessionId !== session.sessionId) await select(session)
   if (alive) historyVisible.value = false
 }
@@ -298,15 +329,17 @@ function mergeStored(rows: AgentMessage[]) {
   rows.forEach(row => saved.set(row.id, row))
   messages.value = [...saved.values()].sort((a, b) => a.id - b.id)
 }
-const statusLabels: Record<string, string> = { QUEUED: '排队中', RUNNING: '处理中', FAILED: '执行失败', CANCELLED: '已取消', TIMED_OUT: '执行超时', INTERRUPTED: '执行已中断' }
-// 排队任务同样占用会话，防止重复提交。
+const statusLabels: Record<string, string> = { WAITING_HUMAN: '等待答复', QUEUED: '排队中', RUNNING: '处理中', FAILED: '执行失败', CANCELLED: '已取消', TIMED_OUT: '执行超时', INTERRUPTED: '执行已中断' }
+// 等待答复时仍保留原会话和任务回执，禁止重复发送。
 function inProgress(row: { status: string }) {
-  return row.status === 'QUEUED' || row.status === 'RUNNING'
+  return row.status === 'QUEUED' || row.status === 'RUNNING' || row.status === 'WAITING_HUMAN'
 }
 const pending = computed(() => messages.value.some(inProgress))
 // 断线轮询也可从会话消息恢复根任务编号。
 const interactionRun = computed(() => assistantMessages.value.find(inProgress)?.runId || '')
 const interactionSignal = ref(0)
+const waitingForReply = computed(() => assistantMessages.value.some(row => row.status === 'WAITING_HUMAN'))
+const cannotSwitch = computed(() => stopping.value || (sending.value && !waitingForReply.value))
 let poll: ReturnType<typeof setTimeout> | undefined
 let generation = 0, alive = true
 // 流订阅暂不可用时同步消息状态，未落库的排队回执继续保留。
@@ -335,6 +368,9 @@ function scheduleRefresh() {
 onBeforeUnmount(() => {
   alive = false; generation++; clearTimeout(poll); clearTimeout(flushTimer); clearInterval(elapsedTimer)
   streamController?.abort()
+  for (const file of pendingAttachments.value) {
+    if (file.previewUrl) URL.revokeObjectURL(file.previewUrl)
+  }
 })
 const agentId = () => props.agent.draft.id!
 async function bottom(force = false) {
@@ -343,10 +379,18 @@ async function bottom(force = false) {
   if (following.value) { thread.value?.scrollTo({ top: thread.value.scrollHeight }); unseenChanges.value = false }
   else unseenChanges.value = true
 }
-// 刷新页面时按运行中的消息编号重放，旧任务仍可通过历史轮询同步。
+// 重新进入会话时按原编号续接，切换只释放挂起会话的订阅和定时器。
 async function select(session: AgentSession) {
-  if (sending.value || uploading.value) return
+  if (cannotSwitch.value || uploading.value) return
   const token = ++generation
+  clearTimeout(poll)
+  if (sending.value) {
+    clearTimeout(flushTimer)
+    flushTimer = undefined
+    clearInterval(elapsedTimer)
+    streamController?.abort()
+    sending.value = false
+  }
   current.value = session
   following.value = true; unseenChanges.value = false; olderLoading.value = false
   messages.value = []
@@ -413,8 +457,9 @@ async function loadSessions(append = false) {
     if (alive) { historyLoading.value = false; if (initial) loading.value = false }
   }
 }
+// 允许在待办处理前另开会话，原任务仍可从历史恢复。
 async function create() {
-  if (sending.value || creating.value || uploading.value || recovering.value) return
+  if (cannotSwitch.value || creating.value || uploading.value || recovering.value) return
   creating.value = true
   try {
     const session = await agentConsole.createSession(agentId())
@@ -454,7 +499,7 @@ async function send() {
   await runConversation()
 }
 
-// 新建与续接共用增量合并逻辑，续接不添加重复消息。
+// 恢复挂起任务时重放原始事件，切换后忽略旧订阅的所有回调。
 async function runConversation(resume?: AgentMessage) {
   sending.value = true
   streamError.value = ''
@@ -470,6 +515,7 @@ async function runConversation(resume?: AgentMessage) {
     text = messages.value.find(row => row.runId === resume.runId && row.role === 'user')?.content || ''
     phase.value = '正在恢复执行进度'
     if (resume.status === 'QUEUED') phase.value = '任务已排队，等待执行'
+    if (resume.status === 'WAITING_HUMAN') phase.value = '等待答复'
   }
   const attached = [...pendingAttachments.value]
   const now = new Date().toISOString()
@@ -478,7 +524,7 @@ async function runConversation(resume?: AgentMessage) {
   if (!resume) messages.value.push(user, reply)
   await bottom(true)
   if (!alive || token !== generation) return
-  elapsedTimer = setInterval(() => { elapsed.value++ }, 1000)
+  elapsedTimer = setInterval(() => { if (!waitingForReply.value) elapsed.value++ }, 1000)
   streamController = new AbortController()
   let buffer = ''
   const analysisBuffer = new Map<string, { event: AgentProgress; text: string }>()
@@ -514,9 +560,16 @@ async function runConversation(resume?: AgentMessage) {
     }
     const sessionId = current.value.sessionId
     receipt = receiptKey(sessionId)
-    // 队列阶段和游标过期时通过回执校准状态，避免重复生成。
+    // 挂起与答复后仍使用原任务，恢复排队不视作另一次提交。
     const syncStatus = (job: AgentJob) => {
       if (!alive || token !== generation || terminal || job.sessionId !== sessionId || job.runId !== liveRunId.value) return
+      if (job.status === 'WAITING_HUMAN') {
+        if (!waitingForReply.value) interactionSignal.value++
+        phase.value = '等待答复'
+        updateReply({ status: 'WAITING_HUMAN' })
+        started = false
+        return
+      }
       if (job.status === 'QUEUED') {
         if (started) return
         phase.value = queueTitle(job)
@@ -534,15 +587,17 @@ async function runConversation(resume?: AgentMessage) {
       if (job.status === 'SUCCEEDED') input.value = ''
       else streamError.value = job.error || statusLabels[job.status] || '本轮未完成'
     }
-    // 排队心跳到达时才刷新位置，已开始输出时忽略迟到的排队信号。
+    // 处理挂起、重新排队与续跑事件，心跳只在状态改变或排队时核对回执。
     const receive = (event: AgentProgress) => {
       if (!alive || token !== generation || terminal) return
       if (event.type === 'HEARTBEAT') {
+        if (event.status === 'WAITING_HUMAN' && waitingForReply.value) return
         if (!started && liveRunId.value) void agentConsole.jobStatus(props.agent.draft.code, liveRunId.value)
           .then(job => { if (!started) syncStatus(job) }).catch(() => { /* 保留 SSE 订阅，等待下次心跳 */ })
         return
       }
       if (!started) {
+        if (waitingForReply.value && event.status !== 'WAITING_HUMAN') interactionSignal.value++
         started = true
         updateReply({ status: 'RUNNING' })
       }
@@ -594,7 +649,12 @@ async function runConversation(resume?: AgentMessage) {
         const rows = traces.value[event.rootRunId] ||= []
         if (!rows.some(row => row.sequence === event.sequence)) rows.push(event)
       }
-      if (event.type === 'PHASE' && event.status === 'WAITING_HUMAN') interactionSignal.value++
+      if (event.type === 'PHASE' && event.status === 'WAITING_HUMAN') {
+        flushStreaming()
+        updateReply({ status: 'WAITING_HUMAN' })
+        interactionSignal.value++
+        started = false
+      }
       if (eventFailed(event) && canViewActivity.value) void openInspector('activity', messages.value.find(row => row.id === reply.id))
       if (event.type === 'ARTIFACT') void loadFiles(event.rootRunId, undefined, true)
       if (!['PHASE_FINISHED', 'MODEL_FIRST_TOKEN', 'MODEL_FINISHED', 'ARTIFACT'].includes(event.type)) phase.value = event.title
@@ -626,18 +686,20 @@ async function runConversation(resume?: AgentMessage) {
         }, reconnecting, syncStatus)
     }
   } catch (error) {
-    if (alive) {
+    if (alive && token === generation) {
       flushStreaming()
       if (!liveRunId.value) input.value = text
       streamError.value = error instanceof Error ? error.message : '连接已中断，正在同步执行状态'
     }
   } finally {
-    clearTimeout(flushTimer); clearInterval(elapsedTimer)
-    if (terminal) storeReceipt(receipt, liveRunId.value, true)
-    if (alive && current.value) {
+    if (token === generation) {
+      clearTimeout(flushTimer); clearInterval(elapsedTimer)
+    }
+    if (terminal && token === generation) storeReceipt(receipt, liveRunId.value, true)
+    if (alive && token === generation && current.value) {
       try {
         const rows = await agentConsole.messages(agentId(), current.value.sessionId)
-        if (alive) {
+        if (alive && token === generation) {
           const latest = messages.value.find(row => row.id === reply.id)
           mergeStored(rows)
           if (!terminal && latest && latest.id < 0 && savedRun(current.value.sessionId) === latest.runId
@@ -648,9 +710,9 @@ async function runConversation(resume?: AgentMessage) {
           if (liveRunId.value && hasPermission('ai:file:list:api')) void loadFiles(liveRunId.value, undefined, true)
           await bottom()
         }
-      } catch { if (alive) failed.value = true }
+      } catch { if (alive && token === generation) failed.value = true }
     }
-    if (alive) {
+    if (alive && token === generation) {
       sending.value = false; stopping.value = false
       if (!terminal && !pending.value) updateReply({ status: 'INTERRUPTED' })
       scheduleRefresh()
@@ -669,7 +731,7 @@ onMounted(() => loadSessions())
           <AgentRecall v-if="current && hasPermission('ai:session:recall:api')" :key="current.sessionId"
             :agent-id="agentId()" :session-id="current.sessionId" />
           <el-button text :icon="Clock" @click="historyVisible = true">会话历史</el-button>
-          <el-button v-if="hasPermission('ai:session:create:api')" :icon="Plus" class="new-session-button" :disabled="sending || loading || uploading || recovering" :loading="creating" @click="create">新会话</el-button>
+          <el-button v-if="hasPermission('ai:session:create:api')" :icon="Plus" class="new-session-button" :disabled="cannotSwitch || loading || uploading || recovering" :loading="creating" @click="create">新会话</el-button>
           <el-button v-if="canInspect" text :icon="Operation" :class="{ 'is-selected': inspectorOpen }" :aria-expanded="inspectorOpen" @click="toggleInspector">过程与文件</el-button>
         </div>
       </header>
@@ -686,6 +748,7 @@ onMounted(() => loadSessions())
                   <div class="message-label"><strong>{{ message.role === 'user' ? '你' : agent.draft.name }}</strong><time :datetime="message.createTime" :title="message.createTime">{{ messageTime(message.createTime) }}</time></div>
                   <div class="message-bubble">
                     <div v-if="message.content && message.role === 'assistant'" class="markdown-content" v-html="message.html" />
+                    <p v-else-if="message.status === 'WAITING_HUMAN'" class="message-text">已暂停，等待你的答复。可以先切换会话，稍后从历史记录继续。</p>
                     <p v-else-if="message.status === 'QUEUED'" class="message-text">任务已进入队列，可离开页面或停止任务。</p>
                     <p v-else class="message-text">{{ message.content || (message.status === 'RUNNING' ? '正在处理，执行进展可在右侧查看…' : '本轮未返回内容') }}</p>
                   </div>
@@ -700,7 +763,12 @@ onMounted(() => loadSessions())
                   <AgentRunSummary v-if="message.role === 'assistant'" :events="traces[message.runId] || []" />
                 </div>
               </article>
-              <div v-if="sending || pending" class="thinking-note" role="status"><span class="thinking-dots" aria-hidden="true"><i /><i /><i /></span><span>{{ sending ? phase : '正在执行，自动同步状态' }}<time v-if="sending" class="elapsed">{{ elapsed }}秒</time></span></div>
+              <div v-if="waitingForReply" class="thinking-note" role="status">
+                <el-icon><Clock /></el-icon>
+                <span v-if="hasPermission('ai:run:interactions:api')">等待答复，离开页面不会取消任务</span>
+                <span v-else>任务已挂起，当前账号没有待办查看权限</span>
+              </div>
+              <div v-else-if="sending || pending" class="thinking-note" role="status"><span class="thinking-dots" aria-hidden="true"><i /><i /><i /></span><span>{{ sending ? phase : '正在执行，自动同步状态' }}<time v-if="sending" class="elapsed">{{ elapsed }}秒</time></span></div>
             </div>
           </div>
           <button v-if="!following" type="button" class="jump-latest" @click="bottom(true)"><el-icon aria-hidden="true"><ArrowDown /></el-icon>{{ unseenChanges ? '有新内容，回到最新' : '回到最新' }}</button>
@@ -708,11 +776,15 @@ onMounted(() => loadSessions())
           <AgentInteractions v-if="interactionRun && current && hasPermission('ai:run:interactions:api')"
             :key="interactionRun" :run-id="interactionRun" :code="agent.draft.code" :signal="interactionSignal" :streaming="sending" />
           <div class="composer">
-            <div class="composer-card" :class="{ 'is-disabled': sending || pending || loading || failed }">
+            <div class="composer-card" @paste="pasteImage" :class="{ 'is-disabled': sending || pending || loading || failed }">
               <label for="agent-chat-input">{{ current ? '继续对话' : '发送消息' }}</label>
               <el-input id="agent-chat-input" v-model="input" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :maxlength="100000" resize="none" :disabled="sending || pending || loading || failed" placeholder="输入消息，描述你想完成的任务…" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send" />
-              <div v-if="pendingAttachments.length" class="pending-attachments"><span v-for="file in pendingAttachments" :key="file.id"><el-icon aria-hidden="true"><Document /></el-icon><strong :title="file.name">{{ file.name }}</strong><small>{{ fileSize(file.sizeBytes) }}</small><button type="button" :disabled="sending || uploading || !hasPermission('ai:file:delete:api') && !file.reused" :aria-label="`移除 ${file.name}`" @click="removeAttachment(file)">×</button></span></div>
-              <div class="composer-actions"><small><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd> 发送</small><div class="composer-tools"><input ref="filePicker" type="file" multiple hidden aria-label="选择附件" :disabled="sending || pending || loading || uploading" @change="upload" /><el-button v-if="hasPermission('ai:file:upload:api')" text circle :icon="Paperclip" :loading="uploading" :disabled="sending || pending || loading || failed || recovering" :aria-label="uploading ? `上传中 ${uploadPercent}%` : '添加附件'" title="最多 5 个附件，共 20MiB" @click="filePicker?.click()" /><el-button v-if="(sending || pending) && hasPermission('ai:run:stop:api')" :disabled="sending && !liveRunId" class="send-button" :icon="VideoPause" :loading="stopping" @click="stop">停止</el-button><el-button v-else-if="canSubmit()" class="send-button" type="primary" circle :icon="Promotion" :disabled="sending || uploading || recovering || !input.trim() || pending || loading || failed" aria-label="发送消息" title="发送消息" @click="send" /></div></div>
+              <div v-if="pendingAttachments.length" class="pending-attachments"><span v-for="file in pendingAttachments" :key="file.id"><img v-if="file.previewUrl" :src="file.previewUrl" :alt="file.name" width="34" height="34" /><el-icon v-else aria-hidden="true"><Document /></el-icon><strong :title="file.name">{{ file.name }}</strong><small>{{ fileSize(file.sizeBytes) }}</small><button type="button" :disabled="sending || uploading || !hasPermission('ai:file:delete:api') && !file.reused" :aria-label="`移除 ${file.name}`" @click="removeAttachment(file)">×</button></span></div>
+              <div class="composer-actions"><small><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd> 发送
+                <el-tooltip v-if="hasPermission('ai:file:upload:api')" placement="top" :content="attachmentHint" :show-after="200" popper-style="max-width: 320px;">
+                  <button type="button" class="attachment-info" :aria-label="attachmentHint">附件说明</button>
+                </el-tooltip>
+              </small><div class="composer-tools"><input ref="filePicker" type="file" multiple hidden aria-label="选择附件" :disabled="sending || pending || loading || uploading" @change="upload" /><el-button v-if="hasPermission('ai:file:upload:api')" text circle :icon="Paperclip" :loading="uploading" :disabled="sending || pending || loading || failed || recovering" :aria-label="uploading ? `上传中 ${uploadPercent}%` : '添加附件'" :title="attachmentHint" @click="filePicker?.click()" /><el-button v-if="(sending || pending) && hasPermission('ai:run:stop:api')" :disabled="sending && !liveRunId" class="send-button" :icon="VideoPause" :loading="stopping" @click="stop">停止</el-button><el-button v-else-if="canSubmit()" class="send-button" type="primary" circle :icon="Promotion" :disabled="sending || uploading || recovering || !input.trim() || pending || loading || failed" aria-label="发送消息" title="发送消息" @click="send" /></div></div>
             </div>
           </div>
         </section>
@@ -741,7 +813,7 @@ onMounted(() => loadSessions())
       <template #header="{ titleId, titleClass }"><div class="history-dialog-heading"><h2 :id="titleId" :class="titleClass">会话历史</h2><p>{{ agent.draft.name }}</p></div></template>
       <div class="history-toolbar"><el-input v-model="sessionQuery" :prefix-icon="Search" clearable placeholder="搜索已加载的会话标题" aria-label="搜索历史会话" /><el-button :icon="Refresh" :loading="historyLoading" aria-label="刷新会话历史" title="刷新会话历史" @click="loadSessions()" /></div>
       <p v-if="historyError" class="panel-error" role="alert">{{ historyError }}</p>
-      <el-table v-loading="historyLoading" :data="visibleSessions" :row-class-name="historyRowClass" class="session-history-table" max-height="min(52dvh,520px)" empty-text="暂无匹配的会话" @row-click="chooseSession"><el-table-column label="会话" min-width="260"><template #default="{row}"><div class="history-title"><el-icon aria-hidden="true"><ChatLineSquare /></el-icon><strong :title="row.title">{{ row.title }}</strong><el-tag v-if="current?.sessionId === row.sessionId" size="small" effect="plain">当前</el-tag></div></template></el-table-column><el-table-column label="发布版本" width="100"><template #default="{row}"><span class="history-version">v{{ row.version }}</span></template></el-table-column><el-table-column label="最近活动" min-width="150"><template #default="{row}"><time :datetime="row.updateTime" :title="row.updateTime">{{ sessionDate(row.updateTime) }}</time></template></el-table-column><el-table-column label="" width="90"><template #default="{row}"><el-button text type="primary" :disabled="sending || uploading || creating || recovering" @click.stop="chooseSession(row)">继续对话</el-button></template></el-table-column></el-table>
+      <el-table v-loading="historyLoading" :data="visibleSessions" :row-class-name="historyRowClass" class="session-history-table" max-height="min(52dvh,520px)" empty-text="暂无匹配的会话" @row-click="chooseSession"><el-table-column label="会话" min-width="260"><template #default="{row}"><div class="history-title"><el-icon aria-hidden="true"><ChatLineSquare /></el-icon><strong :title="row.title">{{ row.title }}</strong><el-tag v-if="current?.sessionId === row.sessionId" size="small" effect="plain">当前</el-tag></div></template></el-table-column><el-table-column label="发布版本" width="100"><template #default="{row}"><span class="history-version">v{{ row.version }}</span></template></el-table-column><el-table-column label="最近活动" min-width="150"><template #default="{row}"><time :datetime="row.updateTime" :title="row.updateTime">{{ sessionDate(row.updateTime) }}</time></template></el-table-column><el-table-column label="" width="90"><template #default="{row}"><el-button text type="primary" :disabled="cannotSwitch || uploading || creating || recovering" @click.stop="chooseSession(row)">继续对话</el-button></template></el-table-column></el-table>
       <template #footer><div class="history-dialog-footer"><span>已加载 {{ sessions.length }} 个会话</span><el-button v-if="moreSessions" :loading="historyLoading" @click="loadSessions(true)">加载更多</el-button><el-button @click="historyVisible = false">关闭</el-button></div></template>
     </el-dialog>
   </div>
@@ -830,8 +902,10 @@ html.dark .message.user .message-bubble, html[data-theme='dark'] .message.user .
 .composer-tools { display: flex; align-items: center; gap: 10px; }
 .composer-tools .el-button { margin: 0; }
 .send-button { min-width: 32px; height: 32px; }
+.attachment-info { margin-left: 7px; color: var(--el-color-primary); border: none; background: none; padding: 0; font-size: inherit; cursor: help; }
 .pending-attachments { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
 .pending-attachments > span { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; padding: 6px 9px; border: 1px solid var(--el-border-color-lighter); border-radius: 7px; background: var(--el-fill-color-light); font-size: 11px; }
+.pending-attachments img { object-fit: contain; border-radius: 4px; }
 .pending-attachments strong { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .pending-attachments small { color: var(--el-text-color-secondary); font-size: 10px; }
 .pending-attachments button { border: 0; background: transparent; color: var(--el-text-color-regular); cursor: pointer; }

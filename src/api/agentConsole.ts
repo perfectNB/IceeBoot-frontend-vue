@@ -31,6 +31,7 @@ export interface ModelConfig {
   inputPricePerMillion?: number
   outputPricePerMillion?: number
   contextWindow?: number
+  visionEnabled?: boolean
   enabled: boolean
   generation: Generation
 }
@@ -44,6 +45,24 @@ export interface ToolConfig {
   projectApi: boolean
   permissionCode: string
 }
+// @author CodeIcee
+export interface McpDiscoveryInput {
+  id?: number
+  url: string
+  headers?: Record<string, string>
+}
+export interface McpDiscoveredTool {
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+  signature: string
+}
+export interface McpConfiguration {
+  url: string
+  headers: Record<string, string>
+  allowedTools: string[]
+  toolSignatures?: Record<string, string>
+}
 export interface Capability {
   id?: number
   kind: CapabilityKind
@@ -53,7 +72,7 @@ export interface Capability {
   enabled: boolean
   skill?: { content: string; resources: Record<string, string>; toolIds: number[] }
   tool?: ToolConfig
-  mcp?: { url: string; headers: Record<string, string>; allowedTools: string[] }
+  mcp?: McpConfiguration
   sandbox?: { templateId: string; timeoutSeconds: number; idleSeconds?: number; lazyStart?: boolean; maxLifetimeSeconds?: number }
 }
 // @author CodeIcee
@@ -82,7 +101,22 @@ export interface SkillImportDraft {
 export interface SkillImportItem extends SkillImportDraft { sourcePath: string }
 export interface SkillImportPreview { skills: SkillImportItem[]; warnings: string[] }
 export interface SkillGithubRequest { url: string; ref?: string; path?: string }
+// @author CodeIcee
+export interface AgentRunLimits {
+  maxModelRequests?: number
+  maxToolCalls?: number
+  maxCallsPerTool?: number
+  repeatWarn?: number
+  repeatStop?: number
+  maxInputTokens?: number
+  maxOutputTokens?: number
+  maxTotalTokens?: number
+  maxCost?: number
+  maxDailyCost?: number
+  maxSandboxSeconds?: number
+}
 export interface AgentSpec {
+  runLimits?: AgentRunLimits
   id?: number
   code: string
   name: string
@@ -338,7 +372,7 @@ function retryDelay(attempt: number, signal?: AbortSignal) {
   })
 }
 
-// 只重订阅读取端。游标失效时先恢复任务终态，不重发用户输入。
+// 挂起时保留订阅资格，重连和重新排队均只读原任务，不重发用户输入。
 async function resumeRun(code: string, runId: string, onEvent: (event: AgentProgress) => void, signal?: AbortSignal,
   reconnecting?: (attempt: number) => void, onStatus?: (job: AgentJob) => void) {
   let cursor = 0
@@ -349,7 +383,7 @@ async function resumeRun(code: string, runId: string, onEvent: (event: AgentProg
     try {
       await request.stream<AgentProgress>(path + '/events?after=' + cursor, {}, event => {
         if (event.type === 'HEARTBEAT') {
-          if (event.status === 'QUEUED' || event.title === '排队中') onEvent(event)
+          if (event.status === 'QUEUED' || event.status === 'WAITING_HUMAN' || event.title === '排队中') onEvent(event)
           return
         }
         if (event.sequence <= cursor) return
@@ -369,7 +403,7 @@ async function resumeRun(code: string, runId: string, onEvent: (event: AgentProg
       const job = await jobStatus(code, runId)
       if (signal?.aborted) return
       onStatus?.(job)
-      if (job.status !== 'QUEUED' && job.status !== 'RUNNING') return
+      if (!['QUEUED', 'RUNNING', 'WAITING_HUMAN'].includes(job.status)) return
     }
     if (attempt < 4) {
       reconnecting?.(attempt + 1)
@@ -405,6 +439,7 @@ interface CapabilityResource {
   projectApi?: boolean
   permissionCode?: string
   allowedTools?: string[]
+  toolSignatures?: Record<string, string>
   templateId?: string
   timeoutSeconds?: number
   idleSeconds?: number
@@ -412,7 +447,7 @@ interface CapabilityResource {
   maxLifetimeSeconds?: number
 }
 
-// 还原各类能力的表单结构，历史模板缺省字段保持不变。
+// 恢复表单与已认可的 MCP 工具签名，历史配置缺省字段保持不变。
 function capabilityFromResource(kind: CapabilityKind, value: CapabilityResource): Capability {
   const capability: Capability = {
     id: value.id,
@@ -448,6 +483,7 @@ function capabilityFromResource(kind: CapabilityKind, value: CapabilityResource)
         url: value.url ?? '',
         headers: value.headers ?? {},
         allowedTools: value.allowedTools ?? [],
+        ...(value.toolSignatures && { toolSignatures: value.toolSignatures }),
       }
       break
     case 'SANDBOX':
@@ -515,6 +551,9 @@ function interactionPath(code: string, runId: string) {
 }
 
 const liveAgentConsole = {
+  // 只提交连接所需字段，不能混入工具选择和签名。
+  discoverMcp: (value: McpDiscoveryInput) => request.post<McpDiscoveredTool[]>(root + '/mcps/discover',
+    { id: value.id, url: value.url, headers: value.headers }, { timeout: 30000, skipErrorMessage: true }),
   // 当前根任务内可能有多条来自不同子智能体的待办。
   interactions: (code: string, runId: string) =>
     request.get<AgentInteraction[]>(interactionPath(code, runId), {}, { skipErrorMessage: true }),

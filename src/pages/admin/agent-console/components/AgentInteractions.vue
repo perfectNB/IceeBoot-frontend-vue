@@ -45,6 +45,13 @@ function remaining(row: AgentInteraction) {
   return Math.max(0, Math.ceil((row.expiresAt - now.value) / 1000))
 }
 
+// 长待办显示绝对到期时间，最后一分钟才逐秒提示。
+function deadline(row: AgentInteraction) {
+  const seconds = remaining(row)
+  if (seconds <= 60) return '还剩 ' + seconds + ' 秒'
+  return new Date(row.expiresAt).toLocaleString('zh-CN', { hour12: false }) + ' 前答复'
+}
+
 // 回答与确认只发送各自所需字段，网络异常时先查询最终状态。
 async function respond(row: AgentInteraction, approved?: boolean) {
   if (!active || !canReply.value || submitting.value || row.expiresAt <= Date.now() || !items.value.includes(row)) return
@@ -74,7 +81,7 @@ async function respond(row: AgentInteraction, approved?: boolean) {
   }
 }
 
-// 恢复会话或收到待办事件立即刷新，仅等待中或断线时轮询补偿。
+// 活跃订阅依赖事件通知，长时间挂起降低校准频率，断线后补偿刷新。
 watch(() => props.signal, refresh)
 watch(() => props.streaming, refresh)
 onMounted(() => {
@@ -83,7 +90,10 @@ onMounted(() => {
   timer = setInterval(() => {
     now.value = Date.now()
     ticks++
-    if (ticks % 5 === 0 && !submitting.value && !loading && (items.value.length || !props.streaming || loadError.value)) void refresh()
+    if (submitting.value || loading) return
+    if (!props.streaming || loadError.value) {
+      if (ticks % 5 === 0) void refresh()
+    } else if (items.value.length && ticks % 30 === 0) void refresh()
   }, 1000)
 })
 onBeforeUnmount(() => {
@@ -101,7 +111,7 @@ onBeforeUnmount(() => {
         <strong v-if="row.kind === 'QUESTION'"><el-icon><ChatLineSquare /></el-icon>需要补充信息</strong>
         <strong v-else class="confirm"><el-icon><Warning /></el-icon>执行前确认</strong>
         <span>{{ row.agentCode }}</span>
-        <small v-if="remaining(row)">还剩 {{ remaining(row) }} 秒</small>
+        <small v-if="remaining(row)">{{ deadline(row) }}</small>
         <small v-else>已过期</small>
       </header>
       <p>{{ row.question }}</p>
@@ -133,7 +143,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped lang="scss">
-.human-prompts { flex: none; margin: 4px 24px; max-height: min(40vh, 420px); overflow-y: auto; padding: 14px 18px; border-radius: 12px; border: 1px solid var(--el-color-primary-light-7); background: var(--el-fill-color-blank); font-size: 14px; overflow-wrap: anywhere; }
+.human-prompts { flex: none; box-sizing: border-box; width: min(1120px, calc(100% - 56px)); margin: 4px auto; max-height: min(40vh, 420px); overflow-y: auto; padding: 14px 18px; border-radius: 12px; border: 1px solid var(--el-color-primary-light-7); background: var(--el-fill-color-blank); font-size: 14px; overflow-wrap: anywhere; }
 .prompt + .prompt { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--el-border-color-light); }
 header, strong, .options, footer { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 header { color: var(--el-text-color-secondary); font-size: 12px; }
@@ -147,5 +157,7 @@ pre { max-height: 140px; overflow-y: auto; margin-bottom: 0; font-size: 12px; }
 .options { margin-bottom: 10px; }
 .options .el-button { margin: 0; max-width: 100%; white-space: normal; height: auto; line-height: 1.5; text-align: left; }
 footer { margin-top: 10px; justify-content: flex-end; }
-@media(max-width: 640px) { .human-prompts { margin: 4px 12px; max-height: 34vh; } }
+@media(min-width: 1800px) { .human-prompts { width: min(1360px, calc(100% - 56px)); } }
+@media(max-width: 1100px) { .human-prompts { width: calc(100% - 40px); } }
+@media(max-width: 640px) { .human-prompts { width: calc(100% - 24px); max-height: 34vh; } }
 </style>

@@ -12,6 +12,7 @@ import {
   type ReleaseView,
 } from '@/api/agentConsole'
 import { hasPermission, hasAnyPermission } from '@/utils/permission'
+import AgentRunLimits from './components/AgentRunLimits.vue'
 import AgentDirectory from './components/AgentDirectory.vue'
 import AgentVersions from './components/AgentVersions.vue'
 import AgentMemorySettings from './components/AgentMemorySettings.vue'
@@ -56,6 +57,7 @@ const sections = computed(() => [
   ['mcp', 'MCP'],
   ['knowledge', '知识库'],
   ['children', '子智能体'],
+  ['limits', '执行限制'],
   ['interaction', '人工协作'],
   ['env', '环境变量'],
   ...(canReadMemory.value ? [['memory', '长期记忆']] : []),
@@ -80,6 +82,7 @@ const sectionDescription: Record<string, string> = {
   tools: '只开放完成任务所需的接口或脚本工具。',
   mcp: '连接外部 MCP 服务，并使用服务中已配置的工具白名单。',
   knowledge: '挂载本地文档或外部检索接口，为回答提供资料和来源。',
+  limits: '父子智能体共享根任务的预算。填 0 关闭对应限制，系统级限额仍然有效。',
   interaction: '需要补充信息或执行重要操作时，让智能体等待你的回复。',
   children: '将专门的任务交给其他已发布的智能体。',
   env: '为当前智能体的沙箱提供运行时变量与凭据。',
@@ -103,7 +106,7 @@ function moveSection(event: KeyboardEvent, index: number) {
   const button = event.currentTarget as HTMLButtonElement
   button.parentElement?.querySelectorAll<HTMLButtonElement>('button')[next]?.focus()
 }
-// 新智能体需显式启用人工协作，旧版行为保持不变。
+// 新建时预设重复保护和次数限制，旧版草稿不自动添加新限制。
 function empty(): AgentSpec {
   return {
     code: '',
@@ -113,6 +116,7 @@ function empty(): AgentSpec {
     prompt: '',
     modelConfigId: undefined,
     maxRounds: 30,
+    runLimits: { maxModelRequests: 50, maxToolCalls: 50, maxCallsPerTool: 15, repeatWarn: 3, repeatStop: 5 },
     enabled: true,
     sandboxEnabled: false,
     sandboxTemplateId: undefined,
@@ -195,6 +199,7 @@ const confirmationTools = computed(() => {
     tools.set(code, child.draft.name + ' · ' + code)
   }
   if (form.value.sandboxEnabled) {
+    if (selectedModel.value?.visionEnabled) tools.set('view_image', '查看沙箱图片 · view_image')
     tools.set('execute', '沙箱命令与脚本 · execute')
     tools.set('read_file', '沙箱读文件 · read_file')
     tools.set('list_files', '沙箱列出文件 · list_files')
@@ -250,11 +255,12 @@ function refreshDirectory() {
   void load()
   void loadModels()
 }
-// 编辑旧版草稿时补齐缺省的人工协作配置。
+// 编辑旧版草稿时，缺省的执行限制和人工协作保持关闭。
 async function edit(value?: AgentView) {
   catalogs.value = {}
   current.value = value
   form.value = value ? JSON.parse(JSON.stringify(value.draft)) : empty()
+  form.value.runLimits ||= {}
   form.value.askHumanEnabled ??= false
   form.value.confirmTools ||= []
   form.value.generation ||= { extra: {} }
@@ -272,6 +278,7 @@ async function edit(value?: AgentView) {
     if (visible.value && form.value.id === value.draft.id) versions.value = releases
   }
 }
+// 仅在两项保护都开启时，才要求先提醒再停止。
 async function save(close = true) {
   if (!validExtra.value || !validSchema.value || !validEnvironment.value) return false
   if (
@@ -284,6 +291,12 @@ async function save(close = true) {
     ElMessage.warning('请填写名称、有效编码、运行模型和提示词')
     return false
   }
+  const limits = form.value.runLimits
+  if (limits?.repeatWarn && limits.repeatStop && limits.repeatWarn >= limits.repeatStop) {
+    section.value = 'limits'
+    ElMessage.warning('重复提醒次数应小于停止次数')
+    return false
+  }
   if (form.value.sandboxEnabled && !form.value.sandboxTemplateId) {
     section.value = 'basic'
     ElMessage.warning('请选择沙箱模板')
@@ -294,6 +307,7 @@ async function save(close = true) {
     if (memorySettings.value && !await memorySettings.value.savePending()) { section.value = 'memory'; return false }
     current.value = await agentConsole.saveAgent(form.value)
     form.value = JSON.parse(JSON.stringify(current.value.draft))
+    form.value.runLimits ||= {}
     savedSnapshot.value = JSON.stringify(form.value)
     await load()
     if (close) {
@@ -422,7 +436,7 @@ onMounted(refreshDirectory)
               </el-select>
               <p class="field-help">主模型在返回首个响应前失败时，自动尝试此模型一次。</p>
             </el-form-item>
-            <div v-if="selectedModel" class="selection-summary"><el-icon><Cpu /></el-icon><div><strong>{{ selectedModel.name }}</strong><span>{{ selectedModel.model }} · 模型参数默认继承此连接</span></div></div>
+            <div v-if="selectedModel" class="selection-summary"><el-icon><Cpu /></el-icon><div><strong>{{ selectedModel.name }}</strong><span>{{ selectedModel.model }} · 模型参数默认继承此连接</span><span v-if="selectedModel.visionEnabled">支持图片输入<span v-if="form.sandboxEnabled">，可调用 view_image 查看沙箱图片</span></span></div></div>
             <el-collapse class="advanced-settings">
               <el-collapse-item title="模型参数（留空继承模型连接配置）">
                 <p class="field-help">这里只填写需要覆盖的参数，留空会使用「模型连接」的默认值。思考参数需实际模型支持。</p>
@@ -565,6 +579,9 @@ onMounted(refreshDirectory)
           <section v-show="section === 'knowledge'">
             <BoundCapabilityPicker v-if="catalogs.KNOWLEDGE?.state === 'ready'" v-model="form.knowledgeIds" :options="options('KNOWLEDGE')" title="知识库" hint="智能体可按需检索本地文档或调用外部检索服务。" empty-text="请先在「知识库」添加文档库或 HTTP 接口，再回到此处挂载。" />
           </section>
+          <section v-if="section === 'limits' && form.runLimits">
+            <AgentRunLimits v-model="form.runLimits" />
+          </section>
           <section v-show="section === 'interaction'">
             <el-form-item label="允许主动提问">
               <el-switch v-model="form.askHumanEnabled" aria-label="允许主动提问" />
@@ -582,7 +599,7 @@ onMounted(refreshDirectory)
               </p>
             </el-form-item>
             <p class="field-help">* 包括挂载工具、知识库、MCP、子智能体委派及沙箱操作，不包含内置记忆、历史检索和提问。确认只约束执行，不改变原有权限。</p>
-            <el-alert title="等待答复会计入本轮超时，拒绝或超时会停止本轮整批调用。不支持交互的执行方式无法放行需确认的操作。" type="info" :closable="false" show-icon />
+            <el-alert title="任务挂起后，可在待办到期前回到原会话答复。拒绝或过期不会放行该批工具。不支持交互的执行方式无法放行需确认的操作。" type="info" :closable="false" show-icon />
           </section>
           <section v-show="section === 'children'">
             <el-form-item label="允许调用的子智能体">

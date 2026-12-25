@@ -4,6 +4,7 @@ import { cacheSummary } from './components/runMetrics'
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { hasPermission } from '@/utils/permission'
+import { useUserStore } from '@/stores/user'
 import { agentConsole, type RunView, type RunDetail, type AgentQuota } from '@/api/agentConsole'
 import './console.scss'
 const rows = ref<RunView[]>([]),
@@ -11,7 +12,10 @@ const rows = ref<RunView[]>([]),
   visible = ref(false),
   loading = ref(false)
 const cache = computed(() => cacheSummary(detail.value?.modelCalls ?? []))
+const userStore = useUserStore()
 const labels: Record<string, string> = {
+  QUEUED: '排队中',
+  WAITING_HUMAN: '等待答复',
   RUNNING: '执行中',
   SUCCEEDED: '成功',
   FAILED: '失败',
@@ -23,6 +27,7 @@ const quota = ref<AgentQuota>()
 const cancelling = ref('')
 let poll: ReturnType<typeof setTimeout> | undefined
 let destroyed = false
+// 只有人工待办时降低轮询频率，恢复执行后自动切回。
 async function load() {
   if (loading.value) return
   if (poll) clearTimeout(poll)
@@ -36,10 +41,14 @@ async function load() {
     quota.value = dailyQuota
   } finally {
     loading.value = false
-    if (!destroyed && rows.value.some((row) => row.status === 'RUNNING')) {
+    const running = rows.value.some(row => row.status === 'RUNNING' || row.status === 'QUEUED')
+    const waiting = rows.value.some(row => row.status === 'WAITING_HUMAN')
+    if (!destroyed && (running || waiting)) {
+      let interval = 10000
+      if (running) interval = 2000
       poll = setTimeout(() => {
         void load().catch(() => undefined)
-      }, 2000)
+      }, interval)
     }
   }
 }
@@ -47,7 +56,17 @@ async function open(row: RunView) {
   detail.value = await agentConsole.run(row.id)
   visible.value = true
 }
+// 挂起任务从根任务取消，只有本人且具备停止接口权限才能操作。
+function canCancel(row: RunView) {
+  if (row.status === 'WAITING_HUMAN') {
+    return row.rootRunId === row.id && String(userStore.user?.id) === String(row.userId) && hasPermission('ai:run:stop:api')
+  }
+  return row.status === 'RUNNING' && hasPermission('ai:run:cancel')
+}
+
+// 没有活跃执行节点的挂起任务使用任务队列的停止入口。
 async function cancel(row: RunView) {
+  if (!canCancel(row)) return
   const confirmed = await ElMessageBox.confirm(
     '将停止当前任务及其子任务，已经发生的模型调用用量会保留。',
     '取消执行',
@@ -56,8 +75,9 @@ async function cancel(row: RunView) {
   if (!confirmed) return
   cancelling.value = row.id
   try {
-    await agentConsole.cancelRun(row.id)
-    ElMessage.success('取消请求已提交，正在等待执行节点停止')
+    if (row.status === 'WAITING_HUMAN') await agentConsole.stopJob(row.agentCode, row.rootRunId)
+    else await agentConsole.cancelRun(row.id)
+    ElMessage.success('取消请求已提交')
     await load()
   } finally {
     cancelling.value = ''
@@ -96,7 +116,7 @@ onBeforeUnmount(() => {
         <el-table-column label="操作" width="175">
           <template #default="{ row }">
             <el-button link type="primary" @click="open(row)">详情</el-button>
-            <el-button v-if="row.status === 'RUNNING' && hasPermission('ai:run:cancel')" link type="danger"
+            <el-button v-if="canCancel(row)" link type="danger"
               :disabled="row.cancelRequested" :loading="cancelling === row.id" @click="cancel(row)">取消执行</el-button>
           </template>
         </el-table-column>

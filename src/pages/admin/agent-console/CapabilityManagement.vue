@@ -6,6 +6,7 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormItemRule, type For
 import { Collection, Connection, Document, Files, Plus, Refresh, Search, Tools } from '@element-plus/icons-vue'
 import { agentConsole, type Capability, type CapabilityKind } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
+import McpToolPicker from './components/McpToolPicker.vue'
 import KnowledgeDocuments from './components/KnowledgeDocuments.vue'
 import SandboxInstances from './components/SandboxInstances.vue'
 import SkillImportDialog from './components/SkillImportDialog.vue'
@@ -17,7 +18,7 @@ const route = useRoute()
 const catalog = {
   skills: { kind: 'SKILL', title: '技能', icon: Collection, example: 'report_analysis', nameExample: '报告分析助手', description: '把使用说明、脚本和参考资料整理成可复用的 Skill。', hint: '说明 Agent 什么时候使用这项技能，以及如何完成任务。' },
   tools: { kind: 'TOOL', title: '工具', icon: Tools, example: 'search_orders', nameExample: '查询订单', description: '将 HTTP 接口或 E2B 执行命令开放为 Agent 可调用的工具。', hint: '工具的用途和参数越清楚，Agent 越容易正确调用。' },
-  mcps: { kind: 'MCP', title: 'MCP 服务', icon: Connection, example: 'project_docs', nameExample: '项目文档服务', description: '接入远程 MCP 服务，按工具名称明确开放范围。', hint: '准备好服务地址，以及允许调用的远端工具名称。' },
+  mcps: { kind: 'MCP', title: 'MCP 服务', icon: Connection, example: 'project_docs', nameExample: '项目文档服务', description: '接入远程 MCP 服务，按工具名称明确开放范围。', hint: '输入服务地址和认证信息，可测试连接并选择公开给智能体的工具。' },
   sandboxes: { kind: 'SANDBOX', title: '沙箱模板', icon: Files, example: 'python_workspace', nameExample: 'Python 数据分析环境', description: '登记阿里云 E2B 模板，为不同 Agent 选择合适的执行环境。', hint: '填写已有的 E2B 模板，不需要在这里填写平台密钥。' },
   knowledge: { kind: 'KNOWLEDGE', title: '知识库', icon: Document, example: 'product_knowledge', nameExample: '产品文档检索', description: '管理本地文档或连接外部 HTTP 检索服务，供已授权的智能体查询。', hint: '本地库可直接上传文档，已有服务可使用 HTTP 连接。创建后来源固定。' },
 } satisfies Record<string, { kind: CapabilityKind; title: string; icon: unknown; example: string; nameExample: string; description: string; hint: string }>
@@ -32,12 +33,14 @@ const importVisible = ref(false)
 const saving = ref(false)
 const keyword = ref('')
 const advanced = ref<string[]>([])
-const mcpNames = ref('')
+const originalMcpUrl = ref('')
+const validMcpTools = ref(true)
 const validFields = reactive({ json: true, resources: true, headers: true })
+// MCP 测试中、参数变化未确认或目录缺项时禁止保存。
 const validForm = computed(() => {
   if (form.value.kind === 'KNOWLEDGE' && form.value.tool?.kind === 'LOCAL') return true
   if (form.value.kind === 'SKILL') return validFields.resources
-  if (form.value.kind === 'MCP') return validFields.headers
+  if (form.value.kind === 'MCP') return validFields.headers && validMcpTools.value
   if (form.value.kind === 'TOOL' || form.value.kind === 'KNOWLEDGE')
     return validFields.json && (form.value.tool?.kind === 'SCRIPT' || validFields.headers)
   return true
@@ -106,10 +109,11 @@ const rules = computed<FormRules>(() => ({
   'tool.permissionCode': [{ required: true, whitespace: true, message: '请填写目标接口的权限码', trigger: 'blur' }],
   'tool.script': [{ required: true, whitespace: true, message: '请填写在 E2B 中执行的命令', trigger: 'blur' }],
   'mcp.url': [{ required: true, message: '请填写 MCP 服务地址', trigger: 'blur' }, endpointRule()],
+  // 远端目录和手工输入均只接受明确工具名称。
   'mcp.allowedTools': [{
     required: true, trigger: 'change',
     validator: (_rule, value: unknown, done) => {
-      if (!Array.isArray(value) || !value.length) return done(new Error('至少填写一个允许使用的工具名称'))
+      if (!Array.isArray(value) || !value.length) return done(new Error('请至少选择或填写一个允许使用的工具'))
       if (value.some((name) => typeof name !== 'string' || name.includes('*'))) return done(new Error('请填写完整工具名称，不支持通配符 *'))
       done()
     },
@@ -143,26 +147,17 @@ async function load() {
     if (version === loadVersion) loading.value = false
   }
 }
-// 新建默认使用本地资料，编辑时保留既有来源。
+// 保留原 MCP 地址供凭据校验，避免沿用其他配置的测试结果。
 async function edit(capability?: Capability) {
   form.value = capability ? JSON.parse(JSON.stringify(capability)) : empty()
   if (!capability && form.value.kind === 'KNOWLEDGE' && form.value.tool) form.value.tool.kind = 'LOCAL'
   Object.assign(validFields, { json: true, resources: true, headers: true })
-  mcpNames.value = form.value.mcp?.allowedTools.join('\n') || ''
+  originalMcpUrl.value = capability?.mcp?.url || ''
+  validMcpTools.value = true
   advanced.value = []
   visible.value = true
   await nextTick()
   formRef.value?.clearValidate()
-}
-function syncMcpNames(value: string) {
-  if (form.value.mcp)
-    form.value.mcp.allowedTools = [...new Set(value.split(/[\r\n,]+/).map((name) => name.trim()).filter(Boolean))]
-  void formRef.value?.validateField('mcp.allowedTools').catch(() => undefined)
-}
-function removeMcpName(name: string) {
-  if (!form.value.mcp) return
-  form.value.mcp.allowedTools = form.value.mcp.allowedTools.filter((value) => value !== name)
-  mcpNames.value = form.value.mcp.allowedTools.join('\n')
 }
 // 创建本地库后直接进入文档管理，已有快照仍通过发布更新。
 async function save() {
@@ -271,7 +266,12 @@ watch(() => page.value.kind, () => {
 
         <template v-if="form.kind === 'MCP' && form.mcp">
           <section class="form-section"><header class="section-title"><span>02</span><div><h3>连接服务</h3><p>当前使用 Streamable HTTP 连接远程 MCP 服务。</p></div></header><el-form-item label="Streamable HTTP 地址" prop="mcp.url"><el-input v-model="form.mcp.url" placeholder="https://mcp.example.com/mcp" spellcheck="false" /></el-form-item><el-collapse v-model="advanced" class="advanced-options"><el-collapse-item name="headers" :title="`认证请求头（可选，${Object.keys(form.mcp.headers).length} 项）`"><KeyValueField v-model="form.mcp.headers" label="请求头" key-placeholder="Authorization 或 X-API-Key" value-placeholder="填写服务要求的凭据" empty-text="服务无需认证时，可不填写。" secret @valid="validFields.headers = $event" /></el-collapse-item></el-collapse></section>
-          <section class="form-section"><header class="section-title"><span>03</span><div><h3>工具白名单</h3><p>只开放明确列出的工具，不会自动开放服务内的全部工具。</p></div></header><el-form-item label="允许使用的远端工具名称" prop="mcp.allowedTools"><el-input v-model="mcpNames" type="textarea" :rows="4" placeholder="search_documents&#10;read_document" aria-label="MCP 工具白名单，每行一个工具名" spellcheck="false" @update:model-value="syncMcpNames" /><p class="field-help">每行一个名称，也支持逗号分隔。填写服务真实的工具名，不支持 *。</p></el-form-item><div v-if="form.mcp.allowedTools.length" class="tool-tags"><el-tag v-for="name in form.mcp.allowedTools" :key="name" :closable="!saving" effect="plain" @close="removeMcpName(name)">{{ name }}</el-tag></div><p class="section-note">注册后，工具名称会带上当前 MCP 服务编码的前缀，以区分不同服务。</p></section>
+          <section class="form-section"><header class="section-title"><span>03</span><div><h3>工具白名单</h3><p>只开放明确列出的工具，不会自动开放服务内的全部工具。</p></div></header>
+            <el-form-item label="允许使用的远端工具" prop="mcp.allowedTools">
+              <McpToolPicker v-if="visible" v-model="form.mcp" :id="form.id" :original-url="originalMcpUrl"
+                :valid-headers="validFields.headers" @valid="validMcpTools = $event" />
+            </el-form-item>
+            <p class="section-note">注册后，工具名称会带上当前 MCP 服务编码的前缀，以区分不同服务。</p></section>
         </template>
 
         <section v-if="form.kind === 'SANDBOX' && form.sandbox" class="form-section"><header class="section-title"><span>02</span><div><h3>E2B 模板</h3><p>登记已有模板，随后在 Agent 的沙箱设置中选择使用。</p></div></header><el-form-item label="阿里云 E2B 模板 ID / 名称" prop="sandbox.templateId"><el-input v-model="form.sandbox.templateId" placeholder="填写已发布的 E2B 模板 ID 或名称" spellcheck="false" /><p class="field-help">模板决定预装的软件、运行时和系统依赖。这里的唯一编码仅用于管理，不是 E2B 模板 ID。</p></el-form-item><el-form-item label="沙箱存活时间" prop="sandbox.timeoutSeconds"><div class="timeout-control"><el-input-number v-model="form.sandbox.timeoutSeconds" :min="60" :max="3600" :step="60" controls-position="right" /><span>秒 <span class="timeout-note">默认 600 秒（10 分钟）</span></span></div><p class="field-help">可配置 60–3600 秒。为任务预留足够的执行时间。</p></el-form-item>
@@ -285,7 +285,7 @@ watch(() => page.value.kind, () => {
           </el-form-item>
           <el-form-item label="按需启动">
             <el-switch v-model="form.sandbox.lazyStart" aria-label="按需启动沙箱" />
-            <p class="field-help">仅在使用命令、文件或附件时启动沙箱，纯对话可跳过启动。</p>
+            <p class="field-help">仅在需要执行命令、访问工作区或处理无法直接读取的附件时启动沙箱，纯对话和模型直读附件可跳过启动。</p>
           </el-form-item>
           <el-form-item label="会话空闲保留时间" prop="sandbox.idleSeconds">
             <div class="timeout-control">

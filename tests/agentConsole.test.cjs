@@ -15,7 +15,12 @@ function apiWithMock(respond) {
   }]))
   const source = fs.readFileSync(path.join(__dirname, '../src/api/agentConsole.ts'), 'utf8')
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  const context = { exports: {}, FormData, require: (name) => {
+  request.stream = async (url, data, emit, signal, method) => {
+    calls.push({ method, url })
+    return respond(method, url, emit, signal)
+  }
+  const context = { exports: {}, FormData, crypto: require('node:crypto').webcrypto,
+    setTimeout: callback => callback(), require: (name) => {
     if (name === '@/config/mock') return { isMockEnabled: () => false }
     if (name === '@/mock/services/agentConsole') return {}
     assert.equal(name, '@/utils/request')
@@ -215,4 +220,39 @@ test('usage overview requests the selected period and preserves provider totals'
     assert.deepEqual(await api.usageOverview(period), response)
     assert.deepEqual(calls.at(-1), { method: 'get', url: '/api/v1/agent-console/usage', body: { period } })
   }
+})
+
+test('提交重试沿用请求号，断线仅按游标读取，重复事件不重复渲染', async () => {
+  const ids = []
+  const events = []
+  const { api, calls } = apiWithMock((method, url, payload) => {
+    if (method === 'post') {
+      ids.push(payload.requestId)
+      if (ids.length === 1) throw Object.assign(new Error('断网'), { code: 'ERR_NETWORK' })
+      return { runId: 'run-1' }
+    }
+    assert.equal(method, 'GET')
+    payload({ type: 'TEXT_DELTA', sequence: 1 })
+    if (url.endsWith('after=0')) throw new Error('连接断开')
+    payload({ type: 'RUN_FINISHED', sequence: 2 })
+  })
+  await api.invokeStream('chat', '你好', 'session', event => events.push(event.sequence))
+  assert.match(ids[0], /^[a-f0-9]{32}$/)
+  assert.deepEqual(ids, [ids[0], ids[0]])
+  assert.deepEqual(events, [1, 2])
+  assert.deepEqual(calls.slice(2).map(row => row.url), [
+    '/api/v1/agents/chat/runs/run-1/events?after=0',
+    '/api/v1/agents/chat/runs/run-1/events?after=1',
+  ])
+})
+
+test('提交被拒绝不重试，取消只请求当前智能体和执行编号', async () => {
+  const { api, calls } = apiWithMock((_method, url) => {
+    if (url.endsWith('/runs')) throw new Error('权限不足')
+  })
+  await assert.rejects(api.invokeStream('chat', '输入', 'session', () => {}), /权限不足/)
+  assert.equal(calls.length, 1)
+  await api.stopJob('chat', 'r1')
+  assert.equal(calls[1].url, '/api/v1/agents/chat/runs/r1/cancel')
+  assert.equal(calls[1].method, 'post')
 })

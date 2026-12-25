@@ -77,6 +77,7 @@ export const mockUsers: User[] = [
       'ai:agent:releases:api',
       'ai:agent:rollback:api',
       'ai:agent:stream:api',
+      'ai:run:submit:api', 'ai:run:status:api', 'ai:run:events:api', 'ai:run:stop:api',
       'ai:agent:write',
       'ai:capability',
       'ai:capability:create:api',

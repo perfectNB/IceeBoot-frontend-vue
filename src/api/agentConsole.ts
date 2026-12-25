@@ -54,7 +54,7 @@ export interface Capability {
   skill?: { content: string; resources: Record<string, string>; toolIds: number[] }
   tool?: ToolConfig
   mcp?: { url: string; headers: Record<string, string>; allowedTools: string[] }
-  sandbox?: { templateId: string; timeoutSeconds: number }
+  sandbox?: { templateId: string; timeoutSeconds: number; idleSeconds?: number; lazyStart?: boolean }
 }
 export interface SkillImportDraft {
   code: string
@@ -255,6 +255,48 @@ export interface AgentScheduleExecution {
   sessionId: string
 }
 const root = '/api/v1/agent-console'
+
+export interface AgentJob {
+  runId: string
+  sessionId: string
+  status: string
+  lastSequence: number
+}
+
+// 路径中的编码与执行编号分别转义。
+function jobRoot(code: string) {
+  return '/api/v1/agents/' + encodeURIComponent(code) + '/runs'
+}
+
+// 断线只重连读取端，不重复提交任务。重放块内的旧事件按序号去重。
+async function resumeRun(code: string, runId: string, onEvent: (event: AgentProgress) => void, signal?: AbortSignal,
+  reconnecting?: (attempt: number) => void) {
+  let cursor = 0
+  let complete = false
+  const path = jobRoot(code) + '/' + encodeURIComponent(runId)
+  for (let attempt = 0; attempt <= 4 && !signal?.aborted; attempt++) {
+    try {
+      await request.stream<AgentProgress>(path + '/events?after=' + cursor, {}, event => {
+        if (event.type === 'HEARTBEAT' || event.sequence <= cursor) return
+        onEvent(event)
+        cursor = event.sequence
+        if (event.type === 'RUN_FINISHED' || event.type === 'ERROR') complete = true
+      }, signal, 'GET')
+      if (complete || signal?.aborted) return
+      const job = await request.get<AgentJob>(path)
+      if (job.status !== 'RUNNING' && job.lastSequence <= cursor) break
+    } catch (error) {
+      if (signal?.aborted || complete) return
+      if (attempt === 4) throw error
+    }
+    if (attempt < 4) {
+      reconnecting?.(attempt + 1)
+      await new Promise(resolve => setTimeout(resolve, 500 * 2 ** attempt))
+    }
+  }
+  if (!signal?.aborted) throw new Error('输出连接已断开，可重新打开会话查看执行结果')
+}
+
 const capabilityRoutes: Record<CapabilityKind, string> = {
   SKILL: 'skills',
   TOOL: 'tools',
@@ -283,6 +325,8 @@ interface CapabilityResource {
   allowedTools?: string[]
   templateId?: string
   timeoutSeconds?: number
+  idleSeconds?: number
+  lazyStart?: boolean
 }
 
 function capabilityFromResource(kind: CapabilityKind, value: CapabilityResource): Capability {
@@ -326,6 +370,8 @@ function capabilityFromResource(kind: CapabilityKind, value: CapabilityResource)
       capability.sandbox = {
         templateId: value.templateId ?? '',
         timeoutSeconds: value.timeoutSeconds ?? 600,
+        ...(value.idleSeconds != null && { idleSeconds: value.idleSeconds }),
+        ...(value.lazyStart != null && { lazyStart: value.lazyStart }),
       }
   }
   return capability
@@ -439,13 +485,24 @@ const liveAgentConsole = {
       { input, sessionId },
       { timeout: 330000, _skipAuthRefresh: true },
     ),
-  invokeStream: async (code: string, input: string, sessionId: string, onEvent: (event: AgentProgress) => void, signal?: AbortSignal, attachmentIds: string[] = []) => {
-    let terminal = false
-    await request.stream<AgentProgress>(`${root}/agents/by-code/${encodeURIComponent(code)}/stream`, { input, sessionId, attachmentIds }, event => {
-      if (event.type === 'RUN_FINISHED' || event.type === 'ERROR') terminal = true
-      onEvent(event)
-    }, signal)
-    if (!terminal) throw new Error('连接已中断，请查看本轮执行状态后重试')
+  resumeRun,
+  // 仅用户主动停止时调用，关闭面板不会触发。
+  stopJob: async (code: string, runId: string) => {
+    await request.post<AgentJob>(jobRoot(code) + '/' + encodeURIComponent(runId) + '/cancel')
+  },
+  // 同一次提交的网络重试共用一个请求号，收到回执后只订阅事件。
+  invokeStream: async (code: string, input: string, sessionId: string, onEvent: (event: AgentProgress) => void,
+    signal?: AbortSignal, attachmentIds: string[] = [], accepted?: (id: string) => void,
+    reconnecting?: (attempt: number) => void) => {
+    const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+    const payload = { requestId, input, sessionId, attachmentIds }
+    const submit = () => request.post<AgentJob>(jobRoot(code), payload)
+    const job = await submit().catch(error => {
+      if (signal?.aborted || error?.response || !['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(error?.code)) throw error
+      return submit()
+    })
+    accepted?.(job.runId)
+    await resumeRun(code, job.runId, onEvent, signal, reconnecting)
   },
   progress: (agentId: number, sessionId: string, runId: string) =>
     request.get<AgentProgress[]>(`${root}/agents/${agentId}/sessions/${encodeURIComponent(sessionId)}/events`, { runId }),

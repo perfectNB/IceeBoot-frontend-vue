@@ -250,3 +250,28 @@ test('stored refresh retains older history and replaces completed live turn', ()
  s.mergeStored([{id:10,content:'finished'},{id:11,content:'new'}])
  assert.deepEqual(Array.from(s.messages.value,row=>[row.id,row.content]),[[1,'older'],[10,'finished'],[11,'new']])
 })
+
+test('刷新后订阅运行中的消息，不重复提交或新增气泡', async () => {
+  let finished = false
+  let resumed = 0
+  const { s } = page({
+    messages: async () => {
+      const reply = { id: 2, runId: 'r', role: 'assistant', content: '', status: 'RUNNING' }
+      if (finished) Object.assign(reply, { content: '结果', status: 'SUCCEEDED' })
+      return [{ id: 1, runId: 'r', role: 'user', content: '输入', status: 'SUCCEEDED' }, reply]
+    },
+    invokeStream: async () => assert.fail('不应重复提交'),
+    resumeRun: async (code, id, emit) => {
+      assert.equal(id, 'r')
+      resumed++
+      finished = true
+      emit({ type: 'RUN_FINISHED', rootRunId: id, runId: id, sequence: 1, text: '结果' })
+    },
+  })
+  await s.select(session('chat-session'))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(resumed, 1)
+  assert.equal(s.messages.value.length, 2)
+  assert.equal(s.messages.value[1].content, '结果')
+  assert.equal(s.sending.value, false)
+})

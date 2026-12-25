@@ -60,7 +60,7 @@ function empty(): Capability {
     skill: { content: '# 使用说明\n\n## 何时使用\n说明适合处理的问题。\n\n## 执行步骤\n1. 理解用户需求。\n2. 按需使用工具或配套资源。\n3. 整理并返回结果。', resources: {}, toolIds: [] },
     tool: { kind: 'HTTP', url: '', method: 'POST', headers: {}, inputSchema: { type: 'object', properties: {} }, script: '', projectApi: false, permissionCode: '' },
     mcp: { url: '', headers: {}, allowedTools: [] },
-    sandbox: { templateId: '', timeoutSeconds: 600 },
+    sandbox: { templateId: '', timeoutSeconds: 600, idleSeconds: 0, lazyStart: true },
   }
 }
 const form = ref<Capability>(empty())
@@ -222,7 +222,19 @@ watch(() => page.value.kind, () => {
           <section class="form-section"><header class="section-title"><span>03</span><div><h3>工具白名单</h3><p>只开放明确列出的工具，不会自动开放服务内的全部工具。</p></div></header><el-form-item label="允许使用的远端工具名称" prop="mcp.allowedTools"><el-input v-model="mcpNames" type="textarea" :rows="4" placeholder="search_documents&#10;read_document" aria-label="MCP 工具白名单，每行一个工具名" spellcheck="false" @update:model-value="syncMcpNames" /><p class="field-help">每行一个名称，也支持逗号分隔。填写服务真实的工具名，不支持 *。</p></el-form-item><div v-if="form.mcp.allowedTools.length" class="tool-tags"><el-tag v-for="name in form.mcp.allowedTools" :key="name" :closable="!saving" effect="plain" @close="removeMcpName(name)">{{ name }}</el-tag></div><p class="section-note">注册后，工具名称会带上当前 MCP 服务编码的前缀，以区分不同服务。</p></section>
         </template>
 
-        <section v-if="form.kind === 'SANDBOX' && form.sandbox" class="form-section"><header class="section-title"><span>02</span><div><h3>E2B 模板</h3><p>登记已有模板，随后在 Agent 的沙箱设置中选择使用。</p></div></header><el-form-item label="阿里云 E2B 模板 ID / 名称" prop="sandbox.templateId"><el-input v-model="form.sandbox.templateId" placeholder="填写已发布的 E2B 模板 ID 或名称" spellcheck="false" /><p class="field-help">模板决定预装的软件、运行时和系统依赖。这里的唯一编码仅用于管理，不是 E2B 模板 ID。</p></el-form-item><el-form-item label="沙箱存活时间" prop="sandbox.timeoutSeconds"><div class="timeout-control"><el-input-number v-model="form.sandbox.timeoutSeconds" :min="60" :max="3600" :step="60" controls-position="right" /><span>秒 <span class="timeout-note">默认 600 秒（10 分钟）</span></span></div><p class="field-help">可配置 60–3600 秒。为任务预留足够的执行时间。</p></el-form-item><div class="template-note"><el-icon aria-hidden="true"><Files /></el-icon><div><strong>平台连接由服务端统一配置</strong><p>E2B 的 API 地址、Domain 和 Key 不在这里填写。不同 Agent 可以选择不同模板，并配置各自的环境变量。</p></div></div></section>
+        <section v-if="form.kind === 'SANDBOX' && form.sandbox" class="form-section"><header class="section-title"><span>02</span><div><h3>E2B 模板</h3><p>登记已有模板，随后在 Agent 的沙箱设置中选择使用。</p></div></header><el-form-item label="阿里云 E2B 模板 ID / 名称" prop="sandbox.templateId"><el-input v-model="form.sandbox.templateId" placeholder="填写已发布的 E2B 模板 ID 或名称" spellcheck="false" /><p class="field-help">模板决定预装的软件、运行时和系统依赖。这里的唯一编码仅用于管理，不是 E2B 模板 ID。</p></el-form-item><el-form-item label="沙箱存活时间" prop="sandbox.timeoutSeconds"><div class="timeout-control"><el-input-number v-model="form.sandbox.timeoutSeconds" :min="60" :max="3600" :step="60" controls-position="right" /><span>秒 <span class="timeout-note">默认 600 秒（10 分钟）</span></span></div><p class="field-help">可配置 60–3600 秒。为任务预留足够的执行时间。</p></el-form-item>
+          <el-form-item label="按需启动">
+            <el-switch v-model="form.sandbox.lazyStart" aria-label="按需启动沙箱" />
+            <p class="field-help">仅在使用命令、文件或附件时启动沙箱，纯对话可跳过启动。</p>
+          </el-form-item>
+          <el-form-item label="会话空闲保留时间" prop="sandbox.idleSeconds">
+            <div class="timeout-control">
+              <el-input-number v-model="form.sandbox.idleSeconds" :min="0" :max="600" :step="30" controls-position="right" />
+              <span>秒</span>
+            </div>
+            <p class="field-help">设为 0 表示每轮释放。开启后，同一用户、会话和发布版本可在同一节点复用工作区。空闲期间可能产生费用，保留时间不会延长沙箱总寿命。</p>
+          </el-form-item>
+          <div class="template-note"><el-icon aria-hidden="true"><Files /></el-icon><div><strong>平台连接由服务端统一配置</strong><p>E2B 的 API 地址、Domain 和 Key 不在这里填写。不同 Agent 可以选择不同模板，并配置各自的环境变量。</p></div></div></section>
       </el-form>
       <template #footer><div class="capability-footer"><span class="save-note">保存配置后，重新发布挂载它的 Agent 生效。</span><div><el-button :disabled="saving" @click="visible = false">取消</el-button><el-button type="primary" :loading="saving" :disabled="!validForm" @click="save">保存{{ page.title }}</el-button></div></div></template>
     </el-dialog>

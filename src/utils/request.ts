@@ -323,7 +323,8 @@ const extractResponseData = <T>(response: AxiosResponse<ApiResponse<T>>): T => {
 }
 
 export const request = {
-  async stream<T>(url: string, data: Record<string, unknown>, onEvent: (event: T) => void, signal?: AbortSignal): Promise<void> {
+  // GET 订阅只携带游标，原有 POST 流式接口保留请求体。
+  async stream<T>(url: string, data: Record<string, unknown>, onEvent: (event: T) => void, signal?: AbortSignal, method: 'POST' | 'GET' = 'POST'): Promise<void> {
     const userStore = useUserStore()
     if (isMockEnabled()) throw new Error('该流式请求尚未配置演示数据')
     const expires = userStore.getTokenExpires()
@@ -342,10 +343,10 @@ export const request = {
     try {
       resetDeadline()
       const response = await fetch(`${getBaseURL().replace(/\/$/, '')}/${url.replace(/^\//, '')}`, {
-        method: 'POST', signal: controller.signal,
+        method, signal: controller.signal,
         headers: { 'Content-Type': 'application/json;charset=UTF-8', Accept: 'text/event-stream',
           ...(token ? { Authorization: `${userStore.getTokenType() || 'Bearer'} ${token}` } : {}) },
-        body: JSON.stringify(data),
+        ...(method === 'POST' && { body: JSON.stringify(data) }),
       })
       if (!response.ok || !response.headers.get('Content-Type')?.includes('text/event-stream') || !response.body) {
         const payload = await response.json().catch(() => undefined) as { message?: string; code?: number } | undefined

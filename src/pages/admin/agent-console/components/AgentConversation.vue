@@ -114,13 +114,15 @@ async function loadTrace(message: AgentMessage, event?: Event, refresh = false) 
   } catch { if (alive && token === generation) traceErrors.value[message.runId] = '过程加载失败，请重试' }
   finally { if (alive) traceLoading.value[message.runId] = false }
 }
+// 只有点击停止才会取消后台任务，关闭页面仅释放订阅。
 async function stop() {
   if ((!sending.value && !pending.value) || stopping.value) return
   stopping.value = true
   try {
     const runId = sending.value ? liveRunId.value : messages.value.find(message => message.status === 'RUNNING')?.runId
-    if (runId) await agentConsole.cancelRun(runId)
-    else streamController?.abort()
+    if (!runId) return
+    if (typeof agentConsole.stopJob === 'function') await agentConsole.stopJob(props.agent.draft.code, runId)
+    else await agentConsole.cancelRun(runId)
     phase.value = '正在停止执行'
   } catch { ElMessage.error('停止失败，请重试') }
   finally { if (alive) stopping.value = false }
@@ -246,6 +248,7 @@ async function bottom(force = false) {
   if (following.value) { thread.value?.scrollTo({ top: thread.value.scrollHeight }); unseenChanges.value = false }
   else unseenChanges.value = true
 }
+// 刷新页面时按运行中的消息编号重放，旧任务仍可通过历史轮询同步。
 async function select(session: AgentSession) {
   if (sending.value || uploading.value) return
   const token = ++generation
@@ -268,14 +271,18 @@ async function select(session: AgentSession) {
     messages.value = rows
     const lastReply = [...rows].reverse().find(row => row.role === 'assistant')
     if (lastReply) {
-      void loadTrace(lastReply)
+      if (lastReply.status !== 'RUNNING') void loadTrace(lastReply)
       if (inspectorOpen.value && inspectorTab.value === 'files') void loadFiles(lastReply.runId)
     }
     if (hasPermission('ai:file:list:api') && agentConsole.files) {
       try { const files = await agentConsole.files(agentId(), session.sessionId, ''); if (alive && token === generation) pendingAttachments.value = files }
       catch { /* 附件列表失败不覆盖对话状态，上传时仍会校验归属。 */ }
     }
-    scheduleRefresh()
+    if (lastReply?.status === 'RUNNING' && typeof agentConsole.resumeRun === 'function' && hasPermission('ai:run:events:api')) {
+      void runConversation(lastReply)
+    } else {
+      scheduleRefresh()
+    }
     moreMessages.value = rows.length === 100
     await bottom()
   } catch { if (alive && token === generation) failed.value = true }
@@ -331,8 +338,20 @@ async function older() {
   } catch { if (alive && token === generation) ElMessage.error('更早的消息加载失败，请重试') }
   finally { if (alive && token === generation) olderLoading.value = false }
 }
+// 键盘发送和按钮使用同一组权限。
+function canSubmit() {
+  return ['ai:run:submit:api', 'ai:run:events:api', 'ai:run:status:api'].every(code => hasPermission(code))
+}
+
+// 新消息单独提交一次。
 async function send() {
+  if (!canSubmit()) return
   if (sending.value || loading.value || uploading.value || recovering.value || pending.value || failed.value || !input.value.trim()) return
+  await runConversation()
+}
+
+// 新建与续接共用增量合并逻辑，续接不添加重复消息。
+async function runConversation(resume?: AgentMessage) {
   sending.value = true
   streamError.value = ''
   liveRunId.value = ''
@@ -340,12 +359,18 @@ async function send() {
   elapsed.value = 0
   phase.value = '正在建立连接'
   const token = generation
-  const text = input.value
+  let text = input.value
+  if (resume) {
+    liveRunId.value = resume.runId
+    traces.value[resume.runId] = []
+    text = messages.value.find(row => row.runId === resume.runId && row.role === 'user')?.content || ''
+    phase.value = '正在恢复执行进度'
+  }
   const attached = [...pendingAttachments.value]
   const now = new Date().toISOString()
   const user: AgentMessage = { id: optimisticId--, runId: '', role: 'user', content: text, status: 'SUCCEEDED', createTime: now }
-  const reply: AgentMessage = { id: optimisticId--, runId: '', role: 'assistant', content: '', status: 'RUNNING', createTime: now }
-  messages.value.push(user, reply)
+  const reply: AgentMessage = resume || { id: optimisticId--, runId: '', role: 'assistant', content: '', status: 'RUNNING', createTime: now }
+  if (!resume) messages.value.push(user, reply)
   await bottom(true)
   elapsedTimer = setInterval(() => { elapsed.value++ }, 1000)
   streamController = new AbortController()
@@ -379,7 +404,7 @@ async function send() {
       current.value = session
       sessions.value.unshift(session)
     }
-    await agentConsole.invokeStream(props.agent.draft.code, text, current.value.sessionId, event => {
+    const receive = (event: AgentProgress) => {
       if (!alive || token !== generation || event.type === 'HEARTBEAT') return
       if (event.rootRunId) {
         liveRunId.value = event.rootRunId
@@ -387,7 +412,7 @@ async function send() {
         const userRow = messages.value.find(row => row.id === user.id)
         if (userRow) userRow.runId = event.rootRunId
       }
-      if (event.type === 'RUN_STARTED' && !event.parentRunId) {
+      if (!resume && event.type === 'RUN_STARTED' && !event.parentRunId) {
         input.value = ''
         pendingAttachments.value = []
         if (attached.length) runFiles.value[event.rootRunId] = attached
@@ -443,11 +468,25 @@ async function send() {
         input.value = text
       }
       void bottom()
-    }, streamController.signal, attached.map(file => file.id))
+    }
+    const reconnecting = (attempt: number) => {
+      if (alive && token === generation) phase.value = '连接中断，正在续接输出（' + attempt + '/4）'
+    }
+    if (resume) {
+      await agentConsole.resumeRun(props.agent.draft.code, resume.runId, receive, streamController.signal, reconnecting)
+    } else {
+      await agentConsole.invokeStream(props.agent.draft.code, text, current.value.sessionId, receive,
+        streamController.signal, attached.map(file => file.id), id => {
+          if (!alive || token !== generation) return
+          liveRunId.value = id
+          updateReply({ runId: id })
+          phase.value = '任务已提交，等待执行'
+        }, reconnecting)
+    }
   } catch (error) {
     if (alive) {
       flushStreaming()
-      input.value = text
+      if (!liveRunId.value) input.value = text
       streamError.value = error instanceof Error ? error.message : '连接已中断，正在同步执行状态'
     }
   } finally {
@@ -515,7 +554,7 @@ onMounted(() => loadSessions())
               <label for="agent-chat-input">{{ current ? '继续对话' : '发送消息' }}</label>
               <el-input id="agent-chat-input" v-model="input" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :maxlength="100000" resize="none" :disabled="sending || pending || loading || failed" placeholder="输入消息，描述你想完成的任务…" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send" />
               <div v-if="pendingAttachments.length" class="pending-attachments"><span v-for="file in pendingAttachments" :key="file.id"><el-icon aria-hidden="true"><Document /></el-icon><strong :title="file.name">{{ file.name }}</strong><small>{{ fileSize(file.sizeBytes) }}</small><button type="button" :disabled="sending || uploading || !hasPermission('ai:file:delete:api') && !file.reused" :aria-label="`移除 ${file.name}`" @click="removeAttachment(file)">×</button></span></div>
-              <div class="composer-actions"><small><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd> 发送</small><div class="composer-tools"><input ref="filePicker" type="file" multiple hidden aria-label="选择附件" :disabled="sending || pending || loading || uploading" @change="upload" /><el-button v-if="hasPermission('ai:file:upload:api')" text circle :icon="Paperclip" :loading="uploading" :disabled="sending || pending || loading || failed || recovering" :aria-label="uploading ? `上传中 ${uploadPercent}%` : '添加附件'" title="最多 5 个附件，共 20MiB" @click="filePicker?.click()" /><el-button v-if="(sending || pending) && hasPermission('ai:run:cancel')" class="send-button" :icon="VideoPause" :loading="stopping" @click="stop">停止</el-button><el-button v-else-if="hasPermission('ai:agent:stream:api')" class="send-button" type="primary" circle :icon="Promotion" :disabled="sending || uploading || recovering || !input.trim() || pending || loading || failed" aria-label="发送消息" title="发送消息" @click="send" /></div></div>
+              <div class="composer-actions"><small><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd> 发送</small><div class="composer-tools"><input ref="filePicker" type="file" multiple hidden aria-label="选择附件" :disabled="sending || pending || loading || uploading" @change="upload" /><el-button v-if="hasPermission('ai:file:upload:api')" text circle :icon="Paperclip" :loading="uploading" :disabled="sending || pending || loading || failed || recovering" :aria-label="uploading ? `上传中 ${uploadPercent}%` : '添加附件'" title="最多 5 个附件，共 20MiB" @click="filePicker?.click()" /><el-button v-if="(sending || pending) && hasPermission('ai:run:stop:api')" :disabled="sending && !liveRunId" class="send-button" :icon="VideoPause" :loading="stopping" @click="stop">停止</el-button><el-button v-else-if="canSubmit()" class="send-button" type="primary" circle :icon="Promotion" :disabled="sending || uploading || recovering || !input.trim() || pending || loading || failed" aria-label="发送消息" title="发送消息" @click="send" /></div></div>
             </div>
           </div>
         </section>

@@ -76,14 +76,18 @@ async function execute(code: string, input: string, sessionId?: string, emit?: (
   return { sessionId: chat.session.sessionId, runId, output: run.output, inputTokens: 0, outputTokens: 0, usageKnown: false }
 }
 
-type ChatMethods = 'sessions' | 'createSession' | 'messages' | 'invoke' | 'invokeStream' | 'progress' | 'runs' | 'run' | 'cancelRun' | 'uploadFile' | 'downloadFile' | 'deleteFile' | 'files' | 'recover' | 'quota'
+type ChatMethods = 'sessions' | 'createSession' | 'messages' | 'invoke' | 'resumeRun' | 'stopJob' | 'invokeStream' | 'progress' | 'runs' | 'run' | 'cancelRun' | 'uploadFile' | 'downloadFile' | 'deleteFile' | 'files' | 'recover' | 'quota'
 export const chat: Pick<AgentConsoleApi, ChatMethods> = {
   sessions: async (id, offset = 0) => copy(own().filter(row => row.session.agentId === id).map(row => row.session)
     .sort((a, b) => b.updateTime.localeCompare(a.updateTime)).slice(offset, offset + 50)),
   createSession: async (id, title) => create(id, title),
   messages: async (id, session, before) => copy(conversation(id, session).messages.filter(row => before == null || row.id < before).slice(-100)),
   invoke: execute,
-  invokeStream: async (...args) => { await execute(...args) },
+  invokeStream: async (code, input, session, onEvent, signal, attachments) => {
+    await execute(code, input, session, onEvent, signal, attachments)
+  },
+  resumeRun: async (_code, id, onEvent) => { locate(id).events.forEach(onEvent) },
+  stopJob: async (_code, id) => { locate(id).run.cancelRequested = true },
   progress: async (id, session, run) => copy(conversation(id, session).runs.get(run)?.events ?? []),
   runs: async () => copy(own().flatMap(row => [...row.runs.values()].map(entry => entry.run)).reverse()),
   run: async id => ({ agents: [copy(locate(id).run)], modelCalls: [], totalInputTokens: 0, totalOutputTokens: 0, usageKnown: false }),

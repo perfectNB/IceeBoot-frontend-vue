@@ -146,6 +146,8 @@ export const mockUsers: User[] = [
       'ai:run:read',
       'ai:run:recovery:api',
       'ai:sandbox',
+      'ai:sandbox:instances:api',
+      'ai:sandbox:release:api',
       'ai:sandbox:create:api',
       'ai:sandbox:delete:api',
       'ai:sandbox:detail:api',

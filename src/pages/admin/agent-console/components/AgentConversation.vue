@@ -3,12 +3,90 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ChatLineSquare, CircleCheck, Clock, Cpu, Plus, Promotion, Search, User, VideoPause, Close, Document, Operation, Refresh, Paperclip, CopyDocument, ArrowDown } from '@element-plus/icons-vue'
 import MarkdownIt from 'markdown-it'
-import { agentConsole, type AgentView, type AgentSession, type AgentMessage, type AgentProgress, type AgentFile } from '@/api/agentConsole'
+import { agentConsole, type AgentView, type AgentJob, type AgentSession, type AgentMessage, type AgentProgress, type AgentFile } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
+import { useUserStore } from '@/stores/user'
 import AgentRunSummary from './AgentRunSummary.vue'
 import { formatDuration } from './runMetrics'
 const props = defineProps<{ agent: AgentView }>()
 const sessions = ref<AgentSession[]>([])
+const userStore = useUserStore()
+
+// 标签页内按登录账号、智能体与会话划分回执，禁止缓存消息和访问凭据。
+function receiptKey(sessionId: string) {
+  const owner = userStore.user?.id
+  if (owner == null) return ''
+  return ['iceeboot', 'agent-job', owner, props.agent.draft.id, sessionId].join(':')
+}
+
+// 浏览器关闭存储权限时仍允许通过后端历史恢复。
+function savedRun(sessionId: string) {
+  const key = receiptKey(sessionId)
+  if (!key) return ''
+  try { return sessionStorage.getItem(key) || '' }
+  catch { return '' }
+}
+
+// 使用提交时捕获的账号标识，旧任务的结束通知不能覆盖新任务。
+function storeReceipt(key: string, runId: string, finished = false) {
+  if (!key || !runId) return
+  try {
+    if (!finished) sessionStorage.setItem(key, runId)
+    else if (sessionStorage.getItem(key) === runId) sessionStorage.removeItem(key)
+  } catch { /* 不影响当前在线会话 */ }
+}
+
+// 队列位置由执行节点计算，尚未返回位置时只展示排队状态。
+function queueTitle(job: AgentJob) {
+  if (job.queuePosition && job.queuePosition > 0) return '排队中，当前第 ' + job.queuePosition + ' 位'
+  return '任务已排队，等待执行'
+}
+
+// 消息持久化之前可在当前账号下按回执定位后台任务。
+async function findPending(sessionId: string, rows: AgentMessage[]): Promise<AgentMessage | AgentJob | undefined> {
+  const lastReply = [...rows].reverse().find(row => row.role === 'assistant')
+  if (lastReply && inProgress(lastReply)) return lastReply
+  const runId = savedRun(sessionId)
+  if (!runId || !hasPermission('ai:run:status:api')) return
+  const key = receiptKey(sessionId)
+  if (rows.some(row => row.role === 'assistant' && row.runId === runId)) {
+    storeReceipt(key, runId, true)
+    return
+  }
+  let job: AgentJob
+  try {
+    job = await agentConsole.jobStatus(props.agent.draft.code, runId)
+  } catch (error) {
+    // 仅在服务端确认回执已失效时清除，临时断网仍保留恢复入口。
+    const failure = error as { status?: number, response?: { status?: number } }
+    const status = failure?.status ?? failure?.response?.status
+    if (status !== 404 && status !== 410) throw error
+    storeReceipt(key, runId, true)
+    return
+  }
+  if (job.sessionId !== sessionId || job.runId !== runId) {
+    storeReceipt(key, runId, true)
+    return
+  }
+  if (!inProgress(job)) return job
+  const pendingReply: AgentMessage = { id: optimisticId--, runId, role: 'assistant', status: job.status,
+    content: '', createTime: new Date().toISOString() }
+  return pendingReply
+}
+
+// 调用方确认会话仍然有效后再消费回执。排队阶段结束时，服务端可能没有生成对话消息。
+function applyPending(result?: AgentMessage | AgentJob) {
+  if (!result || 'id' in result) return result
+  storeReceipt(receiptKey(result.sessionId), result.runId, true)
+  if (result.status === 'SUCCEEDED') {
+    messages.value.push({ id: optimisticId--, runId: result.runId, role: 'assistant', status: result.status,
+      content: result.output || '', createTime: new Date().toISOString() })
+    streamError.value = ''
+  } else {
+    streamError.value = result.error || statusLabels[result.status] || '本轮未完成'
+  }
+}
+
 const current = ref<AgentSession>()
 const messages = ref<AgentMessage[]>([])
 const input = ref('')
@@ -119,7 +197,8 @@ async function stop() {
   if ((!sending.value && !pending.value) || stopping.value) return
   stopping.value = true
   try {
-    const runId = sending.value ? liveRunId.value : messages.value.find(message => message.status === 'RUNNING')?.runId
+    let runId = liveRunId.value
+    if (!sending.value) runId = messages.value.find(inProgress)?.runId || ''
     if (!runId) return
     if (typeof agentConsole.stopJob === 'function') await agentConsole.stopJob(props.agent.draft.code, runId)
     else await agentConsole.cancelRun(runId)
@@ -217,19 +296,30 @@ function mergeStored(rows: AgentMessage[]) {
   rows.forEach(row => saved.set(row.id, row))
   messages.value = [...saved.values()].sort((a, b) => a.id - b.id)
 }
-const statusLabels: Record<string, string> = { RUNNING: '处理中', FAILED: '执行失败', CANCELLED: '已取消', TIMED_OUT: '执行超时', INTERRUPTED: '执行已中断' }
-const pending = computed(() => messages.value.some(message => message.status === 'RUNNING'))
+const statusLabels: Record<string, string> = { QUEUED: '排队中', RUNNING: '处理中', FAILED: '执行失败', CANCELLED: '已取消', TIMED_OUT: '执行超时', INTERRUPTED: '执行已中断' }
+// 排队任务同样占用会话，防止重复提交。
+function inProgress(row: { status: string }) {
+  return row.status === 'QUEUED' || row.status === 'RUNNING'
+}
+const pending = computed(() => messages.value.some(inProgress))
 let poll: ReturnType<typeof setTimeout> | undefined
 let generation = 0, alive = true
+// 流订阅暂不可用时同步消息状态，未落库的排队回执继续保留。
 function scheduleRefresh() {
   clearTimeout(poll)
   if (!alive || !pending.value || !current.value || sending.value) return
   const token = generation
   poll = setTimeout(async () => {
     try {
-      const rows = await agentConsole.messages(agentId(), current.value!.sessionId)
+      const sessionId = current.value!.sessionId
+      const rows = await agentConsole.messages(agentId(), sessionId)
+      if (!alive || token !== generation) return
+      const result = await findPending(sessionId, rows)
       if (alive && token === generation) {
         mergeStored(rows)
+        const reply = applyPending(result)
+        if (reply && reply.id < 0) messages.value.push(reply)
+        if (!result) streamError.value = ''
         if (inspectorOpen.value && inspectedRun.value) await openInspector(inspectorTab.value, inspectedRun.value, true)
         await bottom()
       }
@@ -268,18 +358,23 @@ async function select(session: AgentSession) {
   try {
     const rows = await agentConsole.messages(agentId(), session.sessionId)
     if (!alive || token !== generation) return
+    const result = await findPending(session.sessionId, rows)
+    if (!alive || token !== generation) return
     messages.value = rows
+    const waiting = applyPending(result)
+    if (waiting && waiting.id < 0) messages.value.push(waiting)
     const lastReply = [...rows].reverse().find(row => row.role === 'assistant')
     if (lastReply) {
-      if (lastReply.status !== 'RUNNING') void loadTrace(lastReply)
+      if (!inProgress(lastReply)) void loadTrace(lastReply)
       if (inspectorOpen.value && inspectorTab.value === 'files') void loadFiles(lastReply.runId)
     }
     if (hasPermission('ai:file:list:api') && agentConsole.files) {
       try { const files = await agentConsole.files(agentId(), session.sessionId, ''); if (alive && token === generation) pendingAttachments.value = files }
       catch { /* 附件列表失败不覆盖对话状态，上传时仍会校验归属。 */ }
     }
-    if (lastReply?.status === 'RUNNING' && typeof agentConsole.resumeRun === 'function' && hasPermission('ai:run:events:api')) {
-      void runConversation(lastReply)
+    if (!alive || token !== generation) return
+    if (waiting && typeof agentConsole.resumeRun === 'function' && hasPermission('ai:run:events:api') && hasPermission('ai:run:status:api')) {
+      void runConversation(waiting)
     } else {
       scheduleRefresh()
     }
@@ -288,6 +383,7 @@ async function select(session: AgentSession) {
   } catch { if (alive && token === generation) failed.value = true }
   finally { if (alive && token === generation) loading.value = false }
 }
+// 初次打开优先恢复未结束的提交，即使它尚未产生会话消息。
 async function loadSessions(append = false) {
   const initial = !current.value
   historyLoading.value = true
@@ -299,7 +395,10 @@ async function loadSessions(append = false) {
     sessions.value = append ? [...sessions.value, ...rows] : rows
     moreSessions.value = rows.length === 50
     current.value = rows.find(session => session.sessionId === current.value?.sessionId) || current.value
-    if (!current.value && rows[0]) await select(rows[0])
+    if (!current.value && rows[0]) {
+      const active = rows.find(row => savedRun(row.sessionId))
+      await select(active || rows[0])
+    }
   } catch {
     if (alive) {
       historyError.value = '会话历史暂时无法加载，请刷新重试。'
@@ -365,6 +464,7 @@ async function runConversation(resume?: AgentMessage) {
     traces.value[resume.runId] = []
     text = messages.value.find(row => row.runId === resume.runId && row.role === 'user')?.content || ''
     phase.value = '正在恢复执行进度'
+    if (resume.status === 'QUEUED') phase.value = '任务已排队，等待执行'
   }
   const attached = [...pendingAttachments.value]
   const now = new Date().toISOString()
@@ -372,11 +472,14 @@ async function runConversation(resume?: AgentMessage) {
   const reply: AgentMessage = resume || { id: optimisticId--, runId: '', role: 'assistant', content: '', status: 'RUNNING', createTime: now }
   if (!resume) messages.value.push(user, reply)
   await bottom(true)
+  if (!alive || token !== generation) return
   elapsedTimer = setInterval(() => { elapsed.value++ }, 1000)
   streamController = new AbortController()
   let buffer = ''
   const analysisBuffer = new Map<string, { event: AgentProgress; text: string }>()
   let terminal = false
+  let receipt = ''
+  let started = false
   let streamedReply = ''
   const updateReply = (update: Partial<AgentMessage>) => {
     const row = messages.value.find(row => row.id === reply.id)
@@ -404,8 +507,40 @@ async function runConversation(resume?: AgentMessage) {
       current.value = session
       sessions.value.unshift(session)
     }
+    const sessionId = current.value.sessionId
+    receipt = receiptKey(sessionId)
+    // 队列阶段和游标过期时通过回执校准状态，避免重复生成。
+    const syncStatus = (job: AgentJob) => {
+      if (!alive || token !== generation || terminal || job.sessionId !== sessionId || job.runId !== liveRunId.value) return
+      if (job.status === 'QUEUED') {
+        if (started) return
+        phase.value = queueTitle(job)
+        updateReply({ status: 'QUEUED' })
+        return
+      }
+      if (job.status === 'RUNNING') {
+        if (!started) phase.value = '任务已开始，等待输出'
+        updateReply({ status: 'RUNNING' })
+        return
+      }
+      flushStreaming()
+      terminal = true
+      updateReply({ status: job.status, content: job.output || '' })
+      if (job.status === 'SUCCEEDED') input.value = ''
+      else streamError.value = job.error || statusLabels[job.status] || '本轮未完成'
+    }
+    // 排队心跳到达时才刷新位置，已开始输出时忽略迟到的排队信号。
     const receive = (event: AgentProgress) => {
-      if (!alive || token !== generation || event.type === 'HEARTBEAT') return
+      if (!alive || token !== generation || terminal) return
+      if (event.type === 'HEARTBEAT') {
+        if (!started && liveRunId.value) void agentConsole.jobStatus(props.agent.draft.code, liveRunId.value)
+          .then(job => { if (!started) syncStatus(job) }).catch(() => { /* 保留 SSE 订阅，等待下次心跳 */ })
+        return
+      }
+      if (!started) {
+        started = true
+        updateReply({ status: 'RUNNING' })
+      }
       if (event.rootRunId) {
         liveRunId.value = event.rootRunId
         updateReply({ runId: event.rootRunId })
@@ -473,15 +608,16 @@ async function runConversation(resume?: AgentMessage) {
       if (alive && token === generation) phase.value = '连接中断，正在续接输出（' + attempt + '/4）'
     }
     if (resume) {
-      await agentConsole.resumeRun(props.agent.draft.code, resume.runId, receive, streamController.signal, reconnecting)
+      await agentConsole.resumeRun(props.agent.draft.code, resume.runId, receive, streamController.signal, reconnecting, syncStatus)
     } else {
       await agentConsole.invokeStream(props.agent.draft.code, text, current.value.sessionId, receive,
         streamController.signal, attached.map(file => file.id), id => {
+          storeReceipt(receipt, id)
           if (!alive || token !== generation) return
           liveRunId.value = id
           updateReply({ runId: id })
           phase.value = '任务已提交，等待执行'
-        }, reconnecting)
+        }, reconnecting, syncStatus)
     }
   } catch (error) {
     if (alive) {
@@ -491,10 +627,21 @@ async function runConversation(resume?: AgentMessage) {
     }
   } finally {
     clearTimeout(flushTimer); clearInterval(elapsedTimer)
+    if (terminal) storeReceipt(receipt, liveRunId.value, true)
     if (alive && current.value) {
       try {
         const rows = await agentConsole.messages(agentId(), current.value.sessionId)
-        if (alive) { mergeStored(rows); moreMessages.value ||= messages.value.length <= rows.length && rows.length === 100; if (liveRunId.value && hasPermission('ai:file:list:api')) void loadFiles(liveRunId.value, undefined, true); await bottom() }
+        if (alive) {
+          const latest = messages.value.find(row => row.id === reply.id)
+          mergeStored(rows)
+          if (!terminal && latest && latest.id < 0 && savedRun(current.value.sessionId) === latest.runId
+              && latest.runId && !rows.some(row => row.runId === latest.runId && row.role === 'assistant')) {
+            messages.value.push(latest)
+          }
+          moreMessages.value ||= messages.value.length <= rows.length && rows.length === 100
+          if (liveRunId.value && hasPermission('ai:file:list:api')) void loadFiles(liveRunId.value, undefined, true)
+          await bottom()
+        }
       } catch { if (alive) failed.value = true }
     }
     if (alive) {
@@ -531,6 +678,7 @@ onMounted(() => loadSessions())
                   <div class="message-label"><strong>{{ message.role === 'user' ? '你' : agent.draft.name }}</strong><time :datetime="message.createTime" :title="message.createTime">{{ messageTime(message.createTime) }}</time></div>
                   <div class="message-bubble">
                     <div v-if="message.content && message.role === 'assistant'" class="markdown-content" v-html="message.html" />
+                    <p v-else-if="message.status === 'QUEUED'" class="message-text">任务已进入队列，可离开页面或停止任务。</p>
                     <p v-else class="message-text">{{ message.content || (message.status === 'RUNNING' ? '正在处理，执行进展可在右侧查看…' : '本轮未返回内容') }}</p>
                   </div>
                   <div v-if="message.role === 'assistant' && message.runId" class="message-links">
@@ -540,7 +688,7 @@ onMounted(() => loadSessions())
                     <button v-if="hasPermission('ai:file:list:api')" type="button" :class="{ active: inspectorOpen && inspectorTab === 'files' && inspectedRun?.runId === message.runId }" @click="openInspector('files', message)"><el-icon aria-hidden="true"><Document /></el-icon>文件<span v-if="runFiles[message.runId]?.length">{{ runFiles[message.runId]?.length }}</span></button>
                   </div>
                   <div v-if="message.role === 'assistant' && ['FAILED','TIMED_OUT','CANCELLED','INTERRUPTED'].includes(message.status)" class="recovery-actions"><span>保留本轮记录，可带入上下文重新开始。</span><el-button v-if="hasPermission('ai:run:recovery:api')" text type="primary" :disabled="sending || pending || uploading" :loading="recovering" @click="recover(message)">准备重试</el-button></div>
-                  <span v-if="message.status !== 'SUCCEEDED'" class="message-status" :class="{ processing: message.status === 'RUNNING' }">{{ statusLabels[message.status] || '未完成' }}</span>
+                  <span v-if="message.status !== 'SUCCEEDED'" class="message-status" :class="{ processing: inProgress(message) }">{{ statusLabels[message.status] || '未完成' }}</span>
                   <AgentRunSummary v-if="message.role === 'assistant'" :events="traces[message.runId] || []" />
                 </div>
               </article>

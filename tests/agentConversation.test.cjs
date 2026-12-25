@@ -4,17 +4,19 @@ const fs = require('node:fs')
 const vm = require('node:vm')
 const ts = require('typescript')
 const vue = require('vue')
-function page(api, permissions=()=>true) {
+// 模拟同一标签页重载和账号切换。
+function page(api, permissions=()=>true, sessionStorage, owner=1, timer=()=>0) {
  api = { sessions: async()=>[], files: async()=>[], ...api }
  if (!api.invokeStream) api.invokeStream = (code, text, session) => api.invoke?.(code, text, session)
  const unmount=[]
  const source=fs.readFileSync(__dirname+'/../src/pages/admin/agent-console/components/AgentConversation.vue','utf8').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]+`
  export const state={select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,loadTrace,stop,streamError,showTrace,eventFailed,upload,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
- const context={exports:{},AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:()=>0,clearTimeout:()=>{},require:(name)=>{
+ const context={exports:{},sessionStorage,AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:timer,clearTimeout:()=>{},require:(name)=>{
   if(name==='vue') return {...vue,onMounted:()=>{},onBeforeUnmount:(fn)=>unmount.push(fn)}
   if(name==='markdown-it') return {default:require('markdown-it')}
   if(name==='element-plus') return {ElMessage:{error:()=>{},warning:()=>{}},ElMessageBox:{confirm:async()=>{}}}
+  if(name==='@/stores/user') return {useUserStore:()=>({user:{id:owner}})}
   if(name==='@/api/agentConsole') return {agentConsole:api}
   if(name==='@/utils/permission') return {hasPermission:permissions}
   throw Error(name)
@@ -274,4 +276,145 @@ test('刷新后订阅运行中的消息，不重复提交或新增气泡', async
   assert.equal(s.messages.value.length, 2)
   assert.equal(s.messages.value[1].content, '结果')
   assert.equal(s.sending.value, false)
+})
+
+test('排队时刷新只恢复自己的回执，允许在首条消息落库前停止任务', async () => {
+  const saved = new Map()
+  const storage = {
+    setItem: (key, value) => saved.set(key, value),
+    getItem: key => saved.get(key),
+    removeItem: key => saved.delete(key),
+  }
+  let finish, resume, stopped, submissions = 0
+  const job = { runId: 'job-1', sessionId: 'queued', status: 'QUEUED', queuePosition: 4 }
+  const api = {
+    sessions: async () => [session('newer'), session('queued')],
+    messages: async () => [],
+    jobStatus: async () => job,
+    invokeStream: async (_code, _input, _session, _emit, _signal, _attachments, accepted, _retry, onStatus) => {
+      submissions++
+      accepted(job.runId)
+      onStatus(job)
+      await new Promise(resolve => { finish = resolve })
+    },
+    resumeRun: async (_code, id, emit) => {
+      assert.equal(id, job.runId)
+      await new Promise(resolve => { resume = () => {
+        emit(progress('ERROR', 1, { runId: id, rootRunId: id, text: '已停止', status: 'CANCELLED' }))
+        resolve()
+      } })
+    },
+    stopJob: async (_code, id) => { stopped = id; resume() },
+  }
+  const first = page(api, () => true, storage)
+  await first.s.select(session('queued'))
+  first.s.input.value = '不可缓存的用户消息'
+  const sending = first.s.send()
+  await new Promise(setImmediate)
+  assert.equal(first.s.messages.value.at(-1).status, 'QUEUED')
+  assert.match(first.s.phase.value, /第 4 位/)
+  assert.deepEqual([...saved.values()], [job.runId])
+  first.unmount()
+  finish()
+  await sending
+  const stranger = page(api, () => true, storage, 7)
+  await stranger.s.loadSessions()
+  assert.equal(stranger.s.current.value.sessionId, 'newer')
+  assert.equal(stranger.s.liveRunId.value, '')
+  const restored = page(api, () => true, storage)
+  await restored.s.loadSessions()
+  await new Promise(setImmediate)
+  assert.equal(restored.s.current.value.sessionId, 'queued')
+  assert.equal(restored.s.liveRunId.value, 'job-1')
+  await restored.s.stop()
+  await new Promise(setImmediate)
+  assert.equal(stopped, 'job-1')
+  assert.equal(restored.s.sending.value, false)
+  assert.equal(submissions, 1)
+  assert.equal(saved.size, 0)
+})
+
+test('expired queued receipt is removed without blocking the conversation', async () => {
+  const saved = new Map([['iceeboot:agent-job:1:7:queued', 'expired']])
+  const storage = { getItem: key => saved.get(key), removeItem: key => saved.delete(key) }
+  const { s } = page({
+    messages: async () => [],
+    jobStatus: async () => { throw Object.assign(new Error('回执已过期'), { status: 404 }) },
+  }, () => true, storage)
+  await s.select(session('queued'))
+  assert.equal(s.failed.value, false)
+  assert.equal(saved.size, 0)
+  assert.equal(s.sending.value, false)
+})
+
+// 模拟页面重载时仅有提交回执，尚无对话消息。
+function queuedReceipt() {
+  const saved = new Map([['iceeboot:agent-job:1:7:queued', 'job-1']])
+  const storage = { getItem: key => saved.get(key), removeItem: key => saved.delete(key) }
+  return { saved, storage, job: { runId: 'job-1', sessionId: 'queued', lastSequence: 1 } }
+}
+
+test('排队期间已失败、超时或取消，刷新后显示结果并清除回执，不再订阅', async () => {
+  for (const [status, error, expected] of [['FAILED', '登录已过期', '登录已过期'], ['TIMED_OUT', '排队超时', '排队超时'], ['CANCELLED', null, '已取消']]) {
+    const { saved, storage, job } = queuedReceipt()
+    let resumed = 0
+    const { s } = page({
+      messages: async () => [],
+      jobStatus: async () => ({ ...job, status, error }),
+      resumeRun: async () => { resumed++ },
+    }, () => true, storage)
+    await s.select(session('queued'))
+    assert.equal(s.streamError.value, expected)
+    assert.equal(s.messages.value.length, 0)
+    assert.equal(s.sending.value, false)
+    assert.equal(saved.size, 0)
+    assert.equal(resumed, 0)
+  }
+})
+
+test('轮询发现排队任务已终止时保留失败原因，释放输入框', async () => {
+  const { saved, storage, job } = queuedReceipt()
+  const timers = []
+  let status = 'QUEUED'
+  const { s } = page({
+    messages: async () => [],
+    jobStatus: async () => ({ ...job, status, error: '队列等待超时' }),
+  }, () => true, storage, 1, fn => timers.push(fn))
+  await s.select(session('queued'))
+  assert.equal(s.messages.value.at(-1).status, 'QUEUED')
+  status = 'TIMED_OUT'
+  await timers.shift()()
+  assert.equal(s.streamError.value, '队列等待超时')
+  assert.equal(s.messages.value.length, 0)
+  assert.equal(timers.length, 0)
+  assert.equal(saved.size, 0)
+})
+
+test('切换会话后迟到的终态不污染新会话，也不消费旧回执', async () => {
+  const { saved, storage, job } = queuedReceipt()
+  let finish
+  const { s } = page({
+    messages: async () => [],
+    jobStatus: () => new Promise(resolve => { finish = resolve }),
+  }, () => true, storage)
+  const loading = s.select(session('queued'))
+  await new Promise(setImmediate)
+  await s.select(session('other'))
+  finish({ ...job, status: 'FAILED', error: '旧会话失败' })
+  await loading
+  assert.equal(s.streamError.value, '')
+  assert.equal(saved.size, 1)
+  assert.equal(s.current.value.sessionId, 'other')
+})
+
+test('消息列表与完成回执发生竞态时，优先显示已返回的最终答案', async () => {
+  const { saved, storage, job } = queuedReceipt()
+  const { s } = page({
+    messages: async () => [],
+    jobStatus: async () => ({ ...job, status: 'SUCCEEDED', output: '执行成功' }),
+  }, () => true, storage)
+  await s.select(session('queued'))
+  assert.equal(s.messages.value.at(-1).content, '执行成功')
+  assert.equal(s.streamError.value, '')
+  assert.equal(saved.size, 0)
 })

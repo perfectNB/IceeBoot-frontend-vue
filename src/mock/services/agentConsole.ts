@@ -1,5 +1,5 @@
 import { mockUsageOverview } from './agentUsage'
-import type { AgentConsoleApi, AgentSchedule, AgentScheduleRequest, AgentSpec, SkillImportDraft } from '@/api/agentConsole'
+import type { AgentConsoleApi, AgentSchedule, AgentScheduleRequest, AgentSpec, SandboxInstance, SkillImportDraft } from '@/api/agentConsole'
 import { agents, validateFallback, agentById, capabilities, copy, models, nextId, publish, release, releases, removeRow, saveRow } from './agentCatalog'
 import { chat } from './agentConversation'
 import { demoUserId } from './auth'
@@ -24,7 +24,38 @@ function importSkill(skill: SkillImportDraft) {
   return { id: saved.id!, code: saved.code, name: saved.name }
 }
 
+const sandboxRows = new Map<number, SandboxInstance[]>()
+
+// 演示实例按当前账号隔离，释放后再次打开仍显示最新状态。
+function currentSandboxes() {
+  const user = demoUserId()
+  const existing = sandboxRows.get(user)
+  if (existing) return existing
+  const now = Date.now()
+  const common = {
+    templateId: 'demo-template', agentId: agents[0]?.draft.id ?? 1, userId: String(user),
+    createdAt: now - 120000, expiresAt: now + 3480000,
+  }
+  const rows: SandboxInstance[] = [
+    { ...common, id: 'demo-active', sessionId: 'session-1', lastStartMillis: 186, reuseCount: 3, status: 'ACTIVE', idleUntil: 0 },
+    { ...common, id: 'demo-idle', sessionId: 'session-2', lastStartMillis: 1240, reuseCount: 1, status: 'IDLE', idleUntil: now + 600000 },
+  ]
+  sandboxRows.set(user, rows)
+  return rows
+}
+
 export const mockAgentConsole: AgentConsoleApi = {
+  // 模拟实例列表和运行状态校验。
+  sandboxInstances: async () => copy(currentSandboxes().filter(row => row.expiresAt > Date.now()
+    && (row.status === 'ACTIVE' || row.idleUntil > Date.now()))),
+  // 活跃实例和其他用户的实例不能删除。
+  releaseSandbox: async id => {
+    const rows = currentSandboxes()
+    const index = rows.findIndex(row => row.id === id && row.status === 'IDLE')
+    if (index < 0) return false
+    rows.splice(index, 1)
+    return true
+  },
   usageOverview: mockUsageOverview,
   ...chat,
   models: async () => copy(models),

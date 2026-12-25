@@ -76,7 +76,7 @@ async function execute(code: string, input: string, sessionId?: string, emit?: (
   return { sessionId: chat.session.sessionId, runId, output: run.output, inputTokens: 0, outputTokens: 0, usageKnown: false }
 }
 
-type ChatMethods = 'sessions' | 'createSession' | 'messages' | 'invoke' | 'resumeRun' | 'stopJob' | 'invokeStream' | 'progress' | 'runs' | 'run' | 'cancelRun' | 'uploadFile' | 'downloadFile' | 'deleteFile' | 'files' | 'recover' | 'quota'
+type ChatMethods = 'sessions' | 'createSession' | 'messages' | 'invoke' | 'jobStatus' | 'resumeRun' | 'stopJob' | 'invokeStream' | 'progress' | 'runs' | 'run' | 'cancelRun' | 'uploadFile' | 'downloadFile' | 'deleteFile' | 'files' | 'recover' | 'quota'
 export const chat: Pick<AgentConsoleApi, ChatMethods> = {
   sessions: async (id, offset = 0) => copy(own().filter(row => row.session.agentId === id).map(row => row.session)
     .sort((a, b) => b.updateTime.localeCompare(a.updateTime)).slice(offset, offset + 50)),
@@ -85,6 +85,14 @@ export const chat: Pick<AgentConsoleApi, ChatMethods> = {
   invoke: execute,
   invokeStream: async (code, input, session, onEvent, signal, attachments) => {
     await execute(code, input, session, onEvent, signal, attachments)
+  },
+  // 演示环境按当前用户和智能体查找会话回执。
+  jobStatus: async (code, id) => {
+    const { run, events } = locate(id)
+    const session = own().find(item => item.runs.has(id))?.session
+    if (!session || run.agentCode !== code) throw new Error('未找到任务')
+    return { runId: id, sessionId: session.sessionId, status: run.status, lastSequence: events.length,
+      output: run.output, error: run.error }
   },
   resumeRun: async (_code, id, onEvent) => { locate(id).events.forEach(onEvent) },
   stopJob: async (_code, id) => { locate(id).run.cancelRequested = true },

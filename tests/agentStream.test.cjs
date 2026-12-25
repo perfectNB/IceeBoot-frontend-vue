@@ -54,3 +54,10 @@ test('a stalled connection times out without replaying the request',async()=>{
  deadline()
  await assert.rejects(()=>pending,/45秒/);assert.equal(count(),1)
 })
+
+test('流式请求保留业务层游标过期状态供回执恢复使用', async () => {
+ const {request}=sharedRequest(async()=>new Response(JSON.stringify({code:410,message:'游标失效'}),
+  {status:200,headers:{'Content-Type':'application/json'}}))
+ await assert.rejects(()=>request.stream('/api/v1/agents/chat/runs/r/events',{},()=>{},undefined,'GET'),
+   error=>error.status===410 && error.message==='游标失效')
+})

@@ -256,3 +256,101 @@ test('提交被拒绝不重试，取消只请求当前智能体和执行编号',
   assert.equal(calls[1].url, '/api/v1/agents/chat/runs/r1/cancel')
   assert.equal(calls[1].method, 'post')
 })
+
+test('实例查询和释放走独立的受控路径，沙箱模板保留续期、空闲和按需策略', async () => {
+  const sandbox = { templateId: 'python', timeoutSeconds: 300, idleSeconds: 90, maxLifetimeSeconds: 3600, lazyStart: true }
+  const { api, calls } = apiWithMock((_method, url, body) => {
+    if (url.endsWith('/release')) return true
+    if (url.endsWith('/sandbox-instances')) return [{ id: 'instance/1', status: 'IDLE', reuseCount: 4 }]
+    if (body) return body
+    return [{ name: '沙箱', id: 3, enabled: true, code: 'python', ...sandbox }]
+  })
+  const instances = await api.sandboxInstances()
+  assert.equal(instances[0].reuseCount, 4)
+  assert.equal(await api.releaseSandbox(instances[0].id), true)
+  assert.equal(calls[0].method, 'get')
+  assert.equal(calls[0].url, '/api/v1/agent-console/sandbox-instances')
+  assert.equal(calls[1].method, 'post')
+  assert.equal(calls[1].url, '/api/v1/agent-console/sandbox-instances/instance%2F1/release')
+  const [row] = await api.capabilities('SANDBOX')
+  assert.deepEqual(clean(row.sandbox), sandbox)
+  await api.saveCapability(row)
+  assert.equal(calls.at(-1).body.maxLifetimeSeconds, 3600)
+})
+
+test('游标失效时按执行编号读取终态，不提交或重跑任务', async () => {
+  const receipt = { runId: 'old/1', sessionId: 'session', lastSequence: 100, output: '已完成', status: 'SUCCEEDED' }
+  const { api, calls } = apiWithMock(method => {
+    if (method === 'GET') throw Object.assign(new Error('游标失效'), { status: 410 })
+    return receipt
+  })
+  const recovered = []
+  await api.resumeRun('chat', receipt.runId, assert.fail, undefined, undefined, value => recovered.push(value))
+  assert.deepEqual(recovered, [receipt])
+  assert.deepEqual(calls.map(row => row.url), [
+    '/api/v1/agents/chat/runs/old%2F1/events?after=0',
+    '/api/v1/agents/chat/runs/old%2F1',
+  ])
+})
+
+test('排队心跳不会占用游标，收到首条真实事件后从下一条继续', async () => {
+  const { api, calls } = apiWithMock((method, url, emit) => {
+    if (method === 'post') return { status: 'QUEUED', queuePosition: 3, runId: 'q', sessionId: 'session' }
+    if (url.endsWith('after=0')) {
+      emit({ type: 'HEARTBEAT', status: 'QUEUED', sequence: 0 })
+      emit({ type: 'RUN_STARTED', sequence: 1 })
+      throw new Error('断网')
+    }
+    emit({ type: 'RUN_FINISHED', sequence: 2 })
+  })
+  const events = []
+  const queue = []
+  await api.invokeStream('chat', '输入', 'session', row => events.push(row.type), undefined, [], undefined,
+    undefined, receipt => queue.push(receipt.queuePosition))
+  assert.deepEqual(queue, [3])
+  assert.deepEqual(events, ['HEARTBEAT', 'RUN_STARTED', 'RUN_FINISHED'])
+  assert.equal(calls.at(-1).url, '/api/v1/agents/chat/runs/q/events?after=1')
+  assert.equal(calls.filter(call => call.method === 'post').length, 1)
+})
+
+test('instance drawer releases only idle rows with permission and clears timers on unmount', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../src/pages/admin/agent-console/components/SandboxInstances.vue'), 'utf8')
+    .match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + '\nexport const state = { open, instances, release, idleCount }'
+  const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  let unmount, canRelease = false, timers = 0
+  const released = []
+  const now = Date.now()
+  const active = { id: 'busy', status: 'ACTIVE', expiresAt: now + 40000 }
+  const idle = { id: 'idle', status: 'IDLE', idleUntil: now + 30000, expiresAt: now + 40000 }
+  const context = {
+    exports: {},
+    setInterval: () => ++timers,
+    clearInterval: () => --timers,
+    require(name) {
+      if (name === 'vue') return { ...require('vue'), onBeforeUnmount: fn => { unmount = fn } }
+      if (name === 'element-plus') return { ElMessageBox: { confirm: async () => true }, ElMessage: { success: () => {} } }
+      if (name === '@/utils/permission') return { hasPermission: key => key === 'ai:sandbox:instances:api' || canRelease }
+      if (name === '@/api/agentConsole') return { agentConsole: {
+        sandboxInstances: async () => [active, idle].filter(row => !released.includes(row.id)),
+        releaseSandbox: async id => { released.push(id); return true },
+      } }
+      throw Error(name)
+    },
+  }
+  vm.runInNewContext(script, context)
+  const { state } = context.exports
+  state.open()
+  await new Promise(setImmediate)
+  assert.equal(timers, 1)
+  assert.equal(state.idleCount.value, 1)
+  await state.release(idle)
+  canRelease = true
+  await state.release(active)
+  assert.deepEqual(released, [])
+  await state.release(idle)
+  assert.deepEqual(released, ['idle'])
+  assert.equal(state.idleCount.value, 0)
+  unmount()
+  assert.equal(timers, 0)
+  assert.equal(state.instances.value.length, 0)
+})

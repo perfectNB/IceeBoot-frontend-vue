@@ -235,7 +235,8 @@ service.interceptors.response.use(
     if (!skipErrorMessage) {
       ElMessage.error(normalizedMessage)
     }
-    return Promise.reject(new Error(normalizedMessage))
+    // 保留业务错误码，调用方可区分资源过期与临时网络错误。
+    return Promise.reject(Object.assign(new Error(normalizedMessage), { status: code }))
   },
   (error) => {
     console.error('响应错误:', error)
@@ -351,7 +352,10 @@ export const request = {
       if (!response.ok || !response.headers.get('Content-Type')?.includes('text/event-stream') || !response.body) {
         const payload = await response.json().catch(() => undefined) as { message?: string; code?: number } | undefined
         if (response.status === 401 || isAuthInvalidCode(payload?.code)) triggerLogout(t('request.loginExpired'))
-        throw new Error(payload?.message || (response.status === 403 ? t('request.forbidden') : '无法建立流式连接'))
+        let message = payload?.message || '无法建立流式连接'
+        if (!payload?.message && response.status === 403) message = t('request.forbidden')
+        // 保留 HTTP 和业务状态，便于订阅方区分游标过期和暂时断网。
+        throw Object.assign(new Error(message), { status: payload?.code || response.status })
       }
       await readEventStream<T>(response.body, event => { resetDeadline(); onEvent(event) })
     } catch (error) {

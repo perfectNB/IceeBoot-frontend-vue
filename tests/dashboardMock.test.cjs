@@ -620,3 +620,13 @@ test('agent fallback rejects duplicate connections to one model and keeps distin
   const overview = await api.usageOverview('ALL')
   assert.equal(overview.agents[0].costCny, overview.models.reduce((sum, model) => sum + model.costCny, 0))
 })
+
+test('演示沙箱拒绝释放使用中实例，空闲实例释放后不再显示', async () => {
+  const { load, login } = demo()
+  const { agentConsole: api } = load('@/api/agentConsole')
+  await login('admin')
+  const [active, idle] = await api.sandboxInstances()
+  assert.equal(await api.releaseSandbox(active.id), false)
+  assert.equal(await api.releaseSandbox(idle.id), true)
+  assert.deepEqual(Array.from(await api.sandboxInstances(), item => item.id), [active.id])
+})

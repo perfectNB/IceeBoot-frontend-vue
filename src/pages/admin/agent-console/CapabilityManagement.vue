@@ -6,6 +6,7 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormItemRule, type For
 import { Collection, Connection, Document, Files, Plus, Refresh, Search, Tools } from '@element-plus/icons-vue'
 import { agentConsole, type Capability, type CapabilityKind } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
+import SandboxInstances from './components/SandboxInstances.vue'
 import SkillImportDialog from './components/SkillImportDialog.vue'
 import JsonField from './components/JsonField.vue'
 import KeyValueField from './components/KeyValueField.vue'
@@ -54,13 +55,14 @@ const schemaExample = computed(() => ({
   required: [form.value.kind === 'KNOWLEDGE' ? 'query' : 'text'],
 }))
 const resourcePathPattern = /^(?!\/)(?!.*\\)(?!.*(?:^|\/)\.\.(?:\/|$))(?!SKILL\.md$).+$/
+// 新模板按需启动，保留和自动续期均由管理员显式开启。
 function empty(): Capability {
   return {
     kind: page.value.kind, code: '', name: '', description: '', enabled: true,
     skill: { content: '# 使用说明\n\n## 何时使用\n说明适合处理的问题。\n\n## 执行步骤\n1. 理解用户需求。\n2. 按需使用工具或配套资源。\n3. 整理并返回结果。', resources: {}, toolIds: [] },
     tool: { kind: 'HTTP', url: '', method: 'POST', headers: {}, inputSchema: { type: 'object', properties: {} }, script: '', projectApi: false, permissionCode: '' },
     mcp: { url: '', headers: {}, allowedTools: [] },
-    sandbox: { templateId: '', timeoutSeconds: 600, idleSeconds: 0, lazyStart: true },
+    sandbox: { templateId: '', timeoutSeconds: 600, idleSeconds: 0, lazyStart: true, maxLifetimeSeconds: 0 },
   }
 }
 const form = ref<Capability>(empty())
@@ -108,6 +110,17 @@ const rules = computed<FormRules>(() => ({
     },
   }],
   'sandbox.templateId': [{ required: true, whitespace: true, message: '请填写已有的 E2B 模板 ID 或名称', trigger: 'blur' }],
+  'sandbox.maxLifetimeSeconds': [{
+    trigger: 'change',
+    // 自动续期的总寿命上限必须大于首次分配时的存活时间。
+    validator: (_rule, value: number, done) => {
+      if (value == null || value === 0) return done()
+      const timeout = form.value.sandbox?.timeoutSeconds || 0
+      if (!Number.isInteger(value) || value <= timeout || value > 86400)
+        return done(new Error('续期上限应大于沙箱存活时间，且不超过 86400 秒'))
+      done()
+    },
+  }],
   'sandbox.timeoutSeconds': [{ required: true, type: 'number', min: 60, max: 3600, message: '请选择 60–3600 秒的存活时间', trigger: 'change' }],
 }))
 let loadVersion = 0
@@ -170,6 +183,7 @@ watch(() => page.value.kind, () => {
 <template>
   <main class="agent-console capability-page admin-page">
     <AdminPageHeader :title="page.title" :description="page.description">
+      <SandboxInstances v-if="page.kind === 'SANDBOX' && hasPermission('ai:sandbox:instances:api')" />
       <el-button v-if="page.kind === 'SKILL' && (hasPermission('ai:skill:import:archive:api') || hasPermission('ai:skill:import:github:api'))" @click="importVisible = true">导入技能</el-button><el-button :icon="Refresh" :loading="loading" @click="load">刷新</el-button><el-button v-if="hasPermission('ai:capability:write')" type="primary" :icon="Plus" @click="edit()">新建{{ page.title }}</el-button>
     </AdminPageHeader>
     <section class="console-panel capability-panel" :aria-label="`${page.title}列表`">
@@ -223,6 +237,14 @@ watch(() => page.value.kind, () => {
         </template>
 
         <section v-if="form.kind === 'SANDBOX' && form.sandbox" class="form-section"><header class="section-title"><span>02</span><div><h3>E2B 模板</h3><p>登记已有模板，随后在 Agent 的沙箱设置中选择使用。</p></div></header><el-form-item label="阿里云 E2B 模板 ID / 名称" prop="sandbox.templateId"><el-input v-model="form.sandbox.templateId" placeholder="填写已发布的 E2B 模板 ID 或名称" spellcheck="false" /><p class="field-help">模板决定预装的软件、运行时和系统依赖。这里的唯一编码仅用于管理，不是 E2B 模板 ID。</p></el-form-item><el-form-item label="沙箱存活时间" prop="sandbox.timeoutSeconds"><div class="timeout-control"><el-input-number v-model="form.sandbox.timeoutSeconds" :min="60" :max="3600" :step="60" controls-position="right" /><span>秒 <span class="timeout-note">默认 600 秒（10 分钟）</span></span></div><p class="field-help">可配置 60–3600 秒。为任务预留足够的执行时间。</p></el-form-item>
+          <el-form-item label="自动续期上限" prop="sandbox.maxLifetimeSeconds">
+            <div class="timeout-control">
+              <el-input-number v-model="form.sandbox.maxLifetimeSeconds" :min="0" :max="86400" :step="600"
+                :value-on-clear="0" controls-position="right" placeholder="0" />
+              <span>秒</span>
+            </div>
+            <p class="field-help">填 0 关闭自动续期。需要长时间运行时，填写从实例创建起允许的最长使用时间，须大于初始存活时间，最多 24 小时。</p>
+          </el-form-item>
           <el-form-item label="按需启动">
             <el-switch v-model="form.sandbox.lazyStart" aria-label="按需启动沙箱" />
             <p class="field-help">仅在使用命令、文件或附件时启动沙箱，纯对话可跳过启动。</p>
@@ -232,7 +254,7 @@ watch(() => page.value.kind, () => {
               <el-input-number v-model="form.sandbox.idleSeconds" :min="0" :max="600" :step="30" controls-position="right" />
               <span>秒</span>
             </div>
-            <p class="field-help">设为 0 表示每轮释放。开启后，同一用户、会话和发布版本可在同一节点复用工作区。空闲期间可能产生费用，保留时间不会延长沙箱总寿命。</p>
+            <p class="field-help">设为 0 表示每轮释放。开启后，同一用户、会话和发布版本可以复用工作区。实例到期会提前释放，空闲期间可能产生费用。</p>
           </el-form-item>
           <div class="template-note"><el-icon aria-hidden="true"><Files /></el-icon><div><strong>平台连接由服务端统一配置</strong><p>E2B 的 API 地址、Domain 和 Key 不在这里填写。不同 Agent 可以选择不同模板，并配置各自的环境变量。</p></div></div></section>
       </el-form>

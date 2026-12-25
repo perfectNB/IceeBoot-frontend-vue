@@ -1,12 +1,39 @@
 <script setup lang="ts">
 import { ref, watch, onBeforeUnmount } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { agentConsole, type ReleaseView, type ReleaseDiff } from '@/api/agentConsole'
+import { agentConsole, type ReleaseView, type ReleaseDiff, type ModelConfig } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
-const props = defineProps<{ agentId: number; versions: ReleaseView[]; activeReleaseId?: string }>()
+const props = defineProps<{ agentId: number; versions: ReleaseView[]; activeReleaseId?: string; models: ModelConfig[] }>()
 const emit = defineEmits<{ changed: [] }>()
 const from = ref(''), to = ref(''), loading = ref(false), rolling = ref(''), error = ref('')
 const diff = ref<ReleaseDiff>()
+const modelId = ref<number>()
+const switching = ref(false)
+
+// 只在用户确认后替换当前正式版主模型，不提交表单中的草稿修改。
+async function switchModel() {
+  const active = props.activeReleaseId
+  const agentId = props.agentId
+  const chosen = props.models.find(model => model.id === modelId.value)
+  if (!active || !chosen?.id || switching.value || rolling.value) return
+  try {
+    await ElMessageBox.confirm(
+      `新会话将使用「${chosen.name}」作为主模型。线上提示词、技能、备用模型及当前草稿保持不变。下次完整发布仍使用草稿中的模型。`,
+      '单独切换主模型', { confirmButtonText: '切换并发布', type: 'warning' },
+    )
+  } catch { return }
+  if (!alive || props.agentId !== agentId || active !== props.activeReleaseId) return
+  switching.value = true
+  try {
+    const release = await agentConsole.switchAgentModel(agentId, { expectedReleaseId: active, modelId: chosen.id })
+    if (!alive || props.agentId !== agentId) return
+    modelId.value = undefined
+    ElMessage.success(`主模型已切换，当前正式版为 v${release.version}`)
+    emit('changed')
+  } finally {
+    if (alive) switching.value = false
+  }
+}
 let generation = 0, alive = true
 watch(() => props.versions, versions => { generation++; diff.value = undefined; loading.value = false; from.value = versions[1]?.id || versions[0]?.id || ''; to.value = props.activeReleaseId || versions[0]?.id || '' }, { immediate: true })
 watch([from,to], () => { generation++; diff.value = undefined; error.value = ''; loading.value = false })
@@ -30,6 +57,13 @@ async function rollback(version: ReleaseView) {
 </script>
 <template>
   <div class="versions-workbench">
+    <section v-if="activeReleaseId && hasPermission('ai:agent:publish:model:api')" class="switch-model">
+      <div><strong>单独切换主模型</strong><p>只更新正式版，不发布当前草稿。</p></div>
+      <el-select v-model="modelId" :disabled="switching || !!rolling" filterable placeholder="选择已启用的模型连接" aria-label="正式版主模型">
+        <el-option v-for="model in models" :key="model.id" :value="model.id!" :label="`${model.name} · ${model.model}`" />
+      </el-select>
+      <el-button :loading="switching" :disabled="!!rolling || !modelId" @click="switchModel">切换并发布</el-button>
+    </section>
     <div v-if="hasPermission('ai:agent:diff:api') && versions.length" class="version-compare">
       <div><label for="version-before">比较起点</label><el-select id="version-before" v-model="from" aria-label="比较起点"><el-option v-for="version in versions" :key="version.id" :value="version.id" :label="`v${version.version}`" /></el-select></div>
       <span aria-hidden="true">→</span><div><label for="version-after">比较目标</label><el-select id="version-after" v-model="to" aria-label="比较目标"><el-option v-for="version in versions" :key="version.id" :value="version.id" :label="`v${version.version}`" /></el-select></div>
@@ -39,11 +73,14 @@ async function rollback(version: ReleaseView) {
     <div v-if="diff" class="diff-result"><header><strong>v{{ diff.fromVersion }} → v{{ diff.toVersion }}</strong><span>{{ diff.changes.length }} 项差异</span></header><el-empty v-if="!diff.changes.length" description="两个版本配置一致" :image-size="60" />
       <div v-for="change in diff.changes" :key="change.path" class="diff-entry"><strong>{{ change.path }} <el-tag v-if="change.sensitive" type="info" size="small">敏感值已脱敏</el-tag></strong><div><pre class="diff-before">{{ change.before }}</pre><pre class="diff-after">{{ change.after }}</pre></div></div>
     </div>
-    <el-table :data="versions" empty-text="发布后会生成不可变版本。"><el-table-column prop="version" label="版本" width="80"><template #default="{row}">v{{ row.version }}</template></el-table-column><el-table-column prop="createdAt" label="发布时间" min-width="160" /><el-table-column prop="createdBy" label="发布人" min-width="110" show-overflow-tooltip /><el-table-column label="状态 / 操作" width="160"><template #default="{row}"><el-tag v-if="row.id === activeReleaseId" type="success" size="small">当前生效</el-tag><el-button v-else-if="hasPermission('ai:agent:rollback:api')" text type="primary" :disabled="Boolean(rolling)" :loading="rolling === row.id" @click="rollback(row)">回滚到此版本</el-button></template></el-table-column></el-table>
+    <el-table :data="versions" empty-text="发布后会生成不可变版本。"><el-table-column prop="version" label="版本" width="80"><template #default="{row}">v{{ row.version }}</template></el-table-column><el-table-column prop="createdAt" label="发布时间" min-width="160" /><el-table-column prop="createdBy" label="发布人" min-width="110" show-overflow-tooltip /><el-table-column label="状态 / 操作" width="160"><template #default="{row}"><el-tag v-if="row.id === activeReleaseId" type="success" size="small">当前生效</el-tag><el-button v-else-if="hasPermission('ai:agent:rollback:api')" text type="primary" :disabled="Boolean(rolling) || switching" :loading="rolling === row.id" @click="rollback(row)">回滚到此版本</el-button></template></el-table-column></el-table>
     <p class="version-help">回滚会完整复制所选快照并创建新版本，保留全部发布历史。旧会话和当前草稿保持各自版本，密钥不会在差异中展示。</p>
   </div>
 </template>
 <style scoped>
+.switch-model { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-bottom: 16px; padding: 16px; background: var(--el-fill-color-light); border-radius: 12px; }
+.switch-model p { margin: 4px 0 0; font-size: 12px; color: var(--el-text-color-secondary); }
+.switch-model .el-select { flex: 1 1 190px; }
 .version-compare { display: flex; align-items: flex-end; gap: 12px; margin: 22px 0; }
 .version-compare > div { flex: 1; min-width: 0; }
 .version-compare label { display: block; margin-bottom: 7px; font-size: 12px; color: var(--el-text-color-regular); }

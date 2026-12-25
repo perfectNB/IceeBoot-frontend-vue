@@ -5,17 +5,22 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { Document, Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { agentConsole, type KnowledgeDocument, type KnowledgeHit } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
+import KnowledgeBatchImport from './KnowledgeBatchImport.vue'
 
 const props = defineProps<{ libraryId: number; name: string }>()
 const emit = defineEmits<{ close: [] }>()
 const canList = hasPermission('ai:knowledge:documents:api')
+const canImport = hasPermission('ai:knowledge:import:api')
+const canDownload = hasPermission('ai:knowledge:source:api')
+const editingSource = ref(false)
+const downloading = ref<number>()
 const canUpload = hasPermission('ai:knowledge:upload:api')
 const canSearch = hasPermission('ai:knowledge:search:api')
 const canRead = hasPermission('ai:knowledge:document:api')
 const canEdit = canRead && hasPermission('ai:knowledge:edit:api')
 const canRemove = hasPermission('ai:knowledge:remove:api')
 const section = ref('documents')
-if (!canList && !canUpload) section.value = 'search'
+if (!canList && !canUpload && !canImport) section.value = 'search'
 const documents = ref<KnowledgeDocument[]>([])
 const loading = ref(false)
 const failed = ref(false)
@@ -54,6 +59,28 @@ async function load() {
   }
 }
 
+// 下载需要单独的原件权限，手工录入或已替换正文的文档不提供入口。
+async function downloadSource(row: KnowledgeDocument) {
+  if (!canDownload || !row.hasSource || downloading.value) return
+  downloading.value = row.id
+  try {
+    const blob = await agentConsole.downloadKnowledge(props.libraryId, row.id)
+    if (!active) return
+    const link = document.createElement('a')
+    const url = URL.createObjectURL(blob)
+    link.href = url
+    link.download = row.name
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  } catch {
+    // 权限和原件有效性由后端实时核验，请求层显示具体错误。
+  } finally {
+    downloading.value = undefined
+  }
+}
+
 // 文件读取和保存互斥，避免把上一次读取的正文写入另一篇文档。
 async function openEditor(id?: number, preview = false) {
   if (reading.value || saving.value || loading.value || (id && !canRead) || (!id && !canUpload)) return
@@ -61,9 +88,11 @@ async function openEditor(id?: number, preview = false) {
   try {
     title.value = ''
     body.value = ''
+    editingSource.value = false
     if (id) {
       const row = await agentConsole.document(props.libraryId, id)
       if (!active) return
+      editingSource.value = Boolean(row.hasSource)
       title.value = row.name
       body.value = row.content
     }
@@ -183,15 +212,17 @@ onBeforeUnmount(() => { active = false })
   <el-drawer :model-value="true" :title="name" size="min(740px, 100vw)" class="knowledge-library" append-to-body
     :close-on-click-modal="false" @closed="emit('close')">
     <el-tabs v-model="section">
-      <el-tab-pane v-if="canList || canUpload" label="文档管理" name="documents">
+      <el-tab-pane v-if="canList || canUpload || canImport" label="文档管理" name="documents">
         <div class="toolbar">
           <strong v-if="canList">文档 {{ documents.length }} / 100</strong>
           <el-button v-if="canList" :loading="loading" :disabled="reading || saving" :icon="Refresh" @click="load">刷新</el-button>
           <el-button v-if="canUpload" type="primary" :icon="Plus" :disabled="loading || saving || reading || documents.length >= 100" @click="openEditor()">添加文档</el-button>
         </div>
+        <KnowledgeBatchImport v-if="canImport" :library-id="libraryId" :disabled="loading || saving || reading"
+          @complete="invalidate(); load()" />
         <p class="notice">添加、编辑或删除后，下次检索立即生效，已发布版本也会读取最新资料。</p>
         <el-alert v-if="failed" title="文档列表加载失败，请刷新重试" type="error" :closable="false" />
-        <el-table v-if="canList" v-loading="loading || saving || reading" :data="documents" empty-text="还没有文档，可上传 TXT、Markdown 或粘贴正文。">
+        <el-table v-if="canList" v-loading="loading || saving || reading" :data="documents" empty-text="还没有文档，可批量导入文件或粘贴正文。">
           <el-table-column label="文档名" min-width="180">
             <template #default="{ row }">
               <div class="filename"><el-icon><Document /></el-icon><strong>{{ row.name }}</strong></div>
@@ -200,9 +231,11 @@ onBeforeUnmount(() => { active = false })
           </el-table-column>
           <el-table-column prop="characterCount" label="字符" width="82" />
           <el-table-column prop="chunkCount" label="分段" width="66" />
-          <el-table-column v-if="canRead || canRemove" label="操作" width="155" fixed="right">
+          <el-table-column v-if="canRead || canRemove || canDownload" label="操作" width="222" fixed="right">
             <template #default="{ row }">
               <el-button v-if="canRead" link type="primary" @click="openEditor(row.id, true)">查看</el-button>
+              <el-button v-if="canDownload && row.hasSource" link type="primary" :loading="downloading === row.id"
+                :disabled="!!downloading && downloading !== row.id" @click="downloadSource(row)">下载原件</el-button>
               <el-button v-if="canEdit" link type="primary" @click="openEditor(row.id)">编辑</el-button>
               <el-button v-if="canRemove" link type="danger" @click="remove(row)">删除</el-button>
             </template>
@@ -226,6 +259,8 @@ onBeforeUnmount(() => { active = false })
     <el-dialog v-model="editorOpen" :title="editorTitle" width="min(680px,94vw)" append-to-body destroy-on-close
       :show-close="!saving && !reading" :close-on-click-modal="false" :close-on-press-escape="!saving && !reading">
       <el-form label-position="top" :disabled="saving || reading" @submit.prevent="save">
+        <el-alert v-if="!readOnly && editingSource" type="warning" :closable="false" show-icon
+          title="手工保存后将移除旧原件，只保留编辑后的正文。如需留存，请先下载原件。" />
         <el-form-item label="文档名">
           <el-input v-model="title" :readonly="readOnly" maxlength="160" placeholder="例如：产品使用手册.md" />
         </el-form-item>

@@ -13,6 +13,7 @@ import {
 } from '@/api/agentConsole'
 import { hasPermission, hasAnyPermission } from '@/utils/permission'
 import AgentRunLimits from './components/AgentRunLimits.vue'
+import KnowledgeScope from './components/KnowledgeScope.vue'
 import AgentDirectory from './components/AgentDirectory.vue'
 import AgentVersions from './components/AgentVersions.vue'
 import AgentMemorySettings from './components/AgentMemorySettings.vue'
@@ -24,6 +25,8 @@ import './console.scss'
 
 const AgentConversation = defineAsyncComponent(() => import('./components/AgentConversation.vue'))
 const AgentSchedules = defineAsyncComponent(() => import('./components/AgentSchedules.vue'))
+const AgentEvents = defineAsyncComponent(() => import('./components/AgentEvents.vue'))
+const eventAgent = ref<AgentView>()
 const schedulesVisible = ref(false)
 const preflightVisible = ref(false)
 const listFailed = ref(false)
@@ -161,6 +164,18 @@ async function loadOptions(kind: CapabilityKind) {
 }
 watch(activeKind, kind => { if (kind) void loadOptions(kind) })
 
+// 移除库时一起移除它的文档范围，HTTP 连接始终保留独立工具。
+function changeKnowledge(ids: number[]) {
+  form.value.knowledgeIds = ids
+  const search = form.value.knowledgeSearch
+  if (!search) return
+  for (const id of Object.keys(search.documentIds)) {
+    if (!ids.includes(Number(id))) delete search.documentIds[Number(id)]
+  }
+  const hasLocal = options('KNOWLEDGE').some(item => item.id && ids.includes(item.id) && item.tool?.kind === 'LOCAL')
+  if (!hasLocal) form.value.knowledgeSearch = undefined
+}
+
 // 进入协作配置时才查询工具，保持智能体目录的按需加载。
 function loadConfirmationTools() {
   void loadOptions('TOOL')
@@ -192,7 +207,12 @@ const confirmationTools = computed(() => {
     }
   }
   for (const library of options('KNOWLEDGE')) {
-    if (library.id && form.value.knowledgeIds.includes(library.id)) tools.set(library.code, library.name + ' · ' + library.code)
+    if (!library.id || !form.value.knowledgeIds.includes(library.id)) continue
+    if (form.value.knowledgeSearch && library.tool?.kind === 'LOCAL') {
+      tools.set('search_knowledge', '统一检索本地知识库 · search_knowledge')
+    } else {
+      tools.set(library.code, library.name + ' · ' + library.code)
+    }
   }
   for (const child of selectedChildren.value) {
     const code = 'agent_' + child.draft.code
@@ -291,7 +311,38 @@ async function save(close = true) {
     ElMessage.warning('请填写名称、有效编码、运行模型和提示词')
     return false
   }
+  const search = form.value.knowledgeSearch
+  if (search && (!search.topK || !search.minScore || Object.values(search.documentIds).some(ids => !ids.length))) {
+    section.value = 'knowledge'
+    ElMessage.warning('请填写检索参数，并为每个限定范围的知识库选择文档')
+    return false
+  }
   const limits = form.value.runLimits
+  if (limits?.requirePlan && !form.value.planMode) {
+    section.value = 'basic'
+    ElMessage.warning('计划验收需要开启计划模式')
+    return false
+  }
+  if (limits?.requireCitation && !form.value.knowledgeSearch) {
+    section.value = 'knowledge'
+    ElMessage.warning('引用验收需要开启本地多库统一检索')
+    return false
+  }
+  if (limits?.requiredFiles?.length && !form.value.sandboxEnabled) {
+    section.value = 'basic'
+    ElMessage.warning('交付文件需要启用沙箱')
+    return false
+  }
+  if (limits?.requiredFiles?.some(ext => !/^[a-zA-Z0-9]{1,12}$/.test(ext))) {
+    section.value = 'limits'
+    ElMessage.warning('文件类型应为扩展名，例如 pdf、xlsx')
+    return false
+  }
+  if (limits?.reviewCriteria?.trim() && form.value.outputFormat === 'JSON_SCHEMA') {
+    section.value = 'limits'
+    ElMessage.warning('文本自检仅支持文本输出，请清空自检要求或调整输出格式')
+    return false
+  }
   if (limits?.repeatWarn && limits.repeatStop && limits.repeatWarn >= limits.repeatStop) {
     section.value = 'limits'
     ElMessage.warning('重复提醒次数应小于停止次数')
@@ -357,7 +408,7 @@ onMounted(refreshDirectory)
 <template>
   <main class="agent-console admin-page">
     <AgentDirectory :agents="agents" :models="models" :loading="loading" :failed="listFailed"
-      @refresh="refreshDirectory" @schedules="schedulesVisible = true" @edit="edit" @run="openRun" />
+      @refresh="refreshDirectory" @schedules="schedulesVisible = true" @events="eventAgent = $event" @edit="edit" @run="openRun" />
     <el-dialog
       v-model="visible"
       :title="form.id ? '配置智能体' : '新建智能体'"
@@ -577,7 +628,9 @@ onMounted(refreshDirectory)
             <BoundCapabilityPicker v-if="catalogs.MCP?.state === 'ready'" v-model="form.mcpIds" :options="options('MCP')" title="MCP 服务" hint="只开放每个服务配置中明确允许的远端工具。" empty-text="请先在「MCP 服务」配置连接地址与工具白名单。" />
           </section>
           <section v-show="section === 'knowledge'">
-            <BoundCapabilityPicker v-if="catalogs.KNOWLEDGE?.state === 'ready'" v-model="form.knowledgeIds" :options="options('KNOWLEDGE')" title="知识库" hint="智能体可按需检索本地文档或调用外部检索服务。" empty-text="请先在「知识库」添加文档库或 HTTP 接口，再回到此处挂载。" />
+            <BoundCapabilityPicker v-if="catalogs.KNOWLEDGE?.state === 'ready'" :model-value="form.knowledgeIds" @update:model-value="changeKnowledge" :options="options('KNOWLEDGE')" title="知识库" hint="智能体可按需检索本地文档或调用外部检索服务。" empty-text="请先在「知识库」添加文档库或 HTTP 接口，再回到此处挂载。" />
+            <KnowledgeScope v-if="section === 'knowledge' && catalogs.KNOWLEDGE?.state === 'ready'"
+              v-model="form.knowledgeSearch" :selected="form.knowledgeIds" :options="options('KNOWLEDGE')" />
           </section>
           <section v-if="section === 'limits' && form.runLimits">
             <AgentRunLimits v-model="form.runLimits" />
@@ -637,7 +690,7 @@ onMounted(refreshDirectory)
               :type="current?.activeVersion ? 'success' : 'info'"
               :closable="false"
             />
-            <AgentVersions v-if="form.id" :agent-id="form.id" :versions="versions" :active-release-id="current?.activeReleaseId" @changed="refreshVersions" />
+            <AgentVersions v-if="form.id" :models="activeModels" :agent-id="form.id" :versions="versions" :active-release-id="current?.activeReleaseId" @changed="refreshVersions" />
             <p class="field-help">
               模型配置、能力内容、环境变量和子智能体版本均保存为快照。再次修改不会改变已发布版本。
             </p>
@@ -695,6 +748,8 @@ onMounted(refreshDirectory)
       </template>
       <AgentConversation v-if="selected && runVisible" :key="selected.draft.id" :agent="selected" />
     </el-dialog>
+    <AgentEvents v-if="eventAgent?.draft.id" :agent-id="eventAgent.draft.id" :agent-name="eventAgent.draft.name"
+      :published="!!eventAgent.activeVersion" @close="eventAgent = undefined" />
     <AgentSchedules v-if="schedulesVisible" v-model="schedulesVisible" :agents="agents" />
   </main>
 </template>

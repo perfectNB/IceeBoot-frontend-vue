@@ -4,6 +4,7 @@ import { capabilities, copy, nextId, removeRow, saveRow } from './agentCatalog'
 import { demoUserId } from './auth'
 
 const documents = new Map<string, KnowledgeDetail[]>()
+const sources = new Map<number, File>()
 
 // 演示文档按登录用户和库隔离，外部知识连接没有本地目录。
 function library(id: number) {
@@ -35,11 +36,33 @@ function save(libraryId: number, value: KnowledgeDocumentInput, id?: number) {
   return saveRow(rows, row)
 }
 
-type DocumentMethods = 'documents' | 'document' | 'addDocument' | 'editDocument' | 'removeDocument' | 'searchKnowledge'
+type DocumentMethods = 'downloadKnowledge' | 'importKnowledge' | 'documents' | 'document' | 'addDocument' | 'editDocument' | 'removeDocument' | 'searchKnowledge'
 export const mockKnowledge: Pick<AgentConsoleApi, DocumentMethods> = {
+  // 先按当前用户检查文档归属，再返回原始文件。
+  downloadKnowledge: async (id, documentId) => {
+    const row = library(id).find(row => row.id === documentId)
+    const file = sources.get(documentId)
+    if (!row?.hasSource || !file) throw new Error('原件不存在')
+    return file
+  },
+  // 演示环境仅解析文本，二进制文档解析交由真实后端。
+  importKnowledge: async (id, file) => {
+    if (!/\.(txt|md|markdown|csv)$/i.test(file.name)) throw new Error('演示模式仅支持文本和 CSV')
+    if (file.size > 2 * 1024 * 1024) throw new Error('单份文件不能超过 2 MiB')
+    const content = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()).replace(/\r\n/g, '\n')
+    const match = library(id).find(row => row.content === content)
+    if (match) return { documentId: match.id, name: match.name, duplicate: true }
+    const created = save(id, { name: file.name, content })
+    const row = library(id).find(item => item.id === created.id)
+    if (row) {
+      row.hasSource = true
+      sources.set(created.id, file)
+    }
+    return { documentId: created.id, name: created.name, duplicate: false }
+  },
   // 目录不包含正文。
-  documents: async id => library(id).map(({ id, name, characterCount, chunkCount, updatedAt }) =>
-    ({ id, name, characterCount, chunkCount, updatedAt })),
+  documents: async id => library(id).map(({ id, name, characterCount, chunkCount, updatedAt, hasSource }) =>
+    ({ id, name, characterCount, chunkCount, updatedAt, hasSource })),
   // 仅访问当前库中的文档。
   document: async (id, documentId) => {
     const row = library(id).find(row => row.id === documentId)
@@ -49,9 +72,16 @@ export const mockKnowledge: Pick<AgentConsoleApi, DocumentMethods> = {
   // 添加一篇文档。
   addDocument: async (id, value) => save(id, value),
   // 替换并重新分段。
-  editDocument: async (id, documentId, value) => save(id, value, documentId),
+  editDocument: async (id, documentId, value) => {
+    const row = save(id, value, documentId)
+    sources.delete(documentId)
+    return row
+  },
   // 删除后不再参与检索。
-  removeDocument: async (id, documentId) => { removeRow(library(id), row => row.id === documentId) },
+  removeDocument: async (id, documentId) => {
+    removeRow(library(id), row => row.id === documentId)
+    sources.delete(documentId)
+  },
   // 演示模式用关键词命中数排序。
   searchKnowledge: async (id, query, limit = 5) => {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)

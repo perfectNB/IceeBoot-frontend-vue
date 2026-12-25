@@ -17,6 +17,7 @@ const emit = defineEmits<{
   schedules: []
   edit: [agent?: AgentView]
   run: [agent: AgentView]
+  events: [agent: AgentView]
 }>()
 const keyword = ref('')
 const status = ref('all')
@@ -84,6 +85,7 @@ function clearFilters() {
         <footer class="card-footer">
           <span class="release" :class="{ published: agent.activeVersion > 0 }">{{ agent.activeVersion ? '已发布 v' + agent.activeVersion : '未发布' }}</span>
           <div class="card-actions">
+            <el-button v-if="hasPermission('ai:event:read:api')" link type="primary" @click="emit('events', agent)">业务事件</el-button>
             <el-button v-if="hasPermission('ai:agent:write')" :icon="Setting" @click="emit('edit', agent)">配置</el-button>
             <el-button v-if="hasPermission('ai:agent:invoke')" class="chat-button" type="primary" :icon="ChatDotRound"
               :disabled="!agent.activeVersion" @click="emit('run', agent)">开始对话</el-button>
@@ -135,7 +137,7 @@ function clearFilters() {
 .release { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--el-text-color-regular); }
 .release::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--el-text-color-placeholder); }
 .published::before { background: var(--el-color-success); }
-.card-actions { gap: 6px; }
+.card-actions { gap: 6px; flex-wrap: wrap; }
 .card-actions .el-button + .el-button { margin-left: 0; }
 .chat-button:not(:disabled) { --el-button-bg-color: #245dda; --el-button-border-color: #245dda; --el-button-hover-bg-color: #194fc2; --el-button-hover-border-color: #194fc2; }
 .directory-state, .load-error { padding: 20px; color: var(--el-text-color-regular); }

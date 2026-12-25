@@ -723,3 +723,25 @@ test('演示控制台支持工具发现、隐藏认证头及等待人工时切�
   assert.equal((await api.messages(id, session.sessionId)).length, 2)
   assert.equal((await api.jobStatus(code, runId)).status, 'SUCCEEDED')
 })
+
+// 演示工作台和正式服务一样，单项发布后草稿与历史版本保持原样。
+test('a skill patch in demo mode cannot publish unrelated draft changes', async () => {
+  const { load } = demo()
+  const { mockAgentConsole: api } = load('@/mock/services/agentConsole')
+  const [agent] = await api.agents()
+  const [skill] = await api.capabilities('SKILL')
+  await api.saveAgent({ ...agent.draft, prompt: 'unpublished', skillIds: [] })
+  await api.saveCapability({ ...skill, skill: { ...skill.skill, content: 'second version' } })
+  const history = await api.skillHistory(skill.id)
+  assert.equal(history.versions.length, 2)
+  assert.equal(history.references[0].direct, true)
+  assert.equal(history.references[0].draft, false)
+  const change = { expectedReleaseId: agent.activeReleaseId, skillId: skill.id, version: 2 }
+  const next = await api.publishAgentSkill(agent.draft.id, change)
+  assert.equal(next.spec.prompt, agent.draft.prompt)
+  assert.equal(next.skills[0].skill.content, 'second version')
+  assert.equal((await api.agents())[0].draft.prompt, 'unpublished')
+  await assert.rejects(api.publishAgentSkill(agent.draft.id, change), /刷新/)
+  await api.restoreSkill(skill.id, 1, 2)
+  assert.equal((await api.skillHistory(skill.id)).versions.length, 3)
+})

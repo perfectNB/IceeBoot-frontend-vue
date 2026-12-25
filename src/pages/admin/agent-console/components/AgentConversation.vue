@@ -9,6 +9,9 @@ import { useUserStore } from '@/stores/user'
 import AgentInteractions from './AgentInteractions.vue'
 import AgentRecall from './AgentRecall.vue'
 import AgentRunSummary from './AgentRunSummary.vue'
+import AgentPlanProgress from './AgentPlanProgress.vue'
+import TurnSkills from './TurnSkills.vue'
+import KnowledgeSources from './KnowledgeSources.vue'
 import { formatDuration } from './runMetrics'
 const props = defineProps<{ agent: AgentView }>()
 const sessions = ref<AgentSession[]>([])
@@ -92,6 +95,14 @@ function applyPending(result?: AgentMessage | AgentJob) {
 const current = ref<AgentSession>()
 const messages = ref<AgentMessage[]>([])
 const input = ref('')
+const chosenSkills = ref<string[]>([])
+const skillPicker = ref<{ open: () => void }>()
+// 输入框为空时用斜杠打开技能选择，已有正文中的路径保持原样。
+function chooseSkill(event: KeyboardEvent) {
+  if (event.key !== '/' || event.isComposing || input.value || !skillPicker.value) return
+  event.preventDefault()
+  skillPicker.value.open()
+}
 const pendingAttachments = ref<(AgentFile & { reused?: boolean; previewUrl?: string })[]>([])
 // 只保留本地待发送图片的临时预览，移除附件、切换会话或关闭面板时释放。
 watch(() => pendingAttachments.value.map(file => file.previewUrl), (activeUrls, previousUrls) => {
@@ -392,6 +403,7 @@ async function select(session: AgentSession) {
     sending.value = false
   }
   current.value = session
+  chosenSkills.value = []
   following.value = true; unseenChanges.value = false; olderLoading.value = false
   messages.value = []
   traces.value = {}
@@ -492,6 +504,22 @@ function canSubmit() {
   return ['ai:run:submit:api', 'ai:run:events:api', 'ai:run:status:api'].every(code => hasPermission(code))
 }
 
+// 续接保留原会话、技能和已完成步骤。未发送的新草稿由用户决定如何处理。
+async function continuePlan(message: AgentMessage) {
+  if (sending.value || pending.value || uploading.value || !current.value || !canSubmit()) return
+  if ((input.value && input.value !== messages.value.find(row => row.runId === message.runId && row.role === 'user')?.content)
+      || pendingAttachments.value.length || chosenSkills.value.length) {
+    ElMessage.warning('请先处理输入框中的新草稿、技能或附件')
+    return
+  }
+  const sessionId = current.value.sessionId
+  try {
+    await ElMessageBox.confirm('将沿用原计划和技能，按新任务计费。再次使用之前的业务工具需要确认。', '继续未完成的步骤')
+  } catch { return }
+  if (current.value?.sessionId !== sessionId || sending.value || pending.value) return
+  await runConversation(undefined, message.runId)
+}
+
 // 新消息单独提交一次。
 async function send() {
   if (!canSubmit()) return
@@ -500,7 +528,7 @@ async function send() {
 }
 
 // 恢复挂起任务时重放原始事件，切换后忽略旧订阅的所有回调。
-async function runConversation(resume?: AgentMessage) {
+async function runConversation(resume?: AgentMessage, continuePlanRunId?: string) {
   sending.value = true
   streamError.value = ''
   liveRunId.value = ''
@@ -509,6 +537,8 @@ async function runConversation(resume?: AgentMessage) {
   phase.value = '正在建立连接'
   const token = generation
   let text = input.value
+  if (continuePlanRunId) text = '继续上一次计划中未完成的步骤。'
+  const selected = [...chosenSkills.value]
   if (resume) {
     liveRunId.value = resume.runId
     traces.value[resume.runId] = []
@@ -609,6 +639,7 @@ async function runConversation(resume?: AgentMessage) {
       }
       if (!resume && event.type === 'RUN_STARTED' && !event.parentRunId) {
         input.value = ''
+        chosenSkills.value = []
         pendingAttachments.value = []
         if (attached.length) runFiles.value[event.rootRunId] = attached
         if (current.value?.title === '新对话') current.value.title = text.slice(0, 120)
@@ -681,9 +712,10 @@ async function runConversation(resume?: AgentMessage) {
           storeReceipt(receipt, id)
           if (!alive || token !== generation) return
           liveRunId.value = id
+          chosenSkills.value = []
           updateReply({ runId: id })
           phase.value = '任务已提交，等待执行'
-        }, reconnecting, syncStatus)
+        }, reconnecting, syncStatus, selected, continuePlanRunId)
     }
   } catch (error) {
     if (alive && token === generation) {
@@ -760,6 +792,13 @@ onMounted(() => loadSessions())
                   </div>
                   <div v-if="message.role === 'assistant' && ['FAILED','TIMED_OUT','CANCELLED','INTERRUPTED'].includes(message.status)" class="recovery-actions"><span>保留本轮记录，可带入上下文重新开始。</span><el-button v-if="hasPermission('ai:run:recovery:api')" text type="primary" :disabled="sending || pending || uploading" :loading="recovering" @click="recover(message)">准备重试</el-button></div>
                   <span v-if="message.status !== 'SUCCEEDED'" class="message-status" :class="{ processing: inProgress(message) }">{{ statusLabels[message.status] || '未完成' }}</span>
+                  <KnowledgeSources v-if="message.role === 'assistant' && message.runId && hasPermission('ai:knowledge:document:api')"
+                    :key="message.runId" :events="traces[message.runId]" :answer="message.content" :loading="traceLoading[message.runId]"
+                    @load="loadTrace(message)" />
+                  <AgentPlanProgress v-if="message.role === 'assistant' && message.runId" :events="traces[message.runId] || []"
+                    :status="message.status" :can-continue="canSubmit() && !sending && !pending && !uploading && !recovering
+                      && assistantMessages[assistantMessages.length - 1]?.runId === message.runId && ['FAILED','TIMED_OUT','CANCELLED','INTERRUPTED'].includes(message.status)"
+                    @continue="continuePlan(message)" />
                   <AgentRunSummary v-if="message.role === 'assistant'" :events="traces[message.runId] || []" />
                 </div>
               </article>
@@ -778,7 +817,9 @@ onMounted(() => loadSessions())
           <div class="composer">
             <div class="composer-card" @paste="pasteImage" :class="{ 'is-disabled': sending || pending || loading || failed }">
               <label for="agent-chat-input">{{ current ? '继续对话' : '发送消息' }}</label>
-              <el-input id="agent-chat-input" v-model="input" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :maxlength="100000" resize="none" :disabled="sending || pending || loading || failed" placeholder="输入消息，描述你想完成的任务…" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send" />
+              <TurnSkills v-if="hasPermission('ai:agent:skills:api')" ref="skillPicker" v-model="chosenSkills"
+                :agent-id="agentId()" :session-id="current?.sessionId" :disabled="sending || pending || loading || failed" />
+              <el-input id="agent-chat-input" @keydown="chooseSkill" v-model="input" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :maxlength="100000" resize="none" :disabled="sending || pending || loading || failed" placeholder="输入消息，描述你想完成的任务…" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send" />
               <div v-if="pendingAttachments.length" class="pending-attachments"><span v-for="file in pendingAttachments" :key="file.id"><img v-if="file.previewUrl" :src="file.previewUrl" :alt="file.name" width="34" height="34" /><el-icon v-else aria-hidden="true"><Document /></el-icon><strong :title="file.name">{{ file.name }}</strong><small>{{ fileSize(file.sizeBytes) }}</small><button type="button" :disabled="sending || uploading || !hasPermission('ai:file:delete:api') && !file.reused" :aria-label="`移除 ${file.name}`" @click="removeAttachment(file)">×</button></span></div>
               <div class="composer-actions"><small><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd> 发送
                 <el-tooltip v-if="hasPermission('ai:file:upload:api')" placement="top" :content="attachmentHint" :show-after="200" popper-style="max-width: 320px;">
@@ -797,7 +838,7 @@ onMounted(() => loadSessions())
               <p v-if="traceLoading[inspectedRun.runId]" class="panel-hint" role="status">正在加载执行过程…</p>
               <div v-else-if="traceErrors[inspectedRun.runId]" class="panel-error" role="alert"><p>{{ traceErrors[inspectedRun.runId] }}</p><el-button text size="small" @click="openInspector('activity', inspectedRun, true)">重新加载</el-button></div>
               <div v-else-if="!inspectedEvents.length" class="inspector-empty"><el-icon aria-hidden="true"><Operation /></el-icon><strong>暂无过程记录</strong><p>执行进展会实时出现在这里。</p></div>
-              <ol v-else class="trace-list"><li v-for="event in inspectedEvents" :key="event.sequence" :class="{ 'trace-error': eventFailed(event) }"><span class="trace-dot" aria-hidden="true" /><div><header><strong>{{ event.title }}</strong><time :title="eventTime(event.timestamp)">{{ event.durationMs == null ? eventTime(event.timestamp) : formatDuration(event.durationMs) }}</time></header><small v-if="event.parentRunId" class="trace-agent">子智能体 · {{ event.agentCode }}</small><details v-if="event.text && event.type !== 'RUN_FINISHED'" class="trace-result" :open="event.type === 'REASONING_DELTA'"><summary>{{ event.type.startsWith('REASONING_') ? '模型返回的分析内容' : event.type === 'TOOL_STARTED' ? '调用参数摘要' : '查看结果摘要' }}</summary><pre>{{ event.text }}</pre></details></div></li></ol>
+              <ol v-else class="trace-list"><li v-for="event in inspectedEvents" :key="event.sequence" :class="{ 'trace-error': eventFailed(event) }"><span class="trace-dot" aria-hidden="true" /><div><header><strong>{{ event.title }}</strong><time :title="eventTime(event.timestamp)">{{ event.durationMs == null ? eventTime(event.timestamp) : formatDuration(event.durationMs) }}</time></header><small v-if="event.parentRunId" class="trace-agent">子智能体 · {{ event.agentCode }}</small><details v-if="event.text && event.type !== 'PLAN' && event.type !== 'RUN_FINISHED'" class="trace-result" :open="event.type === 'REASONING_DELTA'"><summary>{{ event.type.startsWith('REASONING_') ? '模型返回的分析内容' : event.type === 'TOOL_STARTED' ? '调用参数摘要' : '查看结果摘要' }}</summary><pre>{{ event.text }}</pre></details></div></li></ol>
             </template>
             <template v-else>
               <p v-if="fileLoading[inspectedRun.runId]" class="panel-hint" role="status">正在加载文件…</p>

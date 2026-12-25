@@ -101,6 +101,42 @@ export interface SkillImportDraft {
 export interface SkillImportItem extends SkillImportDraft { sourcePath: string }
 export interface SkillImportPreview { skills: SkillImportItem[]; warnings: string[] }
 export interface SkillGithubRequest { url: string; ref?: string; path?: string }
+export interface SkillImportSource {
+  github: SkillGithubRequest
+  sourcePaths: Record<string, string>
+}
+export interface SkillReference {
+  agentId: number
+  name: string
+  code: string
+  draft: boolean
+  direct: boolean
+  indirect: boolean
+  skillVersion?: number
+  latest: boolean
+  activeReleaseId: string
+  activeVersion: number
+}
+export interface SkillHistory {
+  versions: { version: number; createdAt: string }[]
+  references: SkillReference[]
+  githubUrl?: string
+  githubRef?: string
+  sourcePath?: string
+}
+export interface SkillVersionDiff {
+  changes: { path: string; before: string | null; after: string | null }[]
+  candidate?: SkillImportDraft & { id: number }
+}
+export interface PublishAgentSkill {
+  expectedReleaseId: string
+  skillId: number
+  version: number
+}
+export interface SwitchAgentModel {
+  expectedReleaseId: string
+  modelId: number
+}
 // @author CodeIcee
 export interface AgentRunLimits {
   maxModelRequests?: number
@@ -114,6 +150,10 @@ export interface AgentRunLimits {
   maxCost?: number
   maxDailyCost?: number
   maxSandboxSeconds?: number
+  requiredFiles?: string[]
+  requirePlan?: boolean
+  requireCitation?: boolean
+  reviewCriteria?: string
 }
 export interface AgentSpec {
   runLimits?: AgentRunLimits
@@ -139,9 +179,34 @@ export interface AgentSpec {
   toolIds: number[]
   mcpIds: number[]
   knowledgeIds: number[]
+  knowledgeSearch?: KnowledgeSearchOptions
   childAgentIds: number[]
   environment: Record<string, string>
 }
+export interface AgentEventSettings {
+  noticeTypes: AgentDelivery['type'][]
+  eventName: string
+  enabled: boolean
+  webhookUrl: string
+  secret: string
+  revision: string
+}
+export interface AgentEventUpdate extends Omit<AgentEventSettings, 'secret'> { secret?: string }
+export interface AgentDelivery {
+  id: number
+  eventName: string
+  runId: string
+  channel: 'SPRING' | 'WEBHOOK'
+  type: 'WAITING_HUMAN' | 'ARTIFACT' | 'FINISHED'
+  referenceId: string
+  runStatus: string
+  status: 'DELIVERED' | 'FAILED' | 'PENDING' | 'SKIPPED' | 'SENDING'
+  attempts: number
+  nextAt: number
+  updatedAt: number
+  detail: string
+}
+
 export interface AgentView {
   draft: AgentSpec
   activeReleaseId: string
@@ -175,7 +240,7 @@ export interface AgentMessage {
 }
 export interface AgentProgress {
   sequence: number
-  type: 'RUN_STARTED' | 'PHASE' | 'PHASE_FINISHED' | 'MODEL_STARTED' | 'MODEL_FIRST_TOKEN' | 'MODEL_FINISHED' | 'ARTIFACT' | 'REASONING_DELTA' | 'REASONING_FINISHED' | 'TEXT_DELTA' | 'TOOL_STARTED' | 'TOOL_FINISHED' | 'AGENT_FINISHED' | 'RUN_FINISHED' | 'ERROR' | 'HEARTBEAT'
+  type: 'RUN_STARTED' | 'PLAN' | 'SKILLS' | 'PHASE' | 'PHASE_FINISHED' | 'MODEL_STARTED' | 'MODEL_FIRST_TOKEN' | 'MODEL_FINISHED' | 'ARTIFACT' | 'REASONING_DELTA' | 'REASONING_FINISHED' | 'TEXT_DELTA' | 'TOOL_STARTED' | 'TOOL_FINISHED' | 'AGENT_FINISHED' | 'RUN_FINISHED' | 'ERROR' | 'HEARTBEAT'
   rootRunId: string
   runId: string
   parentRunId: string
@@ -307,8 +372,15 @@ export interface AgentScheduleExecution {
 const root = '/api/v1/agent-console'
 
 // @author CodeIcee
+export interface KnowledgeSearchOptions {
+  topK: number
+  minScore: number
+  documentIds: Record<number, number[]>
+}
+export interface KnowledgeImport { documentId: number; name: string; duplicate: boolean }
 export interface KnowledgeDocument {
   id: number
+  hasSource?: boolean
   name: string
   characterCount: number
   chunkCount: number
@@ -567,6 +639,16 @@ const liveAgentConsole = {
       { ...value }, { skipErrorMessage: true }),
   // 列表不携带文档正文，按需加载详情。
   documents: (id: number) => request.get<KnowledgeDocument[]>(root + '/knowledge/' + id + '/documents'),
+  // 原始二进制文件使用单独下载权限，文档列表和详情不携带原件。
+  downloadKnowledge: (id: number, documentId: number) =>
+    request.download(root + '/knowledge/' + id + '/documents/' + documentId + '/source'),
+  // 每个文件独立提交，失败时无需重放整批。
+  importKnowledge: (id: number, file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request.post<KnowledgeImport>(root + '/knowledge/' + id + '/import', form,
+      { headers: { 'Content-Type': undefined }, timeout: 120000 })
+  },
   // 获取当前库的一篇文档。
   document: (id: number, documentId: number) => request.get<KnowledgeDetail>(root + '/knowledge/' + id + '/documents/' + documentId),
   // 新文件和粘贴内容统一使用 UTF-8 文本请求。
@@ -629,6 +711,14 @@ const liveAgentConsole = {
   deleteAgent: (id: number) => request.delete(`${root}/agents/${id}`),
   releases: (id: number) => request.get<ReleaseView[]>(`${root}/agents/${id}/releases`),
   publish: (id: number) => request.post<ReleaseView>(`${root}/agents/${id}/publish`),
+  // 按智能体读取业务事件绑定和签名占位符。
+  eventSettings: (id: number) => request.get<AgentEventSettings>(root + '/agents/' + id + '/events'),
+  // 保存时携带原版本，禁止并发覆盖。
+  saveEventSettings: (id: number, body: AgentEventUpdate) => request.put<AgentEventSettings>(root + '/agents/' + id + '/events', body),
+  // 每页读取最近五十条通知。
+  deliveries: (id: number, offset = 0) => request.get<AgentDelivery[]>(root + '/agents/' + id + '/events/deliveries', { offset }),
+  // 重投失败通知，沿用原投递编号。
+  retryDelivery: (id: number, deliveryId: number) => request.post<void>(root + '/agents/' + id + '/events/deliveries/' + deliveryId + '/retry'),
   preflight: (id: number) => request.post<AgentPreflight>(`${root}/agents/${id}/preflight`, undefined, { timeout: 180000 }),
   releaseDiff: (id: number, from: string, to: string) => request.get<ReleaseDiff>(`${root}/agents/${id}/releases/diff`, { from, to }),
   rollback: (id: number, releaseId: string) => request.post<ReleaseView>(`${root}/agents/${id}/releases/${encodeURIComponent(releaseId)}/rollback`),
@@ -654,12 +744,17 @@ const liveAgentConsole = {
   stopJob: async (code: string, runId: string) => {
     await request.post<AgentJob>(jobRoot(code) + '/' + encodeURIComponent(runId) + '/cancel')
   },
+  // 只读取当前会话固定版本的技能名称。
+  availableSkills: (agentId: number, sessionId?: string) =>
+    request.get<{ code: string; name: string }[]>(root + '/agents/' + agentId + '/available-skills', { sessionId }),
   // 同一次提交的网络重试共用一个请求号，收到回执后只订阅事件。
   invokeStream: async (code: string, input: string, sessionId: string, onEvent: (event: AgentProgress) => void,
     signal?: AbortSignal, attachmentIds: string[] = [], accepted?: (id: string) => void,
-    reconnecting?: (attempt: number) => void, onStatus?: (job: AgentJob) => void) => {
+    reconnecting?: (attempt: number) => void, onStatus?: (job: AgentJob) => void,
+    skillCodes: string[] = [], continuePlanRunId?: string) => {
     const requestId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
-    const payload = { requestId, input, sessionId, attachmentIds }
+    const payload = { requestId, input, sessionId, attachmentIds,
+      ...(skillCodes.length && { skillCodes: [...skillCodes] }), ...(continuePlanRunId && { continuePlanRunId }) }
     const submit = () => request.post<AgentJob>(jobRoot(code), payload)
     const job = await submit().catch(error => {
       if (signal?.aborted || error?.response || !['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(error?.code)) throw error
@@ -686,8 +781,20 @@ const liveAgentConsole = {
   },
   previewGithubSkills: (value: SkillGithubRequest) =>
     request.post<SkillImportPreview>(`${root}/skills/import/github`, { ...value }, { timeout: 270000, skipErrorMessage: true }),
-  importSkills: (skills: SkillImportDraft[]) =>
-    request.post<{ id: number; code: string; name: string }[]>(`${root}/skills/import`, { skills }, { timeout: 120000, skipErrorMessage: true }),
+  // GitHub 来源随首次导入保存，压缩包继续使用原请求结构。
+  importSkills: (skills: SkillImportDraft[], source?: SkillImportSource) =>
+    request.post<{ id: number; code: string; name: string }[]>(`${root}/skills/import`, { skills, ...source }, { timeout: 120000, skipErrorMessage: true }),
+  skillHistory: (id: number) => request.get<SkillHistory>(`${root}/skills/${id}/versions`),
+  skillDiff: (id: number, from: number, to: number) =>
+    request.get<SkillVersionDiff>(`${root}/skills/${id}/versions/diff`, { from, to }),
+  restoreSkill: (id: number, version: number, expectedVersion: number) =>
+    request.post<SkillImportDraft & { id: number }>(`${root}/skills/${id}/versions/${version}/rollback?expectedVersion=${expectedVersion}`),
+  checkSkillGithub: (id: number) =>
+    request.post<SkillVersionDiff>(`${root}/skills/${id}/github/check`, undefined, { timeout: 270000 }),
+  publishAgentSkill: (id: number, input: PublishAgentSkill) =>
+    request.post<ReleaseView>(`${root}/agents/${id}/releases/skill`, { ...input }),
+  switchAgentModel: (id: number, input: SwitchAgentModel) =>
+    request.post<ReleaseView>(`${root}/agents/${id}/releases/model`, { ...input }),
   quota: () => request.get<AgentQuota>(`${root}/quota`),
   cancelRun: (id: string) => request.post<void>(`${root}/runs/${encodeURIComponent(id)}/cancel`),
   rotateSecrets: () => request.post<SecretRotation>(`${root}/secrets/rotate`, undefined, { timeout: 300000, _skipAuthRefresh: true }),

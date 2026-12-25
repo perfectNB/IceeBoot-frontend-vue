@@ -96,6 +96,7 @@ async function preview() {
     if (alive && token === generation) error.value = failure(reason, '解析失败，请检查文件或仓库地址后重试')
   } finally { if (alive && token === generation) loading.value = false }
 }
+// 通过预览目录识别导入来源，用户改过技能编码后仍可检查原仓库。
 async function commit() {
   if (!valid.value || saving.value || loading.value) return
   saving.value = true
@@ -105,7 +106,14 @@ async function commit() {
     content: item.content, resources: item.resources, toolIds: item.toolIds,
   }))
   try {
-    const result = await agentConsole.importSkills(payload)
+    let source
+    if (mode.value === 'github') {
+      source = {
+        github: { url: url.value.trim(), ref: branch.value.trim() || undefined, path: directory.value.trim() || undefined },
+        sourcePaths: Object.fromEntries(selected.value.map(item => [item.code, item.sourcePath])),
+      }
+    }
+    const result = await agentConsole.importSkills(payload, source)
     if (!alive) return
     ElMessage.success(`已导入 ${result.length} 个技能，重新发布绑定它们的智能体后生效`)
     emit('imported')

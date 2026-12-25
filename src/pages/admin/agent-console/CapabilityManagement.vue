@@ -10,6 +10,7 @@ import McpToolPicker from './components/McpToolPicker.vue'
 import KnowledgeDocuments from './components/KnowledgeDocuments.vue'
 import SandboxInstances from './components/SandboxInstances.vue'
 import SkillImportDialog from './components/SkillImportDialog.vue'
+import SkillVersions from './components/SkillVersions.vue'
 import JsonField from './components/JsonField.vue'
 import KeyValueField from './components/KeyValueField.vue'
 import './console.scss'
@@ -24,12 +25,13 @@ const catalog = {
 } satisfies Record<string, { kind: CapabilityKind; title: string; icon: unknown; example: string; nameExample: string; description: string; hint: string }>
 const page = computed(() => catalog[route.path.split('/').pop() as keyof typeof catalog] || catalog.skills)
 const library = ref<Capability>()
-const canOpenLibrary = computed(() => ['ai:knowledge:documents:api', 'ai:knowledge:upload:api', 'ai:knowledge:search:api']
+const canOpenLibrary = computed(() => ['ai:knowledge:documents:api', 'ai:knowledge:import:api', 'ai:knowledge:upload:api', 'ai:knowledge:search:api']
   .some(code => hasPermission(code)))
 const all = ref<Capability[]>([])
 const loading = ref(false)
 const visible = ref(false)
 const importVisible = ref(false)
+const skillHistory = ref<Capability>()
 const saving = ref(false)
 const keyword = ref('')
 const advanced = ref<string[]>([])
@@ -216,6 +218,11 @@ watch(() => page.value.kind, () => {
             <span v-else>外部维护</span>
           </template>
         </el-table-column>
+        <el-table-column v-if="page.kind === 'SKILL' && hasPermission('ai:skill:versions:api')" label="发布管理" width="132" fixed="right">
+          <template #default="{ row }">
+            <el-button link type="primary" @click="skillHistory = row">版本与引用</el-button>
+          </template>
+        </el-table-column>
         <el-table-column v-if="hasPermission('ai:capability:write')" label="操作" width="136" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="edit(row)">编辑</el-button><el-button link type="danger" @click="remove(row)">删除</el-button></template></el-table-column>
         <template #empty><div class="resource-empty"><el-icon aria-hidden="true"><component :is="page.icon" /></el-icon><strong>{{ keyword ? '没有找到匹配的配置' : `还没有${page.title}` }}</strong><p>{{ keyword ? '试试其他名称或编码。' : page.hint }}</p><el-button v-if="!keyword && hasPermission('ai:capability:write')" :icon="Plus" plain @click="edit()">新建{{ page.title }}</el-button></div></template>
       </el-table>
@@ -223,6 +230,8 @@ watch(() => page.value.kind, () => {
 
     <KnowledgeDocuments v-if="library?.id && canOpenLibrary" :key="library.id" :library-id="library.id"
       :name="library.name" @close="library = undefined" />
+    <SkillVersions v-if="page.kind === 'SKILL' && skillHistory?.id" :key="skillHistory.id" :skill-id="skillHistory.id"
+      :name="skillHistory.name" @close="skillHistory = undefined" @changed="load" @edit="edit" />
     <SkillImportDialog v-if="page.kind === 'SKILL' && importVisible" :existing-codes="rows.map(row => row.code)"
       @close="importVisible = false" @imported="load" />
     <el-dialog v-model="visible" :title="`${form.id ? '编辑' : '新建'}${page.title}`" width="min(920px,94vw)" class="agent-settings capability-settings" :close-on-click-modal="false" destroy-on-close>
@@ -235,7 +244,7 @@ watch(() => page.value.kind, () => {
               <el-radio-button value="LOCAL">本地文档</el-radio-button>
               <el-radio-button value="HTTP">HTTP 服务</el-radio-button>
             </el-radio-group>
-            <p v-if="form.tool.kind === 'LOCAL'" class="field-help">保存后可导入 TXT、Markdown 或粘贴正文，试检索通过后再挂载给智能体。</p>
+            <p v-if="form.tool.kind === 'LOCAL'" class="field-help">保存后可导入 PDF、DOCX、Excel、CSV、TXT、Markdown 或粘贴正文，试检索通过后再挂载给智能体。</p>
           </el-form-item>
           <div class="form-grid"><el-form-item label="名称" prop="name"><el-input v-model="form.name" maxlength="120" :placeholder="`例如：${page.nameExample}`" show-word-limit /></el-form-item><el-form-item label="唯一编码" prop="code"><el-input v-model="form.code" :disabled="!!form.id" :placeholder="`例如 ${page.example}`" spellcheck="false" /><p class="field-help">字母开头，创建后不可修改。</p></el-form-item></div>
           <el-form-item label="用途说明"><el-input v-model="form.description" type="textarea" :rows="2" maxlength="2000" show-word-limit :placeholder="form.kind === 'SANDBOX' ? '例如：预装 Python 和常用数据分析依赖，适合处理 CSV 报表。' : '描述适合解决什么问题、何时使用，以及需要注意的限制。'" /><p class="field-help">{{ form.kind === 'SANDBOX' ? '帮助你为智能体选择合适的运行环境。' : '这段说明帮助 Agent 判断何时调用这项能力。' }}</p></el-form-item>

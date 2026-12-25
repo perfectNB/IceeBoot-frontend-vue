@@ -10,7 +10,7 @@ function page(api, permissions=()=>true, sessionStorage, owner=1, timer=()=>0) {
  if (!api.invokeStream) api.invokeStream = (code, text, session) => api.invoke?.(code, text, session)
  const unmount=[]
  const source=fs.readFileSync(__dirname+'/../src/pages/admin/agent-console/components/AgentConversation.vue','utf8').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]+`
- export const state={select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,interactionSignal,interactionRun,loadTrace,stop,streamError,showTrace,eventFailed,upload,pasteImage,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
+ export const state={chosenSkills,continuePlan,select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,interactionSignal,interactionRun,loadTrace,stop,streamError,showTrace,eventFailed,upload,pasteImage,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
  const context={exports:{},URL,sessionStorage,AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:timer,clearTimeout:()=>{},require:(name)=>{
   if(name==='vue') return {...vue,onMounted:()=>{},onBeforeUnmount:(fn)=>unmount.push(fn)}
@@ -542,4 +542,25 @@ test('截图粘贴保留普通文本输入行为，屏蔽无权限上传', async
   assert.match(url, /^blob:/)
   unmount()
   assert.equal(require('node:buffer').resolveObjectURL(url), undefined)
+})
+
+test('技能只用于当前提交，切换会话清空尚未发送的选择', async () => {
+  const options = []
+  const { s } = page({
+    messages: async () => [],
+    invokeStream: async (...args) => {
+      options.push([...args[9]])
+      args[6]('r-1')
+      args[3]({ type: 'RUN_FINISHED', sequence: 1, rootRunId: 'r-1', runId: 'r-1', text: '完成' })
+    },
+  })
+  await s.select(session('s1'))
+  s.chosenSkills.value = ['brief']
+  s.input.value = '请做简报'
+  await s.send()
+  assert.deepEqual(options, [['brief']])
+  assert.equal(s.chosenSkills.value.length, 0)
+  s.chosenSkills.value = ['other']
+  await s.select(session('s2'))
+  assert.equal(s.chosenSkills.value.length, 0)
 })

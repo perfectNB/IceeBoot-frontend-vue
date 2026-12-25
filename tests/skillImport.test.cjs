@@ -111,3 +111,24 @@ test('multi-file GitHub skills preserve every resource from preview through conf
  assert.equal(Object.keys(saved[0].resources).length,131)
  assert.equal(saved[0].resources['tests/case-130.md'],'案例 130')
 })
+
+// 预览后修改本地编码，仍以原目录定位仓库更新。
+test('GitHub import keeps source path after a local rename', async () => {
+  let source
+  const { s } = page({
+    previewGithubSkills: async () => ({ skills: [draft('original')], warnings: [] }),
+    importSkills: async (_, info) => { source = info; return [{ id: 1 }] },
+  })
+  s.mode.value = 'github'
+  s.url.value = 'https://github.com/owner/repo'
+  s.branch.value = 'main'
+  s.directory.value = 'skills'
+  await vue.nextTick()
+  await s.preview()
+  s.drafts.value[0].code = 'local_name'
+  await s.commit()
+  assert.deepEqual(JSON.parse(JSON.stringify(source)), {
+    github: { url: 'https://github.com/owner/repo', ref: 'main', path: 'skills' },
+    sourcePaths: { local_name: 'original' },
+  })
+})

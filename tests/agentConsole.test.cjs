@@ -687,3 +687,123 @@ test('模型和智能体配置分别传递图片开关和预算参数', async ()
   await api.saveAgent({ id: 7, code: 'old' })
   assert.equal('runLimits' in calls[2].body, false)
 })
+
+// @author CodeIcee
+// 文件传输沿用统一请求层，保存草稿完整保留授权范围。
+test('knowledge multipart import and scoped search keep their contracts', async () => {
+  let form
+  const { api, calls } = apiWithMock((_method, url, body) => {
+    if (url.endsWith('/import')) form = body
+    return {}
+  })
+  const file = new File(['txt'], 'guide.csv')
+  await api.importKnowledge(12, file)
+  assert.equal(calls[0].url, '/api/v1/agent-console/knowledge/12/import')
+  assert.equal(calls[0].method, 'post')
+  assert.equal(form.get('file').name, file.name)
+  const knowledgeSearch = { topK: 4, minScore: 3, documentIds: { 12: [34] } }
+  await api.saveAgent({ id: 2, knowledgeIds: [12], knowledgeSearch })
+  assert.deepEqual(calls[1].body.knowledgeSearch, knowledgeSearch)
+  await api.downloadKnowledge(12, 34)
+  assert.equal(calls[2].method, 'download')
+  assert.equal(calls[2].url, '/api/v1/agent-console/knowledge/12/documents/34/source')
+})
+
+// 选中的资料有失败时只重新提交失败文件。
+test('knowledge batch skips duplicates and retries failures only', async () => {
+  const names = []
+  let reject = true
+  const panel = workbenchPanel('KnowledgeBatchImport', 'select,run,rows,failures,busy',
+    { libraryId: 12, disabled: false }, { importKnowledge: async (id, file) => {
+      assert.equal(id, 12)
+      names.push(file.name)
+      if (file.name === 'plan.docx' && reject) throw Error('failed')
+      return { duplicate: file.name === 'copy.txt', name: file.name }
+    } })
+  const s = panel.state
+  const files = ['price.xlsx', 'plan.docx', 'copy.txt'].map(name => new File(['file'], name))
+  await s.select({ target: { files } })
+  assert.deepEqual(clean(s.rows.value.map(row => row.status)), ['已导入', '失败', '已跳过'])
+  assert.equal(s.failures.value.length, 1)
+  reject = false
+  await s.run(s.failures.value)
+  assert.deepEqual(names, ['price.xlsx', 'plan.docx', 'copy.txt', 'plan.docx'])
+  assert.equal(s.failures.value.length, 0)
+  panel.stop()
+})
+
+// 仅在工具调用成功且有文档权限时允许点击查看原文。
+test('knowledge source links use verified evidence even when the tool summary is truncated', async () => {
+  const calls = []
+  const events = [{
+    type: 'TOOL_FINISHED', toolName: 'search_knowledge', status: 'SUCCESS',
+    text: '{"sources":["【K4-D2-C2】"],"matches":[{"excerpt":"…',
+  }]
+  const props = { answer: '【K4-D3-C1】', events }
+  const api = { document: async (library, id) => {
+    calls.push([library, id])
+    return { content: '😄'.repeat(620) + '第二段', name: '手册' }
+  } }
+  const panel = workbenchPanel('KnowledgeSources', 'sources,show,title,text', props, api)
+  assert.deepEqual(clean(panel.state.sources.value), ['【K4-D2-C2】'])
+  await panel.state.show('【K4-D3-C1】')
+  await panel.state.show('【K4-D2-C2】')
+  assert.equal(panel.state.text.value, '第二段')
+  const denied = workbenchPanel('KnowledgeSources', 'show', props, api, () => false)
+  await denied.state.show('【K4-D2-C2】')
+  assert.deepEqual(calls, [[4, 2]])
+})
+
+// 版本差异和单项发布使用独立路由，禁止意外传入整个智能体草稿。
+test('skill and model patch requests carry only selected change and active release id', async () => {
+  const { api, calls } = apiWithMock(() => ({}))
+  await api.skillHistory(20)
+  await api.skillDiff(20, 2, 4)
+  await api.restoreSkill(20, 2, 4)
+  await api.checkSkillGithub(20)
+  await api.publishAgentSkill(12, { expectedReleaseId: 'online', skillId: 20, version: 2 })
+  await api.switchAgentModel(12, { expectedReleaseId: 'patched', modelId: 8 })
+  const root = '/api/v1/agent-console'
+  assert.deepEqual(calls, [
+    { method: 'get', url: root + '/skills/20/versions', body: undefined },
+    { method: 'get', url: root + '/skills/20/versions/diff', body: { from: 2, to: 4 } },
+    { method: 'post', url: root + '/skills/20/versions/2/rollback?expectedVersion=4', body: undefined },
+    { method: 'post', url: root + '/skills/20/github/check', body: undefined },
+    { method: 'post', url: root + '/agents/12/releases/skill', body: { expectedReleaseId: 'online', skillId: 20, version: 2 } },
+    { method: 'post', url: root + '/agents/12/releases/model', body: { expectedReleaseId: 'patched', modelId: 8 } },
+  ])
+})
+
+test('指定技能目录和续接只使用会话与发布版本，普通调用省略可选项', async () => {
+  const { api, calls } = apiWithMock((method, url, data) => {
+    if (method === 'get') return [{ code: 'brief', name: '简报' }]
+    if (method === 'post') return { runId: 'r-6' }
+    data({ type: 'PLAN', sequence: 1 })
+    data({ type: 'RUN_FINISHED', sequence: 2 })
+  })
+  await api.availableSkills(6, 's-1')
+  assert.deepEqual(calls[0], { method: 'get', url: '/api/v1/agent-console/agents/6/available-skills', body: { sessionId: 's-1' } })
+  const types = []
+  await api.invokeStream('helper', '继续', 's-1', row => types.push(row.type), undefined, [], undefined,
+    undefined, undefined, ['brief'], 'prior-run')
+  assert.deepEqual(calls[1].body.skillCodes, ['brief'])
+  assert.equal(calls[1].body.continuePlanRunId, 'prior-run')
+  assert.deepEqual(types, ['PLAN', 'RUN_FINISHED'])
+  await api.invokeStream('helper', '新问题', 's-1', () => {})
+  assert.equal('skillCodes' in calls[3].body, false)
+  assert.equal('continuePlanRunId' in calls[3].body, false)
+})
+
+// 未获原件下载权限和已手改的知识文档均不得向后台请求原件。
+test('knowledge source download requires both source availability and separate permission', async () => {
+  const calls = []
+  const api = { downloadKnowledge: async (...ids) => { calls.push(ids); throw Error('removed') } }
+  const denied = workbenchPanel('KnowledgeDocuments', 'downloadSource', { libraryId: 3 }, api,
+    code => code !== 'ai:knowledge:source:api')
+  await denied.state.downloadSource({ id: 6, hasSource: true })
+  const allowed = workbenchPanel('KnowledgeDocuments', 'downloadSource,downloading', { libraryId: 3 }, api)
+  await allowed.state.downloadSource({ id: 6, hasSource: false })
+  await allowed.state.downloadSource({ id: 8, hasSource: true })
+  assert.equal(allowed.state.downloading.value, undefined)
+  assert.deepEqual(calls, [[3, 8]])
+})

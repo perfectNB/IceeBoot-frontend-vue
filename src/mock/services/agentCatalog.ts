@@ -47,7 +47,7 @@ const draft: AgentSpec = {
   generation: {}, skillIds: [1], toolIds: [], mcpIds: [], knowledgeIds: [], childAgentIds: [], environment: {},
 }
 export const agents: AgentView[] = [{ draft, activeReleaseId: '', activeVersion: 0, callCount: 0, totalInputTokens: 0, totalOutputTokens: 0, totalCachedTokens: null }]
-interface Snapshot extends ReleaseView { spec: AgentSpec }
+interface Snapshot extends ReleaseView { spec: AgentSpec; skills: Capability[] }
 const history = new Map<number, Snapshot[]>()
 
 export function agentById(id: number) {
@@ -70,10 +70,11 @@ export function validateFallback(draft: AgentSpec) {
   }
 }
 
-export function publish(id: number, spec = agentById(id).draft): ReleaseView {
+// 单项发布从演示正式版继承其他技能，整版发布才读取当前技能库。
+export function publish(id: number, spec = agentById(id).draft, skills = capabilities.filter(item => item.kind === 'SKILL' && spec.skillIds.includes(item.id!))): ReleaseView {
   const agent = agentById(id)
   validateFallback(spec)
-  const row = { id: String(nextId()), version: agent.activeVersion + 1, createdAt: new Date().toISOString(), createdBy: 'Demo', spec: copy(spec) }
+  const row = { id: String(nextId()), version: agent.activeVersion + 1, createdAt: new Date().toISOString(), createdBy: 'Demo', spec: copy(spec), skills: copy(skills) }
   history.set(id, [row, ...releases(id)])
   agent.activeReleaseId = row.id
   agent.activeVersion = row.version

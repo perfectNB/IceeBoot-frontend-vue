@@ -55,9 +55,33 @@ function precision(key: keyof AgentRunLimits) {
     <p v-if="group.fields[0].key === 'repeatWarn' && limits.repeatWarn && limits.repeatStop && limits.repeatWarn >= limits.repeatStop"
       role="alert" class="invalid">提醒次数应小于停止次数。只需自动停止时，可将提醒次数设为 0。</p>
   </div>
+  <div class="limit-group">
+    <h4>交付验收</h4>
+    <p>只开启需要的条件。未满足时本轮会标明失败原因，不会自动重做业务操作。</p>
+    <div class="checks">
+      <el-checkbox v-model="limits.requirePlan">完成全部计划步骤（需开启计划模式）</el-checkbox>
+      <el-checkbox v-model="limits.requireCitation">包含可核实的引用（需开启多库检索）</el-checkbox>
+    </div>
+    <div class="limit-grid">
+      <el-form-item label="必须交付的文件类型（需开启沙箱）">
+        <el-select v-model="limits.requiredFiles" multiple filterable allow-create default-first-option clearable :multiple-limit="8"
+          placeholder="选填，输入扩展名后回车">
+          <el-option v-for="ext in ['pdf', 'xlsx', 'docx', 'csv', 'png', 'jpg', 'md', 'txt']" :key="ext" :label="ext" :value="ext" />
+        </el-select>
+      </el-form-item>
+    </div>
+    <div class="limit-grid">
+      <el-form-item label="文本自检要求">
+        <el-input v-model="limits.reviewCriteria" type="textarea" :rows="3" maxlength="500" show-word-limit
+          placeholder="例如：先列出结论，再分点说明依据。留空不调用复核模型。" />
+      </el-form-item>
+    </div>
+    <p>仅限文本输出。启用后先复核再显示回复，额外调用一次模型并计入预算。复核可修正正文，不能调用工具。</p>
+  </div>
 </template>
 
 <style scoped>
+.checks { display: flex; flex-wrap: wrap; gap: 0 12px; margin-top: 8px; }
 .limit-group + .limit-group { border-top: 1px solid var(--el-border-color-lighter); margin-top: 20px; padding-top: 20px; }
 h4 { margin: 0 0 6px; font-size: 14px; }
 p { margin: 0; font-size: 12px; color: var(--el-text-color-regular); line-height: 1.7; }

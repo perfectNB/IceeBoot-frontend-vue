@@ -65,7 +65,7 @@ function subscribe(entry: DemoRun, emit: (event: AgentProgress) => void, signal?
 }
 
 // 演示任务独立于页面运行，挂起后只等人工答复或显式停止。
-async function execute(code: string, input: string, sessionId?: string, emit?: (event: AgentProgress) => void, signal?: AbortSignal, attachments: string[] = []) {
+async function execute(code: string, input: string, sessionId?: string, emit?: (event: AgentProgress) => void, signal?: AbortSignal, attachments: string[] = [], skills: string[] = []) {
   const agent = agents.find(row => row.draft.code === code)
   if (!agent?.draft.id || !agent.activeVersion) throw new Error('请先发布智能体')
   const id = agent.draft.id
@@ -101,6 +101,7 @@ async function execute(code: string, input: string, sessionId?: string, emit?: (
   chat.messages.push(response)
   agent.callCount++
   event('RUN_STARTED', '开始演示')
+  if (skills.length) event('SKILLS', '本轮指定技能', JSON.stringify(skills))
   if (emit) {
     const spec = release(id, chat.session.releaseId).spec
     const base = { runId, agentCode: code, expiresAt: Date.now() + 24 * 60 * 60 * 1000, status: 'PENDING' as const }
@@ -153,8 +154,15 @@ async function execute(code: string, input: string, sessionId?: string, emit?: (
   return { sessionId: chat.session.sessionId, runId, output: run.output, inputTokens: 0, outputTokens: 0, usageKnown: false }
 }
 
-type ChatMethods = 'interactions' | 'reply' | 'recall' | 'sessions' | 'createSession' | 'messages' | 'invoke' | 'jobStatus' | 'resumeRun' | 'stopJob' | 'invokeStream' | 'progress' | 'runs' | 'run' | 'cancelRun' | 'uploadFile' | 'downloadFile' | 'deleteFile' | 'files' | 'recover' | 'quota'
+type ChatMethods = 'availableSkills' | 'interactions' | 'reply' | 'recall' | 'sessions' | 'createSession' | 'messages' | 'invoke' | 'jobStatus' | 'resumeRun' | 'stopJob' | 'invokeStream' | 'progress' | 'runs' | 'run' | 'cancelRun' | 'uploadFile' | 'downloadFile' | 'deleteFile' | 'files' | 'recover' | 'quota'
 export const chat: Pick<AgentConsoleApi, ChatMethods> = {
+  // 演示模式也固定到对应会话的发布快照。
+  availableSkills: async (id, session) => {
+    let key = agentById(id).activeReleaseId
+    if (session) key = conversation(id, session).session.releaseId
+    if (!key) return []
+    return release(id, key).skills.filter(row => row.enabled).map(({ code, name }) => ({ code, name }))
+  },
   // 待办只能返回到当前用户与智能体的执行。
   interactions: async (code, runId) => {
     const entry = locate(runId)
@@ -196,7 +204,13 @@ export const chat: Pick<AgentConsoleApi, ChatMethods> = {
   messages: async (id, session, before) => copy(conversation(id, session).messages.filter(row => before == null || row.id < before).slice(-100)),
   invoke: execute,
   // 模拟提交回执，在断线时立即释放页面等待，不取消任务。
-  invokeStream: async (code, input, session, onEvent, signal, attachments, accepted) => {
+  invokeStream: async (code, input, session, onEvent, signal, attachments, accepted, _reconnecting, _status, skills = []) => {
+    if (skills.length) {
+      const id = agents.find(row => row.draft.code === code)?.draft.id
+      if (!id) throw new Error('当前智能体不可用')
+      const available = await chat.availableSkills(id, session)
+      if (skills.some(name => !available.some(item => item.code === name))) throw new Error('所选技能未绑定当前会话')
+    }
     await new Promise<void>((resolve, reject) => {
       // 模拟事件到达前先交付原任务编号。
       const receive = (event: AgentProgress) => {
@@ -206,7 +220,7 @@ export const chat: Pick<AgentConsoleApi, ChatMethods> = {
       // 模拟卸载，只释放等待本次流的页面。
       const detach = () => resolve()
       signal?.addEventListener('abort', detach, { once: true })
-      execute(code, input, session, receive, signal, attachments).then(detach, reject)
+      execute(code, input, session, receive, signal, attachments, skills).then(detach, reject)
         .finally(() => signal?.removeEventListener('abort', detach))
     })
   },

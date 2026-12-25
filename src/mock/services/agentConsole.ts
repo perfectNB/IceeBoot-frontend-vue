@@ -1,5 +1,6 @@
+import { mockSkillVersions, saveMockSkill } from './agentSkillVersions'
 import { mockUsageOverview } from './agentUsage'
-import type { AgentConsoleApi, AgentSchedule, AgentScheduleRequest, AgentSpec, SandboxInstance, SkillImportDraft } from '@/api/agentConsole'
+import type { AgentConsoleApi, AgentEventSettings, AgentSchedule, AgentScheduleRequest, AgentSpec, SandboxInstance, SkillImportDraft } from '@/api/agentConsole'
 import { agents, validateFallback, agentById, capabilities, copy, models, nextId, publish, release, releases, removeRow, saveRow } from './agentCatalog'
 import { mockKnowledge } from './agentKnowledge'
 import { chat } from './agentConversation'
@@ -20,8 +21,9 @@ function preview(source: string) {
     content: '# 示例技能\n汇总输入内容。', resources: {}, toolIds: [] }
   return { skills: [skill], warnings: ['此预览使用本地演示文件。'] }
 }
-function importSkill(skill: SkillImportDraft) {
-  const saved = saveRow(capabilities, { ...skill, kind: 'SKILL', skill: { content: skill.content, resources: skill.resources, toolIds: skill.toolIds } })
+// 首次导入同步生成技能历史。
+function importSkill(skill: SkillImportDraft, source?: import('@/api/agentConsole').SkillImportSource) {
+  const saved = saveMockSkill({ ...skill, kind: 'SKILL', skill: { content: skill.content, resources: skill.resources, toolIds: skill.toolIds } }, source)
   return { id: saved.id!, code: saved.code, name: saved.name }
 }
 
@@ -45,7 +47,25 @@ function currentSandboxes() {
   return rows
 }
 
+// 演示配置只保存掩码，不访问真实回调地址。
+const eventSettings = new Map<string, AgentEventSettings>()
 export const mockAgentConsole: AgentConsoleApi = {
+  // 按账号与智能体隔离事件配置。
+  eventSettings: async id => copy(eventSettings.get(demoUserId() + '/' + id) ||
+    { eventName: '', enabled: false, webhookUrl: '', secret: '', revision: '', noticeTypes: ['WAITING_HUMAN', 'ARTIFACT', 'FINISHED'] }),
+  // 演示模式同样检查并发版本。
+  saveEventSettings: async (id, body) => {
+    const key = demoUserId() + '/' + id
+    if ((eventSettings.get(key)?.revision || '') !== body.revision) throw new Error('请刷新配置')
+    const next = { ...body, secret: '', revision: String(nextId()) }
+    if (body.webhookUrl) next.secret = '********'
+    eventSettings.set(key, next)
+    return copy(next)
+  },
+  // 演示环境不生成真实通知。
+  deliveries: async () => [],
+  // 没有真实失败通知时不可重投。
+  retryDelivery: async () => { throw new Error('暂无可重投通知') },
   // 模拟实例列表和运行状态校验。
   sandboxInstances: async () => copy(currentSandboxes().filter(row => row.expiresAt > Date.now()
     && (row.status === 'ACTIVE' || row.idleUntil > Date.now()))),
@@ -79,6 +99,7 @@ export const mockAgentConsole: AgentConsoleApi = {
   ],
   // 演示模式同样不回显或保存 MCP 明文凭据。
   saveCapability: async body => {
+    if (body.kind === 'SKILL') return saveMockSkill(body)
     if (body.kind !== 'MCP' || !body.mcp) return saveRow(capabilities, body)
     const headers = Object.fromEntries(Object.keys(body.mcp.headers).map(name => [name, '********']))
     return saveRow(capabilities, { ...body, mcp: { ...body.mcp, headers } })
@@ -86,13 +107,15 @@ export const mockAgentConsole: AgentConsoleApi = {
   deleteCapability: async (id, kind) => removeRow(capabilities, row => row.id === id && row.kind === kind),
   previewSkillArchive: async file => preview(file.name),
   previewGithubSkills: async body => preview(body.url),
-  importSkills: async skills => {
+  ...mockSkillVersions,
+  // 模拟保存首次导入来源。
+  importSkills: async (skills, source) => {
     const codes = new Set(capabilities.filter(row => row.kind === 'SKILL').map(row => row.code))
     for (const row of skills) {
       if (codes.has(row.code)) throw new Error('技能编码重复')
       codes.add(row.code)
     }
-    return skills.map(importSkill)
+    return skills.map(skill => importSkill(skill, source))
   },
   agents: async () => copy(agents),
   saveAgent: async body => {
@@ -120,7 +143,8 @@ export const mockAgentConsole: AgentConsoleApi = {
       .map(path => ({ path, sensitive: path === 'environment', before: path === 'environment' ? '********' : JSON.stringify(a.spec[path]), after: path === 'environment' ? '********' : JSON.stringify(b.spec[path]) }))
     return { fromVersion: a.version, toVersion: b.version, changes }
   },
-  rollback: async (id, target) => publish(id, release(id, target).spec),
+  // 回滚必须恢复原技能内容，不带入最新编辑。
+  rollback: async (id, target) => publish(id, release(id, target).spec, release(id, target).skills),
   schedules: async () => copy(tasks()),
   createSchedule: async body => {
     const row = { ...body, id: nextId(), running: false, nextFireAt: body.enabled ? body.executeAt ?? null : null }

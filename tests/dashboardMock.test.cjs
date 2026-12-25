@@ -630,3 +630,61 @@ test('演示沙箱拒绝释放使用中实例，空闲实例释放后不再显�
   assert.equal(await api.releaseSandbox(idle.id), true)
   assert.deepEqual(Array.from(await api.sandboxInstances(), item => item.id), [active.id])
 })
+
+// 在演示服务层串联知识库文档维护、检索及用户隔离。
+test('local demo documents are searchable, replaceable and isolated', async () => {
+  const { load, login } = demo()
+  const { agentConsole: api } = load('@/api/agentConsole')
+  await login('admin')
+  const library = await api.saveCapability({ kind: 'KNOWLEDGE', code: 'kb', name: '知识', enabled: true, tool: { kind: 'LOCAL' } })
+  const row = await api.addDocument(library.id, { name: '说明.md', content: '常见问题' })
+  assert.equal((await api.searchKnowledge(library.id, '问题'))[0].documentId, row.id)
+  await api.editDocument(library.id, row.id, { name: '说明.md', content: '常用功能' })
+  assert.equal((await api.searchKnowledge(library.id, '问题')).length, 0)
+  assert.equal((await api.documents(library.id))[0].content, undefined)
+  await login('user')
+  assert.equal((await api.documents(library.id)).length, 0)
+  await login('admin')
+  assert.equal((await api.document(library.id, row.id)).content, '常用功能')
+  await api.removeDocument(library.id, row.id)
+  assert.equal((await api.documents(library.id)).length, 0)
+})
+
+// 待办回复不中断原流，完成后可以检索本轮对话和已保存画像。
+test('published demo assistant resumes after a question and confirmation and exposes scoped recall', async () => {
+  const { load, login } = demo()
+  const { agentConsole: api } = load('@/api/agentConsole')
+  const { memoryApi } = load('@/api/agentMemory')
+  await login('admin')
+  const [agent] = await api.agents()
+  const spec = agent.draft
+  await api.saveAgent({ ...spec, askHumanEnabled: true, confirmTools: ['metrics'], toolIds: [2] })
+  await api.publish(spec.id)
+  const session = await api.createSession(spec.id)
+  const events = []
+  const controller = new AbortController()
+  const run = api.invokeStream(spec.code, '今日统计', session.sessionId, event => events.push(event), controller.signal)
+  try {
+    const id = events[0].runId
+    const [question, check] = await api.interactions(spec.code, id)
+    assert.equal(question.kind, 'QUESTION')
+    assert.equal(check.kind, 'CONFIRM')
+    assert.equal(await api.reply(spec.code, id, question.id, { approved: true }), false)
+    assert.equal(await api.reply(spec.code, id, question.id, { answer: '简洁' }), true)
+    assert.equal(await api.reply(spec.code, id, check.id, { approved: true }), true)
+    assert.equal(await api.reply(spec.code, id, check.id, { approved: true }), false)
+    await run
+    assert.equal(events.at(-1).type, 'RUN_FINISHED')
+    const hits = await api.recall(spec.id, session.sessionId, { scope: 'HISTORY', query: '今日' })
+    assert.equal(hits.items[0].text, '今日统计')
+    await memoryApi.edit('AGENT_USER', spec.id, 'reply_style', '简洁', 0)
+    const result = await api.recall(spec.id, session.sessionId, { scope: 'MEMORY', query: '简洁' })
+    assert.equal(result.items[0].source, '专属画像')
+    await login('user')
+    await assert.rejects(api.interactions(spec.code, id))
+    await assert.rejects(api.recall(spec.id, session.sessionId, { scope: 'MEMORY', query: '简洁' }))
+  } finally {
+    controller.abort()
+    await run
+  }
+})

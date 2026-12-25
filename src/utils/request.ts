@@ -180,8 +180,9 @@ service.interceptors.request.use(
 
     return requestConfig
   },
+  // Axios 异常对象可能包含认证头和文档正文，日志只保留错误分类。
   (error) => {
-    console.error('请求错误:', error)
+    console.error('请求错误', error?.code)
     return Promise.reject(error)
   }
 )
@@ -238,8 +239,9 @@ service.interceptors.response.use(
     // 保留业务错误码，调用方可区分资源过期与临时网络错误。
     return Promise.reject(Object.assign(new Error(normalizedMessage), { status: code }))
   },
+  // 人工答复和记忆查询失败时也不能记录原始请求或响应。
   (error) => {
-    console.error('响应错误:', error)
+    console.error('响应错误', error?.code, error?.response?.status)
 
     let message = t('request.networkError')
 

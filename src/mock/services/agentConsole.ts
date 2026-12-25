@@ -1,6 +1,7 @@
 import { mockUsageOverview } from './agentUsage'
 import type { AgentConsoleApi, AgentSchedule, AgentScheduleRequest, AgentSpec, SandboxInstance, SkillImportDraft } from '@/api/agentConsole'
 import { agents, validateFallback, agentById, capabilities, copy, models, nextId, publish, release, releases, removeRow, saveRow } from './agentCatalog'
+import { mockKnowledge } from './agentKnowledge'
 import { chat } from './agentConversation'
 import { demoUserId } from './auth'
 
@@ -58,6 +59,7 @@ export const mockAgentConsole: AgentConsoleApi = {
   },
   usageOverview: mockUsageOverview,
   ...chat,
+  ...mockKnowledge,
   models: async () => copy(models),
   saveModel: async body => {
     if ((body.inputPricePerMillion == null) !== (body.outputPricePerMillion == null) ||

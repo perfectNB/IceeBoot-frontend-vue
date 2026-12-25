@@ -56,6 +56,7 @@ const sections = computed(() => [
   ['mcp', 'MCP'],
   ['knowledge', '知识库'],
   ['children', '子智能体'],
+  ['interaction', '人工协作'],
   ['env', '环境变量'],
   ...(canReadMemory.value ? [['memory', '长期记忆']] : []),
   ['versions', '版本'],
@@ -78,7 +79,8 @@ const sectionDescription: Record<string, string> = {
   skills: '挂载可复用的任务说明、脚本资源和关联工具。',
   tools: '只开放完成任务所需的接口或脚本工具。',
   mcp: '连接外部 MCP 服务，并使用服务中已配置的工具白名单。',
-  knowledge: '通过已有检索接口，为回答提供资料和来源。',
+  knowledge: '挂载本地文档或外部检索接口，为回答提供资料和来源。',
+  interaction: '需要补充信息或执行重要操作时，让智能体等待你的回复。',
   children: '将专门的任务交给其他已发布的智能体。',
   env: '为当前智能体的沙箱提供运行时变量与凭据。',
   memory: '配置当前智能体的专属记忆与公共经验；通用画像在独立菜单中统一管理。',
@@ -101,6 +103,7 @@ function moveSection(event: KeyboardEvent, index: number) {
   const button = event.currentTarget as HTMLButtonElement
   button.parentElement?.querySelectorAll<HTMLButtonElement>('button')[next]?.focus()
 }
+// 新智能体需显式启用人工协作，旧版行为保持不变。
 function empty(): AgentSpec {
   return {
     code: '',
@@ -114,6 +117,8 @@ function empty(): AgentSpec {
     sandboxEnabled: false,
     sandboxTemplateId: undefined,
     planMode: false,
+    askHumanEnabled: false,
+    confirmTools: [],
     outputFormat: 'TEXT',
     outputSchema: { type: 'object', properties: {}, required: [] },
     generation: { extra: {} },
@@ -152,6 +157,67 @@ async function loadOptions(kind: CapabilityKind) {
 }
 watch(activeKind, kind => { if (kind) void loadOptions(kind) })
 
+// 进入协作配置时才查询工具，保持智能体目录的按需加载。
+function loadConfirmationTools() {
+  void loadOptions('TOOL')
+  if (form.value.skillIds.length) void loadOptions('SKILL')
+  if (form.value.mcpIds.length) void loadOptions('MCP')
+  if (form.value.knowledgeIds.length) void loadOptions('KNOWLEDGE')
+}
+watch(section, value => {
+  if (value === 'interaction') loadConfirmationTools()
+})
+
+// 仅推荐已挂载的能力，Skill 关联工具也需使用其实际编码。
+const confirmationTools = computed(() => {
+  const tools = new Map<string, string>()
+  const toolIds = new Set(form.value.toolIds)
+  for (const skill of options('SKILL')) {
+    if (skill.id && form.value.skillIds.includes(skill.id)) {
+      for (const id of skill.skill?.toolIds || []) toolIds.add(id)
+    }
+  }
+  for (const tool of options('TOOL')) {
+    if (tool.id && toolIds.has(tool.id)) tools.set(tool.code, tool.name + ' · ' + tool.code)
+  }
+  for (const server of options('MCP')) {
+    if (!server.id || !form.value.mcpIds.includes(server.id)) continue
+    for (const name of server.mcp?.allowedTools || []) {
+      const key = server.code + '__' + name
+      tools.set(key, server.name + ' · ' + name)
+    }
+  }
+  for (const library of options('KNOWLEDGE')) {
+    if (library.id && form.value.knowledgeIds.includes(library.id)) tools.set(library.code, library.name + ' · ' + library.code)
+  }
+  for (const child of selectedChildren.value) {
+    const code = 'agent_' + child.draft.code
+    tools.set(code, child.draft.name + ' · ' + code)
+  }
+  if (form.value.sandboxEnabled) {
+    tools.set('execute', '沙箱命令与脚本 · execute')
+    tools.set('read_file', '沙箱读文件 · read_file')
+    tools.set('list_files', '沙箱列出文件 · list_files')
+    tools.set('glob_files', '沙箱匹配文件 · glob_files')
+    tools.set('grep_files', '沙箱搜索内容 · grep_files')
+    tools.set('deliver_artifact', '交付文件 · deliver_artifact')
+    tools.set('write_file', '沙箱写文件 · write_file')
+    tools.set('edit_file', '沙箱编辑文件 · edit_file')
+  }
+  return Array.from(tools, ([code, label]) => ({ code, label }))
+})
+
+// 通配符与单项互斥，最后选择的规则优先。
+function changeConfirmTools(values: string[]) {
+  const cleaned = [...new Set(values.map(name => name.trim()).filter(Boolean))]
+  if (cleaned.length > 256 || cleaned.some(name => name.length > 256)) {
+    ElMessage.warning('最多选择 256 项，每个工具名不超过 256 个字符')
+    return
+  }
+  if (cleaned[cleaned.length - 1] === '*') form.value.confirmTools = ['*']
+  else form.value.confirmTools = cleaned.filter(name => name !== '*')
+}
+
 let listRequest = 0
 async function load() {
   const request = ++listRequest
@@ -184,10 +250,13 @@ function refreshDirectory() {
   void load()
   void loadModels()
 }
+// 编辑旧版草稿时补齐缺省的人工协作配置。
 async function edit(value?: AgentView) {
   catalogs.value = {}
   current.value = value
   form.value = value ? JSON.parse(JSON.stringify(value.draft)) : empty()
+  form.value.askHumanEnabled ??= false
+  form.value.confirmTools ||= []
   form.value.generation ||= { extra: {} }
   form.value.outputSchema ||= { type: 'object', properties: {} }
   memoryMounted.value = false
@@ -494,7 +563,26 @@ onMounted(refreshDirectory)
             <BoundCapabilityPicker v-if="catalogs.MCP?.state === 'ready'" v-model="form.mcpIds" :options="options('MCP')" title="MCP 服务" hint="只开放每个服务配置中明确允许的远端工具。" empty-text="请先在「MCP 服务」配置连接地址与工具白名单。" />
           </section>
           <section v-show="section === 'knowledge'">
-            <BoundCapabilityPicker v-if="catalogs.KNOWLEDGE?.state === 'ready'" v-model="form.knowledgeIds" :options="options('KNOWLEDGE')" title="知识库连接" hint="智能体按需调用已有知识库的 HTTP 检索接口。" empty-text="请先在「知识库连接」配置检索接口，再回到此处挂载。" />
+            <BoundCapabilityPicker v-if="catalogs.KNOWLEDGE?.state === 'ready'" v-model="form.knowledgeIds" :options="options('KNOWLEDGE')" title="知识库" hint="智能体可按需检索本地文档或调用外部检索服务。" empty-text="请先在「知识库」添加文档库或 HTTP 接口，再回到此处挂载。" />
+          </section>
+          <section v-show="section === 'interaction'">
+            <el-form-item label="允许主动提问">
+              <el-switch v-model="form.askHumanEnabled" aria-label="允许主动提问" />
+              <p class="field-help">启用后，智能体可调用 ask_human 在对话中提问。你可以点选选项，或填写自己的回答。</p>
+            </el-form-item>
+            <el-form-item label="执行前需确认的工具">
+              <el-select :model-value="form.confirmTools" multiple filterable allow-create default-first-option :multiple-limit="256"
+                :reserve-keyword="false" placeholder="选择工具或输入完整工具名，留空则不要求确认" @update:model-value="changeConfirmTools">
+                <el-option value="*" label="全部受控工具（*）" />
+                <el-option v-for="item in confirmationTools" :key="item.code" :value="item.code" :label="item.label" />
+              </el-select>
+              <p class="field-help">可填工具编码、服务编码__远端工具名、agent_子智能体编码或沙箱操作名，最多 256 项。execute 同时覆盖关联脚本。</p>
+              <p v-if="Object.values(catalogs).some(item => item?.state === 'error')" class="catalog-feedback">
+                部分工具加载失败。<el-button link type="primary" @click="loadConfirmationTools">重试</el-button>
+              </p>
+            </el-form-item>
+            <p class="field-help">* 包括挂载工具、知识库、MCP、子智能体委派及沙箱操作，不包含内置记忆、历史检索和提问。确认只约束执行，不改变原有权限。</p>
+            <el-alert title="等待答复会计入本轮超时，拒绝或超时会停止本轮整批调用。不支持交互的执行方式无法放行需确认的操作。" type="info" :closable="false" show-icon />
           </section>
           <section v-show="section === 'children'">
             <el-form-item label="允许调用的子智能体">

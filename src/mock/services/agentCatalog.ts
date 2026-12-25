@@ -35,7 +35,7 @@ export const capabilities: Capability[] = [{
   id: 3, kind: 'MCP', code: 'ops-mcp', name: '运维服务', description: '演示 MCP 连接', enabled: true,
   mcp: { url: 'https://example.invalid/mcp', headers: {}, allowedTools: [] },
 }, {
-  id: 4, kind: 'KNOWLEDGE', code: 'handbook', name: '操作手册', description: '演示知识库连接', enabled: true,
+  id: 4, kind: 'KNOWLEDGE', code: 'handbook', name: '操作手册', description: '演示外部 HTTP 知识检索服务', enabled: true,
   tool: { kind: 'HTTP', url: 'https://example.invalid/search', method: 'POST', headers: {}, inputSchema: {}, script: '', projectApi: false, permissionCode: '' },
 }, {
   id: 5, kind: 'SANDBOX', code: 'demo-workspace', name: '演示工作区', description: '本地预览模板', enabled: true,

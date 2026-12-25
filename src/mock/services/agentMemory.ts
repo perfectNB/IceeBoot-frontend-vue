@@ -120,3 +120,20 @@ export const mockMemoryApi: MemoryApi = {
   pending: async (scope, agent) => copy(pending(scope, agent)),
   review: async (scope, agent, id, approve) => reviewProfile(scope, agent, id, approve),
 }
+
+// 会话检索复用演示画像的字段授权、启用状态和遗忘标记。
+export function searchDemoMemory(agent: number, words: string[]) {
+  const items = []
+  for (const scope of ['AGENT_USER', 'USER', 'AGENT'] as const) {
+    if (!policy(scope, agent).enabled) continue
+    const row = profile(scope, agent)
+    for (const [title, text] of Object.entries(row.values)) {
+      if (row.forgottenFields.includes(title) || !Object.prototype.hasOwnProperty.call(row.fields, title)) continue
+      if (scope === 'USER' && !grant(agent).readFields.includes(title)) continue
+      if (!words.some(word => (title + ' ' + text).toLowerCase().includes(word))) continue
+      const source = { AGENT_USER: '专属画像', USER: '通用画像', AGENT: '公共经验' }[scope]
+      items.push({ source, title, text: String(text) })
+    }
+  }
+  return items
+}

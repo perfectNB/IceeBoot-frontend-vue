@@ -191,7 +191,7 @@ export const mockMenus: MenuItem[] = [
         requiresAuth: true, permissions: ['ai:capability:read'],
       },
       {
-        id: 105, title: '知识库连接', name: 'AgentKnowledge', path: '/admin/agent-console/knowledge',
+        id: 105, title: '知识库', name: 'AgentKnowledge', path: '/admin/agent-console/knowledge',
         component: 'CapabilityManagement', icon: 'Cpu', parentId: 4, type: 'menu', sort: 6,
         requiresAuth: true, permissions: ['ai:capability:read'],
       },

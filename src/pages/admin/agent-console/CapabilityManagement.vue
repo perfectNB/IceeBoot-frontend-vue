@@ -6,6 +6,7 @@ import { ElMessage, ElMessageBox, type FormInstance, type FormItemRule, type For
 import { Collection, Connection, Document, Files, Plus, Refresh, Search, Tools } from '@element-plus/icons-vue'
 import { agentConsole, type Capability, type CapabilityKind } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
+import KnowledgeDocuments from './components/KnowledgeDocuments.vue'
 import SandboxInstances from './components/SandboxInstances.vue'
 import SkillImportDialog from './components/SkillImportDialog.vue'
 import JsonField from './components/JsonField.vue'
@@ -18,9 +19,12 @@ const catalog = {
   tools: { kind: 'TOOL', title: '工具', icon: Tools, example: 'search_orders', nameExample: '查询订单', description: '将 HTTP 接口或 E2B 执行命令开放为 Agent 可调用的工具。', hint: '工具的用途和参数越清楚，Agent 越容易正确调用。' },
   mcps: { kind: 'MCP', title: 'MCP 服务', icon: Connection, example: 'project_docs', nameExample: '项目文档服务', description: '接入远程 MCP 服务，按工具名称明确开放范围。', hint: '准备好服务地址，以及允许调用的远端工具名称。' },
   sandboxes: { kind: 'SANDBOX', title: '沙箱模板', icon: Files, example: 'python_workspace', nameExample: 'Python 数据分析环境', description: '登记阿里云 E2B 模板，为不同 Agent 选择合适的执行环境。', hint: '填写已有的 E2B 模板，不需要在这里填写平台密钥。' },
-  knowledge: { kind: 'KNOWLEDGE', title: '知识库连接', icon: Document, example: 'product_knowledge', nameExample: '产品文档检索', description: '把已有知识库的 HTTP 检索接口挂载给 Agent 使用。', hint: '这里连接检索服务；文档上传和索引由知识库服务管理。' },
+  knowledge: { kind: 'KNOWLEDGE', title: '知识库', icon: Document, example: 'product_knowledge', nameExample: '产品文档检索', description: '管理本地文档或连接外部 HTTP 检索服务，供已授权的智能体查询。', hint: '本地库可直接上传文档，已有服务可使用 HTTP 连接。创建后来源固定。' },
 } satisfies Record<string, { kind: CapabilityKind; title: string; icon: unknown; example: string; nameExample: string; description: string; hint: string }>
 const page = computed(() => catalog[route.path.split('/').pop() as keyof typeof catalog] || catalog.skills)
+const library = ref<Capability>()
+const canOpenLibrary = computed(() => ['ai:knowledge:documents:api', 'ai:knowledge:upload:api', 'ai:knowledge:search:api']
+  .some(code => hasPermission(code)))
 const all = ref<Capability[]>([])
 const loading = ref(false)
 const visible = ref(false)
@@ -31,6 +35,7 @@ const advanced = ref<string[]>([])
 const mcpNames = ref('')
 const validFields = reactive({ json: true, resources: true, headers: true })
 const validForm = computed(() => {
+  if (form.value.kind === 'KNOWLEDGE' && form.value.tool?.kind === 'LOCAL') return true
   if (form.value.kind === 'SKILL') return validFields.resources
   if (form.value.kind === 'MCP') return validFields.headers
   if (form.value.kind === 'TOOL' || form.value.kind === 'KNOWLEDGE')
@@ -138,8 +143,10 @@ async function load() {
     if (version === loadVersion) loading.value = false
   }
 }
+// 新建默认使用本地资料，编辑时保留既有来源。
 async function edit(capability?: Capability) {
   form.value = capability ? JSON.parse(JSON.stringify(capability)) : empty()
+  if (!capability && form.value.kind === 'KNOWLEDGE' && form.value.tool) form.value.tool.kind = 'LOCAL'
   Object.assign(validFields, { json: true, resources: true, headers: true })
   mcpNames.value = form.value.mcp?.allowedTools.join('\n') || ''
   advanced.value = []
@@ -157,18 +164,27 @@ function removeMcpName(name: string) {
   form.value.mcp.allowedTools = form.value.mcp.allowedTools.filter((value) => value !== name)
   mcpNames.value = form.value.mcp.allowedTools.join('\n')
 }
+// 创建本地库后直接进入文档管理，已有快照仍通过发布更新。
 async function save() {
   if (!validForm.value || !(await formRef.value?.validate().catch(() => false))) return
   saving.value = true
   try {
-    await agentConsole.saveCapability(form.value)
+    const creating = !form.value.id
+    const saved = await agentConsole.saveCapability(form.value)
+    if (saved.kind !== page.value.kind) return
+    if (creating && saved.kind === 'KNOWLEDGE' && saved.tool?.kind === 'LOCAL' && canOpenLibrary.value) library.value = saved
     visible.value = false
     ElMessage.success('能力配置已保存，重新发布挂载它的 Agent 后生效')
     await load()
   } finally { saving.value = false }
 }
+// 删除本地文档库会立即影响已发布智能体的后续检索。
 async function remove(capability: Capability) {
-  const confirmed = await ElMessageBox.confirm(`删除“${capability.name}”？已发布 Agent 的快照仍保留原配置。`, '删除能力', { type: 'warning' }).then(() => true).catch(() => false)
+  let message = `删除“${capability.name}”？已发布 Agent 的快照仍保留原配置。`
+  if (capability.kind === 'KNOWLEDGE' && capability.tool?.kind === 'LOCAL') {
+    message = '删除知识库“' + capability.name + '”及其全部文档？已发布的智能体也将无法检索这些资料。'
+  }
+  const confirmed = await ElMessageBox.confirm(message, '删除能力', { type: 'warning' }).then(() => true).catch(() => false)
   if (!confirmed) return
   await agentConsole.deleteCapability(capability.id!, capability.kind)
   await load()
@@ -176,6 +192,7 @@ async function remove(capability: Capability) {
 watch(() => page.value.kind, () => {
   visible.value = false
   importVisible.value = false
+  library.value = undefined
   keyword.value = ''
   return load()
 }, { immediate: true })
@@ -190,13 +207,27 @@ watch(() => page.value.kind, () => {
       <div class="list-toolbar"><span class="list-count">全部{{ page.title }} <strong>{{ rows.length }}</strong></span><el-input v-model="keyword" :prefix-icon="Search" placeholder="搜索名称、编码或说明" clearable aria-label="搜索能力配置" /></div>
       <el-table v-loading="loading" :data="filteredRows">
         <el-table-column label="名称" min-width="190"><template #default="{ row }"><div class="resource-name"><strong>{{ row.name }}</strong><span>{{ row.code }}</span></div></template></el-table-column>
+        <el-table-column v-if="page.kind === 'KNOWLEDGE'" label="资料来源" width="130">
+          <template #default="{ row }">
+            <el-tag v-if="row.tool?.kind === 'LOCAL'" effect="plain">本地文档</el-tag>
+            <el-tag v-else type="info" effect="plain">HTTP 服务</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column prop="description" label="说明" min-width="270" show-overflow-tooltip />
         <el-table-column label="状态" width="100"><template #default="{ row }"><el-tag :type="row.enabled ? 'success' : 'info'" effect="plain">{{ row.enabled ? '已启用' : '已停用' }}</el-tag></template></el-table-column>
+        <el-table-column v-if="page.kind === 'KNOWLEDGE' && canOpenLibrary" label="资料管理" width="130" fixed="right">
+          <template #default="{ row }">
+            <el-button v-if="row.tool?.kind === 'LOCAL'" link type="primary" :icon="Document" @click="library = row">文档与检索</el-button>
+            <span v-else>外部维护</span>
+          </template>
+        </el-table-column>
         <el-table-column v-if="hasPermission('ai:capability:write')" label="操作" width="136" fixed="right"><template #default="{ row }"><el-button link type="primary" @click="edit(row)">编辑</el-button><el-button link type="danger" @click="remove(row)">删除</el-button></template></el-table-column>
         <template #empty><div class="resource-empty"><el-icon aria-hidden="true"><component :is="page.icon" /></el-icon><strong>{{ keyword ? '没有找到匹配的配置' : `还没有${page.title}` }}</strong><p>{{ keyword ? '试试其他名称或编码。' : page.hint }}</p><el-button v-if="!keyword && hasPermission('ai:capability:write')" :icon="Plus" plain @click="edit()">新建{{ page.title }}</el-button></div></template>
       </el-table>
     </section>
 
+    <KnowledgeDocuments v-if="library?.id && canOpenLibrary" :key="library.id" :library-id="library.id"
+      :name="library.name" @close="library = undefined" />
     <SkillImportDialog v-if="page.kind === 'SKILL' && importVisible" :existing-codes="rows.map(row => row.code)"
       @close="importVisible = false" @imported="load" />
     <el-dialog v-model="visible" :title="`${form.id ? '编辑' : '新建'}${page.title}`" width="min(920px,94vw)" class="agent-settings capability-settings" :close-on-click-modal="false" destroy-on-close>
@@ -204,6 +235,13 @@ watch(() => page.value.kind, () => {
       <el-form ref="formRef" :model="form" :rules="rules" label-position="top" class="capability-form" :disabled="saving" @submit.prevent="save">
         <section class="form-section">
           <header class="section-title"><span>01</span><div><h3>基础信息</h3><p>为这项能力设置清楚的名称和用途。</p></div></header>
+          <el-form-item v-if="form.kind === 'KNOWLEDGE' && form.tool" label="资料来源">
+            <el-radio-group v-model="form.tool.kind" :disabled="!!form.id">
+              <el-radio-button value="LOCAL">本地文档</el-radio-button>
+              <el-radio-button value="HTTP">HTTP 服务</el-radio-button>
+            </el-radio-group>
+            <p v-if="form.tool.kind === 'LOCAL'" class="field-help">保存后可导入 TXT、Markdown 或粘贴正文，试检索通过后再挂载给智能体。</p>
+          </el-form-item>
           <div class="form-grid"><el-form-item label="名称" prop="name"><el-input v-model="form.name" maxlength="120" :placeholder="`例如：${page.nameExample}`" show-word-limit /></el-form-item><el-form-item label="唯一编码" prop="code"><el-input v-model="form.code" :disabled="!!form.id" :placeholder="`例如 ${page.example}`" spellcheck="false" /><p class="field-help">字母开头，创建后不可修改。</p></el-form-item></div>
           <el-form-item label="用途说明"><el-input v-model="form.description" type="textarea" :rows="2" maxlength="2000" show-word-limit :placeholder="form.kind === 'SANDBOX' ? '例如：预装 Python 和常用数据分析依赖，适合处理 CSV 报表。' : '描述适合解决什么问题、何时使用，以及需要注意的限制。'" /><p class="field-help">{{ form.kind === 'SANDBOX' ? '帮助你为智能体选择合适的运行环境。' : '这段说明帮助 Agent 判断何时调用这项能力。' }}</p></el-form-item>
           <div class="enable-row"><div><strong>启用{{ page.title }}</strong><p>新发布的 Agent 只能挂载已启用的能力。</p></div><el-switch v-model="form.enabled" :aria-label="`启用${page.title}`" /></div>
@@ -216,7 +254,7 @@ watch(() => page.value.kind, () => {
           </section>
         </template>
 
-        <template v-if="(form.kind === 'TOOL' || form.kind === 'KNOWLEDGE') && form.tool">
+        <template v-if="(form.kind === 'TOOL' || form.kind === 'KNOWLEDGE') && form.tool && form.tool.kind !== 'LOCAL'">
           <section class="form-section"><header class="section-title"><span>02</span><div><h3>{{ form.kind === 'KNOWLEDGE' ? '检索接口' : '执行配置' }}</h3><p>{{ form.kind === 'KNOWLEDGE' ? '接入已有服务，Agent 会在需要资料时发起检索。' : '选择调用 HTTP 接口，或在 Agent 的 E2B 沙箱中运行命令。' }}</p></div></header>
             <el-form-item v-if="form.kind === 'TOOL'" label="执行方式"><el-radio-group v-model="form.tool.kind" class="execution-kind"><el-radio-button value="HTTP">HTTP 接口</el-radio-button><el-radio-button value="SCRIPT">E2B 脚本</el-radio-button></el-radio-group></el-form-item>
             <template v-if="form.tool.kind === 'HTTP'">

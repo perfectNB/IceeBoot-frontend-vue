@@ -354,3 +354,236 @@ test('instance drawer releases only idle rows with permission and clears timers 
   assert.equal(timers, 0)
   assert.equal(state.instances.value.length, 0)
 })
+
+// 本地文档库和远程知识检索共用列表，禁止把隐藏的认证配置发到本地库。
+test('local knowledge base strips HTTP settings and binds document CRUD to the correct library', async () => {
+  const base = { id: 8, name: '资料库', code: 'docs', description: '手册', enabled: true, kind: 'LOCAL' }
+  const { api, calls } = apiWithMock((method, url, body) => {
+    if (method === 'get' && url.endsWith('/knowledge')) return [base]
+    return body
+  })
+  const [row] = await api.capabilities('KNOWLEDGE')
+  assert.equal(row.tool.kind, 'LOCAL')
+  row.tool.headers.Authorization = 'discard-me'
+  await api.saveCapability(row)
+  assert.deepEqual(calls.at(-1).body, base)
+  const input = { name: '帮助.md', content: '恢复密码' }
+  await api.documents(8)
+  await api.document(8, 32)
+  await api.addDocument(8, input)
+  await api.editDocument(8, 32, input)
+  await api.searchKnowledge(8, '密码')
+  await api.removeDocument(8, 32)
+  const root = '/api/v1/agent-console/knowledge/8'
+  assert.deepEqual(calls.slice(-6), [
+    { method: 'get', url: root + '/documents', body: undefined },
+    { method: 'get', url: root + '/documents/32', body: undefined },
+    { method: 'post', url: root + '/documents', body: input },
+    { method: 'put', url: root + '/documents', body: { ...input, id: 32 } },
+    { method: 'post', url: root + '/search', body: { query: '密码', limit: 5 } },
+    { method: 'delete', url: root + '/documents/32', body: undefined },
+  ])
+})
+
+// 关键词、游标与人工回复不进入 URL。
+test('recall and human interactions use encoded owner paths and separate request bodies', async () => {
+  const { api, calls } = apiWithMock((method, url, body) => body)
+  const draft = { id: 7, askHumanEnabled: true, confirmTools: ['search', 'files__save'] }
+  const history = { scope: 'HISTORY', query: '上周', cursor: 'abc', messageId: '123' }
+  const memory = { scope: 'MEMORY', query: '昵称' }
+  await api.saveAgent(draft)
+  await api.recall(7, 'a/b', history)
+  await api.recall(7, 'a/b', memory)
+  await api.interactions('a/b', 'r+s')
+  await api.reply('a/b', 'r+s', 'q/1', { answer: '好的' })
+  await api.reply('a/b', 'r+s', 'c/2', { approved: false })
+  const recall = '/api/v1/agent-console/agents/7/sessions/a%2Fb/recall'
+  const inbox = '/api/v1/agents/a%2Fb/runs/r%2Bs/interactions'
+  assert.deepEqual(calls, [
+    { method: 'put', url: '/api/v1/agent-console/agents', body: draft },
+    { method: 'post', url: recall, body: history },
+    { method: 'post', url: recall, body: memory },
+    { method: 'get', url: inbox, body: {} },
+    { method: 'post', url: inbox + '/q%2F1/reply', body: { answer: '好的' } },
+    { method: 'post', url: inbox + '/c%2F2/reply', body: { approved: false } },
+  ])
+})
+
+// 在独立上下文中验证弹窗和待办面板，保留组件自己的异步状态控制。
+function workbenchPanel(name, keys, props, api, permitted = () => true) {
+  const vue = require('vue')
+  const source = fs.readFileSync(path.join(__dirname, '../src/pages/admin/agent-console/components', name + '.vue'), 'utf8')
+    .match(/<script setup lang="ts">([\s\S]+?)<\/script>/)[1]
+  const script = ts.transpileModule(source + '\nexport const state={' + keys + '}', {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  let stop, mount, cleared = false
+  const scope = vue.effectScope()
+  const ctx = {
+    exports: {}, TextDecoder, defineProps: () => props, defineEmits: () => () => {},
+    setInterval: () => 43, clearInterval: id => { if (id === 43) cleared = true },
+    require(name) {
+      if (name === 'vue') return { ...vue, onMounted: f => { mount = f }, onBeforeUnmount: f => { stop = f } }
+      if (name === '@/api/agentConsole') return { agentConsole: api }
+      if (name === '@/utils/permission') return { hasPermission: permitted }
+      if (name === 'element-plus') return { ElMessage: { success() {}, warning() {} }, ElMessageBox: { confirm: async () => {} } }
+      throw Error(name)
+    },
+  }
+  scope.run(() => vm.runInNewContext(script, ctx))
+  return { state: ctx.exports.state, mount: () => mount(), stop: () => { stop(); scope.stop(); return cleared } }
+}
+
+// 会话切换、范围切换和继续读取不能混用游标。
+test('recall discards stale pages, reads long originals and clears them on close', async () => {
+  let delayed
+  const requests = []
+  const api = {
+    recall: async (agent, session, request) => {
+      assert.equal(agent, 7)
+      assert.equal(session, 's')
+      requests.push(clean(request))
+      if (request.query === '旧') return new Promise(resolve => { delayed = resolve })
+      if (request.messageId && request.cursor) return { items: [{ text: 'B' }] }
+      if (request.messageId) return { items: [{ text: 'A' }], nextCursor: 'body' }
+      if (request.cursor) return { items: [{ text: 'page 2' }] }
+      return { items: [{ text: 'page 1' }], nextCursor: 'list' }
+    },
+  }
+  const panel = workbenchPanel('AgentRecall', 'visible,query,results,scope,search,invalidate,nextCursor,readOriginal,detail,closeDetail,clear',
+    { agentId: 7, sessionId: 's' }, api)
+  const s = panel.state
+  s.visible.value = true
+  s.query.value = '旧'
+  const old = s.search()
+  s.invalidate()
+  s.query.value = '新'
+  await s.search()
+  delayed({ items: [{ text: 'old' }] })
+  await old
+  assert.equal(s.results.value[0].text, 'page 1')
+  await s.readOriginal('m')
+  await s.readOriginal('m')
+  assert.equal(s.detail.value, 'AB')
+  s.closeDetail()
+  await s.search(true)
+  assert.equal(s.results.value.length, 2)
+  assert.deepEqual(requests.map(row => row.cursor), [undefined, undefined, undefined, 'body', 'list'])
+  s.scope.value = 'MEMORY'
+  s.invalidate()
+  await s.readOriginal('m')
+  assert.equal(requests.length, 5)
+  s.clear()
+  assert.equal(s.results.value.length, 0)
+  assert.equal(s.query.value, '')
+  panel.stop()
+})
+
+// 已过期、其他执行、无答复权限及提交中的待办都不能放行。
+test('human interaction filters by root task, rejects expired or duplicate answers and clears timer', async () => {
+  const pending = { status: 'PENDING', runId: 'r', expiresAt: Date.now() + 30000 }
+  const rows = [
+    { ...pending, id: 'q', kind: 'QUESTION' },
+    { ...pending, id: 'a', kind: 'CONFIRM' },
+    { ...pending, id: 'old', kind: 'CONFIRM', expiresAt: 1 },
+    { ...pending, id: 'other', kind: 'CONFIRM', runId: 'other' },
+    { ...pending, id: 'done', kind: 'CONFIRM', status: 'APPROVED' },
+  ]
+  const replies = []
+  const api = {
+    interactions: async () => rows,
+    reply: async (code, runId, id, reply) => {
+      replies.push([code, runId, id, clean(reply)])
+      rows.find(item => item.id === id).status = 'ANSWERED'
+      return true
+    },
+  }
+  const first = workbenchPanel('AgentInteractions', 'items,respond,answers,refresh', { code: 'chat', runId: 'r' }, api,
+    permission => permission !== 'ai:run:reply:api')
+  await first.state.refresh()
+  await first.state.respond(first.state.items.value[1], true)
+  assert.equal(replies.length, 0)
+  first.stop()
+  const panel = workbenchPanel('AgentInteractions', 'items,respond,answers,refresh', { code: 'chat', runId: 'r' }, api)
+  panel.mount()
+  await panel.state.refresh()
+  const s = panel.state
+  assert.deepEqual(Array.from(s.items.value, row => row.id), ['q', 'a', 'old'])
+  await s.respond(s.items.value[2], true)
+  await s.respond(s.items.value[0])
+  assert.equal(replies.length, 0)
+  s.answers.value.q = '  简洁  '
+  await Promise.all([s.respond(s.items.value[0]), s.respond(s.items.value[0])])
+  await s.respond(s.items.value[0], false)
+  assert.deepEqual(replies, [['chat', 'r', 'q', { answer: '简洁' }], ['chat', 'r', 'a', { approved: false }]])
+  assert.equal(s.answers.value.q, undefined)
+  assert.ok(panel.stop())
+})
+
+// 文件解码失败保留编辑内容，替换检索词后不得显示旧查询结果。
+test('local document panel accepts UTF-8 text only and prevents stale search results', async () => {
+  let resolve, saved
+  const panel = workbenchPanel('KnowledgeDocuments', 'openEditor,readFile,title,body,save,query,search,hits,invalidate',
+    { libraryId: 5, name: '库' }, {
+      documents: async () => [],
+      addDocument: async (id, input) => { saved = clean(input) },
+      searchKnowledge: () => new Promise(done => { resolve = done }),
+    })
+  const s = panel.state
+  await s.openEditor()
+  const read = bytes => s.readFile({ target: { files: [{ name: 'guide.md', size: bytes.length, arrayBuffer: async () => bytes }] } })
+  await read(Buffer.from('说明'))
+  await read(Buffer.from([0xff]))
+  assert.equal(s.body.value, '说明')
+  await s.save()
+  assert.deepEqual(saved, { name: 'guide.md', content: '说明' })
+  s.query.value = '说明'
+  const request = s.search()
+  s.invalidate()
+  resolve([{ excerpt: 'old' }])
+  await request
+  assert.deepEqual(clean(s.hits.value), [])
+  panel.stop()
+})
+
+// 确认名单的建议来自实际绑定的工具和沙箱，不得误收未挂载的工具。
+test('confirmation picker includes bound and inherited tools and supports exclusive wildcard', async () => {
+  const vue = require('vue')
+  const source = fs.readFileSync(path.join(__dirname, '../src/pages/admin/agent-console/HarnessAgents.vue'), 'utf8')
+    .match(/<script setup lang="ts">([\s\S]+?)<\/script>/)[1]
+  const script = ts.transpileModule(source + '\nexport const state={form,section,confirmationTools,changeConfirmTools,agents}', {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText
+  const rows = {
+    TOOL: [{ id: 2, code: 'unused' }, { id: 1, code: 'email' }, { id: 3, code: 'send' }],
+    MCP: [{ id: 4, code: 'kb', mcp: { allowedTools: ['search'] } }],
+    SKILL: [{ id: 5, skill: { toolIds: [3] } }],
+    KNOWLEDGE: [{ id: 6, code: 'policy' }],
+  }
+  const api = { capabilities: async kind => rows[kind].map(item => ({ ...item, enabled: true })) }
+  const ctx = { exports: {}, require(name) {
+    if (name === 'vue') return { ...vue, onMounted() {} }
+    if (name === '@/api/agentConsole') return { agentConsole: api }
+    return {}
+  } }
+  const scope = vue.effectScope()
+  try {
+    scope.run(() => vm.runInNewContext(script, ctx))
+    const s = ctx.exports.state
+    assert.equal(s.form.value.askHumanEnabled, false)
+    assert.equal(s.form.value.confirmTools.length, 0)
+    Object.assign(s.form.value, { toolIds: [1], skillIds: [5], mcpIds: [4], knowledgeIds: [6], childAgentIds: [7], sandboxEnabled: true })
+    s.agents.value = [{ draft: { id: 7, code: 'helper' } }]
+    s.section.value = 'interaction'
+    await new Promise(resolve => setImmediate(resolve))
+    const codes = s.confirmationTools.value.map(item => item.code)
+    for (const code of ['email', 'send', 'kb__search', 'policy', 'agent_helper', 'execute', 'deliver_artifact']) assert.ok(codes.includes(code))
+    assert.equal(codes.includes('unused'), false)
+    s.changeConfirmTools(['email', '*'])
+    assert.deepEqual(clean(s.form.value.confirmTools), ['*'])
+    s.changeConfirmTools(['*', ' send ', 'send'])
+    assert.deepEqual(clean(s.form.value.confirmTools), ['send'])
+  } finally {
+    scope.stop()
+  }
+})

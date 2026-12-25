@@ -6,6 +6,8 @@ import MarkdownIt from 'markdown-it'
 import { agentConsole, type AgentView, type AgentJob, type AgentSession, type AgentMessage, type AgentProgress, type AgentFile } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
 import { useUserStore } from '@/stores/user'
+import AgentInteractions from './AgentInteractions.vue'
+import AgentRecall from './AgentRecall.vue'
 import AgentRunSummary from './AgentRunSummary.vue'
 import { formatDuration } from './runMetrics'
 const props = defineProps<{ agent: AgentView }>()
@@ -302,6 +304,9 @@ function inProgress(row: { status: string }) {
   return row.status === 'QUEUED' || row.status === 'RUNNING'
 }
 const pending = computed(() => messages.value.some(inProgress))
+// 断线轮询也可从会话消息恢复根任务编号。
+const interactionRun = computed(() => assistantMessages.value.find(inProgress)?.runId || '')
+const interactionSignal = ref(0)
 let poll: ReturnType<typeof setTimeout> | undefined
 let generation = 0, alive = true
 // 流订阅暂不可用时同步消息状态，未落库的排队回执继续保留。
@@ -589,6 +594,7 @@ async function runConversation(resume?: AgentMessage) {
         const rows = traces.value[event.rootRunId] ||= []
         if (!rows.some(row => row.sequence === event.sequence)) rows.push(event)
       }
+      if (event.type === 'PHASE' && event.status === 'WAITING_HUMAN') interactionSignal.value++
       if (eventFailed(event) && canViewActivity.value) void openInspector('activity', messages.value.find(row => row.id === reply.id))
       if (event.type === 'ARTIFACT') void loadFiles(event.rootRunId, undefined, true)
       if (!['PHASE_FINISHED', 'MODEL_FIRST_TOKEN', 'MODEL_FINISHED', 'ARTIFACT'].includes(event.type)) phase.value = event.title
@@ -660,6 +666,8 @@ onMounted(() => loadSessions())
       <header class="chat-heading">
         <div class="chat-heading-title"><strong :title="current?.title">{{ current?.title || '新对话' }}</strong><span v-if="current" class="version-badge">v{{ current.version }}</span><span class="autosave-note"><el-icon aria-hidden="true"><CircleCheck /></el-icon>自动保存</span></div>
         <div class="workspace-actions">
+          <AgentRecall v-if="current && hasPermission('ai:session:recall:api')" :key="current.sessionId"
+            :agent-id="agentId()" :session-id="current.sessionId" />
           <el-button text :icon="Clock" @click="historyVisible = true">会话历史</el-button>
           <el-button v-if="hasPermission('ai:session:create:api')" :icon="Plus" class="new-session-button" :disabled="sending || loading || uploading || recovering" :loading="creating" @click="create">新会话</el-button>
           <el-button v-if="canInspect" text :icon="Operation" :class="{ 'is-selected': inspectorOpen }" :aria-expanded="inspectorOpen" @click="toggleInspector">过程与文件</el-button>
@@ -697,6 +705,8 @@ onMounted(() => loadSessions())
           </div>
           <button v-if="!following" type="button" class="jump-latest" @click="bottom(true)"><el-icon aria-hidden="true"><ArrowDown /></el-icon>{{ unseenChanges ? '有新内容，回到最新' : '回到最新' }}</button>
           <p v-if="streamError" class="stream-error" role="alert">{{ streamError }}</p>
+          <AgentInteractions v-if="interactionRun && current && hasPermission('ai:run:interactions:api')"
+            :key="interactionRun" :run-id="interactionRun" :code="agent.draft.code" :signal="interactionSignal" :streaming="sending" />
           <div class="composer">
             <div class="composer-card" :class="{ 'is-disabled': sending || pending || loading || failed }">
               <label for="agent-chat-input">{{ current ? '继续对话' : '发送消息' }}</label>
@@ -745,7 +755,7 @@ onMounted(() => loadSessions())
 .version-badge { flex-shrink: 0; padding: 2px 6px; border: 1px solid var(--el-border-color-lighter); border-radius: 5px; font-size: 10px; color: var(--el-text-color-regular); }
 .autosave-note { display: inline-flex; align-items: center; flex-shrink: 0; gap: 4px; color: var(--el-text-color-secondary); font-size: 11px; }
 .autosave-note .el-icon { color: var(--el-color-success); }
-.workspace-actions { display: flex; align-items: center; flex-shrink: 0; gap: 8px; }
+.workspace-actions { display: flex; align-items: center; flex-shrink: 0; flex-wrap: wrap; gap: 8px; }
 .workspace-actions .el-button { margin: 0; height: 30px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
 .workspace-actions .new-session-button, .workspace-actions .is-selected { color: var(--el-color-primary); border-color: transparent; background: var(--el-color-primary-light-9); }
 .workspace-main { display: flex; flex: 1; min-height: 0; min-width: 0; position: relative; }

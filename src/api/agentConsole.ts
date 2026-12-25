@@ -35,7 +35,7 @@ export interface ModelConfig {
   generation: Generation
 }
 export interface ToolConfig {
-  kind: 'HTTP' | 'SCRIPT'
+  kind: 'HTTP' | 'SCRIPT' | 'LOCAL'
   url: string
   method: string
   headers: Record<string, string>
@@ -96,6 +96,8 @@ export interface AgentSpec {
   sandboxEnabled: boolean
   sandboxTemplateId?: number
   planMode: boolean
+  askHumanEnabled?: boolean
+  confirmTools?: string[]
   outputFormat: 'TEXT' | 'JSON_SCHEMA'
   outputSchema: Record<string, unknown>
   generation: Generation
@@ -270,6 +272,34 @@ export interface AgentScheduleExecution {
 }
 const root = '/api/v1/agent-console'
 
+// @author CodeIcee
+export interface KnowledgeDocument {
+  id: number
+  name: string
+  characterCount: number
+  chunkCount: number
+  updatedAt: string
+}
+export interface KnowledgeDocumentInput { name: string; content: string }
+export interface KnowledgeDetail extends KnowledgeDocument { content: string }
+export interface KnowledgeHit { documentId: number; name: string; chunkIndex: number; excerpt: string; score: number }
+export interface RecallRequest { scope: 'HISTORY' | 'MEMORY'; query: string; cursor?: string; messageId?: string }
+export interface RecallHit { source: string; title: string; text: string; runId?: string; messageId?: string; truncated?: boolean }
+export interface RecallPage { items: RecallHit[]; nextCursor?: string }
+export interface AgentInteraction {
+  id: string
+  runId: string
+  agentCode: string
+  kind: 'QUESTION' | 'CONFIRM'
+  status: 'PENDING' | 'ANSWERED' | 'APPROVED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED'
+  question: string
+  options: string[]
+  toolName: string
+  preview: string
+  expiresAt: number
+}
+export type InteractionReply = { answer: string } | { approved: boolean }
+
 export interface AgentJob {
   runId: string
   sessionId: string
@@ -437,7 +467,11 @@ async function listCapabilities(kind: CapabilityKind): Promise<Capability[]> {
   return values.map((value) => capabilityFromResource(kind, value))
 }
 
+// 本地库只保存基本信息，避免把临时填写过的 HTTP 地址和认证头传入本地库。
 function capabilityPayload(value: Capability) {
+  if (value.kind === 'KNOWLEDGE' && value.tool?.kind === 'LOCAL') {
+    return { id: value.id, code: value.code, name: value.name, description: value.description, enabled: value.enabled, kind: 'LOCAL' }
+  }
   const details =
     value.kind === 'SKILL' ? value.skill
       : value.kind === 'MCP' ? value.mcp
@@ -475,7 +509,38 @@ export interface UsageOverview {
   days: UsageRow[]
 }
 
+// 对执行编号与智能体编码分别转义，待办不使用本地缓存。
+function interactionPath(code: string, runId: string) {
+  return jobRoot(code) + '/' + encodeURIComponent(runId) + '/interactions'
+}
+
 const liveAgentConsole = {
+  // 当前根任务内可能有多条来自不同子智能体的待办。
+  interactions: (code: string, runId: string) =>
+    request.get<AgentInteraction[]>(interactionPath(code, runId), {}, { skipErrorMessage: true }),
+  // 对一次待办只提交回答或确认决定，不在网络异常时自动重试。
+  reply: (code: string, runId: string, id: string, value: InteractionReply) =>
+    request.post<boolean>(interactionPath(code, runId) + '/' + encodeURIComponent(id) + '/reply',
+      { ...value }, { _skipAuthRefresh: true, skipErrorMessage: true }),
+  // 检索关键词只进入请求体，游标由服务端签发。
+  recall: (agentId: number, session: string, value: RecallRequest) =>
+    request.post<RecallPage>(root + '/agents/' + agentId + '/sessions/' + encodeURIComponent(session) + '/recall',
+      { ...value }, { skipErrorMessage: true }),
+  // 列表不携带文档正文，按需加载详情。
+  documents: (id: number) => request.get<KnowledgeDocument[]>(root + '/knowledge/' + id + '/documents'),
+  // 获取当前库的一篇文档。
+  document: (id: number, documentId: number) => request.get<KnowledgeDetail>(root + '/knowledge/' + id + '/documents/' + documentId),
+  // 新文件和粘贴内容统一使用 UTF-8 文本请求。
+  addDocument: (id: number, value: KnowledgeDocumentInput) =>
+    request.post<KnowledgeDetail>(root + '/knowledge/' + id + '/documents', { ...value }),
+  // 替换指定文档并让后端重新分段。
+  editDocument: (id: number, documentId: number, value: KnowledgeDocumentInput) =>
+    request.put<KnowledgeDetail>(root + '/knowledge/' + id + '/documents', { ...value, id: documentId }),
+  // 删除时校验文档所属的知识库。
+  removeDocument: (id: number, documentId: number) => request.delete<void>(root + '/knowledge/' + id + '/documents/' + documentId),
+  // 试检索仅访问指定知识库。
+  searchKnowledge: (id: number, query: string, limit = 5) =>
+    request.post<KnowledgeHit[]>(root + '/knowledge/' + id + '/search', { query, limit }),
   // 获取当前节点与共享实例的管理视图。
   sandboxInstances: () => request.get<SandboxInstance[]>(root + '/sandbox-instances'),
   // 平台只有空闲实例可以被手工释放，后端再核对状态。

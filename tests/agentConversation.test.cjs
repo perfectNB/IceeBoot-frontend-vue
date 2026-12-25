@@ -10,7 +10,7 @@ function page(api, permissions=()=>true, sessionStorage, owner=1, timer=()=>0) {
  if (!api.invokeStream) api.invokeStream = (code, text, session) => api.invoke?.(code, text, session)
  const unmount=[]
  const source=fs.readFileSync(__dirname+'/../src/pages/admin/agent-console/components/AgentConversation.vue','utf8').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]+`
- export const state={select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,loadTrace,stop,streamError,showTrace,eventFailed,upload,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
+ export const state={select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,interactionSignal,interactionRun,loadTrace,stop,streamError,showTrace,eventFailed,upload,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
  const context={exports:{},sessionStorage,AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:timer,clearTimeout:()=>{},require:(name)=>{
   if(name==='vue') return {...vue,onMounted:()=>{},onBeforeUnmount:(fn)=>unmount.push(fn)}
@@ -417,4 +417,33 @@ test('消息列表与完成回执发生竞态时，优先显示已返回的最�
   assert.equal(s.messages.value.at(-1).content, '执行成功')
   assert.equal(s.streamError.value, '')
   assert.equal(saved.size, 0)
+})
+
+// 子任务的人工协作由根任务收件，收到请求后仍保持原流直到完成。
+test('waiting phase targets the root conversation and leaves the subscription open', async () => {
+  let unblock, waiting
+  const received = new Promise(resolve => { waiting = resolve })
+  const gate = new Promise(resolve => { unblock = resolve })
+  const { s } = page({
+    messages: async () => [],
+    invokeStream: async (_code, _text, _session, emit, _signal, _files, accept) => {
+      accept('root')
+      emit({ type: 'PHASE', status: 'WAITING_HUMAN', sequence: 1, runId: 'child', parentRunId: 'root', rootRunId: 'root',
+        title: '等待用户答复', text: '是否继续', callId: 'id', toolName: 'ask_human' })
+      waiting()
+      await gate
+      emit({ type: 'RUN_FINISHED', status: 'SUCCEEDED', sequence: 2, runId: 'root', rootRunId: 'root', text: '已完成' })
+    },
+  })
+  await s.select(session('current'))
+  s.input.value = '查询'
+  const request = s.send()
+  await received
+  assert.equal(s.interactionRun.value, 'root')
+  assert.equal(s.interactionSignal.value, 1)
+  assert.equal(s.sending.value, true)
+  unblock()
+  await request
+  assert.equal(s.sending.value, false)
+  assert.equal(s.interactionRun.value, '')
 })

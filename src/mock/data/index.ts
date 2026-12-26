@@ -2,7 +2,6 @@
  * Mock数据统一导出
  */
 
-
 export * from './log'
 export * from './menu'
 export * from './permission'
@@ -15,3 +14,5 @@ export * from './oss'
 export * from './sms'
 export * from './email'
 export * from './pay'
+export * from './message'
+export * from './workflow'

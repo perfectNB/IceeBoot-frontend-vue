@@ -3,8 +3,8 @@ import type { EnvConfig } from '@/types'
 // 环境配置
 const envConfig: Record<string, string> = {
   development: 'http://localhost:9000/iceeboot',
-  test: 'http://test.example.com/iceeboot',
-  production: 'http://api.example.com/iceeboot'
+  test: '/iceeboot',
+  production: '/iceeboot'
 }
 
 // 获取当前环境
@@ -17,7 +17,7 @@ export const getBaseURL = (): string => {
   const configured = import.meta.env.VITE_APP_BASE_API?.trim()
   if (configured) return configured
   const env = getEnv()
-  return envConfig[env] || envConfig.development
+  return envConfig[env] || '/iceeboot'
 }
 
 // 获取环境配置

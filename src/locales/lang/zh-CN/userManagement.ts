@@ -3,7 +3,7 @@ export default {
   pageDescription: '管理系统用户信息和权限',
   createUser: '新建用户',
   batchDelete: '批量删除',
-  export: '导出',
+  export: '导出当前页',
   username: '用户名',
   nickname: '昵称',
   email: '邮箱',
@@ -68,5 +68,5 @@ export default {
   loadRolesFailed: '加载角色数据失败',
   userUpdateSuccess: '用户更新成功',
   userCreateSuccess: '用户创建成功',
-  exportInProgress: '导出功能开发中...',
+  saveFailed: '保存用户失败',
 }

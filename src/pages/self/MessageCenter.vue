@@ -59,7 +59,7 @@
           </div>
           <div class="list-actions">
             <el-button
-              v-if="activeTab === 'unread' && selectedMessages.length > 0"
+              v-if="canMarkRead && activeTab === 'unread' && selectedMessages.length > 0"
               type="primary"
               @click="handleBatchRead"
               :loading="batchReading"
@@ -68,7 +68,7 @@
               {{ t('message.markReadCount', { count: selectedMessages.length }) }}
             </el-button>
             <el-button
-              v-if="selectedMessages.length > 0"
+              v-if="canDelete && selectedMessages.length > 0"
               type="danger"
               @click="handleBatchDelete"
               :loading="batchDeleting"
@@ -90,7 +90,7 @@
             stripe
             style="width: 100%"
           >
-            <el-table-column type="selection" width="55" />
+            <el-table-column v-if="canDelete || canMarkRead" type="selection" width="55" />
             <el-table-column :label="t('message.statusLabel')" width="80">
               <template #default="{ row }">
                 <el-tag
@@ -113,13 +113,14 @@
             </el-table-column>
             <el-table-column :label="t('message.titleLabel')" min-width="200">
               <template #default="{ row }">
-                <div
+                <button
+                  type="button"
                   class="message-title"
                   :class="{ 'unread-title': row.status === 'unread' }"
                   @click="handleMessageClick(row)"
                 >
                   {{ row.title }}
-                </div>
+                </button>
               </template>
             </el-table-column>
             <el-table-column :label="t('message.contentLabel')" min-width="300">
@@ -136,11 +137,11 @@
                 </div>
               </template>
             </el-table-column>
-            <el-table-column :label="t('message.operationLabel')" width="180">
+            <el-table-column v-if="canDelete || canMarkRead" :label="t('message.operationLabel')" width="180">
               <template #default="{ row }">
                 <div class="action-buttons">
                   <el-button
-                    v-if="row.status === 'unread'"
+                    v-if="canMarkRead && row.status === 'unread'"
                     type="primary"
                     size="small"
                     text
@@ -150,6 +151,7 @@
                     {{ t('message.markRead') }}
                   </el-button>
                   <el-button
+                    v-if="canDelete"
                     type="danger"
                     size="small"
                     text
@@ -183,7 +185,7 @@
     <el-dialog
       v-model="showMessageDialog"
       :title="currentMessage?.title"
-      width="800px"
+      width="min(800px, 94vw)"
       :close-on-click-modal="false"
     >
       <div class="message-detail" v-if="currentMessage">
@@ -221,7 +223,7 @@
         <div class="dialog-footer">
           <el-button @click="showMessageDialog = false">{{ t('common.close') }}</el-button>
           <el-button
-            v-if="currentMessage && currentMessage.status === 'unread'"
+            v-if="canMarkRead && currentMessage && currentMessage.status === 'unread'"
             type="primary"
             @click="handleMarkReadInDialog"
             :loading="markingRead"
@@ -236,7 +238,7 @@
 
 <script setup lang="ts">
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, inject, onBeforeUnmount, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   Message,
@@ -246,10 +248,13 @@ import {
   Delete,
   Refresh
 } from '@element-plus/icons-vue'
-import { marked } from 'marked'
+import MarkdownIt from 'markdown-it'
+import { updateUnreadCount } from '@/layouts/message-count'
+import { hasPermission } from '@/utils/permission'
+import { useLatestLoad } from '@/composables/useLatestLoad'
 import { useI18n } from 'vue-i18n'
 import {
-  getMessages,
+  getMessagePage,
   markMessageAsRead,
   deleteMessage,
   batchMarkAsRead,
@@ -257,12 +262,10 @@ import {
   getMessageStats,
   type MessageItem,
   type MessageType,
-  type MessageStats,
-  type MessageQueryParams
+  type MessageStats
 } from '@/api/message'
 
 // 响应式数据
-const loading = ref(false)
 const batchReading = ref(false)
 const batchDeleting = ref(false)
 const markingRead = ref(false)
@@ -274,7 +277,10 @@ const currentMessage = ref<MessageItem | null>(null)
 const timeRange = ref<[string, string] | null>(null)
 const statsData = ref<MessageStats>({ unread: 0, read: 0, total: 0 })
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const publishUnreadCount = inject(updateUnreadCount)
+const canMarkRead = computed(() => hasPermission('system:message:read:api'))
+const canDelete = computed(() => hasPermission('system:message:delete:api'))
 
 // 分页数据
 const pagination = reactive({
@@ -317,57 +323,35 @@ const getMessageTypeColor = (type: MessageType): string => {
 
 // 格式化时间
 const formatDateTime = (dateStr: string): string => {
-  return new Date(dateStr).toLocaleString('zh-CN')
+  return new Date(dateStr).toLocaleString(locale.value)
 }
 
-// 渲染 Markdown
-const renderMarkdown = (content: string): string => {
-  if (!content) return ''
-  try {
-    const result = marked.parse(content, {
-      breaks: true,
-      gfm: true
-    })
-    return typeof result === 'string' ? result : ''
-  } catch (error) {
-    console.error('Markdown 解析失败:', error)
-    return content
-  }
-}
+const markdown = new MarkdownIt({ html: false, breaks: true, linkify: true })
+const renderMarkdown = (content: string) => markdown.render(content || '')
 
-// 加载消息统计
-const loadMessageStats = async () => {
-  try {
-    const stats = await getMessageStats()
+const { load: loadMessageStats } = useLatestLoad(
+  getMessageStats,
+  stats => {
     statsData.value = stats
-  } catch (error) {
-    console.error('加载消息统计失败:', error)
-    ElMessage.error(t('message.loadStatsFailed'))
-  }
-}
-
-// 加载消息列表
-const loadMessages = async () => {
-  loading.value = true
-  try {
-    const params = {
-      pageNum: pagination.current,
-      pageSize: pagination.size,
-      status: activeTab.value === 'all' ? undefined : (activeTab.value === 'read' ? 'read' as const : 'unread' as const),
-      startTime: timeRange.value?.[0],
-      endTime: timeRange.value?.[1]
-    } as MessageQueryParams
-
-    const result = await getMessages(params)
+    publishUnreadCount?.(stats.unread)
+  },
+  () => ElMessage.error(t('message.loadStatsFailed')),
+)
+const { load: loadMessages, loading } = useLatestLoad(
+  () => getMessagePage({
+    pageNum: pagination.current,
+    pageSize: pagination.size,
+    status: activeTab.value === 'all' ? undefined : activeTab.value,
+    startTime: timeRange.value?.[0],
+    endTime: timeRange.value?.[1],
+  }),
+  result => {
     messageList.value = result.records
     pagination.total = result.total
-  } catch (error) {
-    console.error('加载消息列表失败:', error)
-    ElMessage.error(t('message.loadListFailed'))
-  } finally {
-    loading.value = false
-  }
-}
+    selectedMessages.value = []
+  },
+  () => ElMessage.error(t('message.loadListFailed')),
+)
 
 // 标签切换
 const handleTabChange = () => {
@@ -404,7 +388,7 @@ const handleMessageClick = async (message: MessageItem) => {
   showMessageDialog.value = true
 
   // 如果是未读消息，自动标记为已读
-  if (message.status === 'unread') {
+  if (canMarkRead.value && message.status === 'unread') {
     await handleMarkRead(message, false)
   }
 }
@@ -414,12 +398,15 @@ const handleMarkRead = async (message: MessageItem, showSuccess = true) => {
   try {
     await markMessageAsRead(message.id)
     message.status = 'read'
+    handleRefresh()
     if (showSuccess) {
       ElMessage.success(t('message.markedAsRead'))
     }
+    return true
   } catch (error) {
     console.error('标记已读失败:', error)
     ElMessage.error(t('message.markReadFailed'))
+    return false
   }
 }
 
@@ -429,8 +416,7 @@ const handleMarkReadInDialog = async () => {
 
   markingRead.value = true
   try {
-    await handleMarkRead(currentMessage.value)
-    showMessageDialog.value = false
+    if (await handleMarkRead(currentMessage.value)) showMessageDialog.value = false
   } finally {
     markingRead.value = false
   }
@@ -451,9 +437,9 @@ const handleDelete = async (message: MessageItem) => {
 
     await deleteMessage(message.id)
     ElMessage.success(t('message.deleteSuccess'))
-    loadMessages()
+    handleRefresh()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('删除消息失败:', error)
       ElMessage.error(t('message.deleteFailed'))
     }
@@ -462,14 +448,14 @@ const handleDelete = async (message: MessageItem) => {
 
 // 批量标记已读
 const handleBatchRead = async () => {
-  if (selectedMessages.value.length === 0) return
+  if (batchReading.value || selectedMessages.value.length === 0) return
 
   batchReading.value = true
   try {
     const ids = selectedMessages.value.map(msg => msg.id)
     await batchMarkAsRead(ids)
     ElMessage.success(t('message.batchMarkedRead', { count: ids.length }))
-    loadMessages()
+    handleRefresh()
   } catch (error) {
     console.error('批量标记已读失败:', error)
     ElMessage.error(t('message.batchMarkReadFailed'))
@@ -482,9 +468,10 @@ const handleBatchRead = async () => {
 const handleBatchDelete = async () => {
   if (selectedMessages.value.length === 0) return
 
+  const ids = selectedMessages.value.map(message => message.id)
   try {
     await ElMessageBox.confirm(
-      t('message.batchDeleteConfirm', { count: selectedMessages.value.length }),
+      t('message.batchDeleteConfirm', { count: ids.length }),
       t('message.batchDeleteTitle'),
       {
         confirmButtonText: t('common.confirm'),
@@ -494,12 +481,11 @@ const handleBatchDelete = async () => {
     )
 
     batchDeleting.value = true
-    const ids = selectedMessages.value.map(msg => msg.id)
     await batchDeleteMessages(ids)
     ElMessage.success(t('message.batchDeleteSuccess', { count: ids.length }))
-    loadMessages()
+    handleRefresh()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('批量删除失败:', error)
       ElMessage.error(t('message.batchDeleteFailed'))
     }
@@ -515,7 +501,9 @@ const handleRefresh = () => {
 }
 
 // 初始化
+onBeforeUnmount(() => window.removeEventListener('iceeboot:messages-read', handleRefresh))
 onMounted(() => {
+  window.addEventListener('iceeboot:messages-read', handleRefresh)
   loadMessageStats()
   loadMessages()
 })
@@ -655,6 +643,10 @@ onMounted(() => {
 }
 
 .message-title {
+  border: 0;
+  background: none;
+  text-align: start;
+  font: inherit;
   cursor: pointer;
   color: var(--text-regular);
   transition: color 0.3s;

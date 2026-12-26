@@ -16,7 +16,7 @@ const payRecords: PayRecordVO[] = mockPayRecords.map(row => ({
 /**
  * 分页查询支付配置列表
  */
-export const getPaymentConfigsService = (params: PaymentConfigQueryParams) => {
+export const getPaymentConfigPage = (params: PaymentConfigQueryParams) => {
   const {
     pageNum = 1,
     pageSize = 20,
@@ -206,7 +206,7 @@ export const updatePaymentConfigStatusService = (id: number | string, status: 'a
 /**
  * 获取支付记录列表（分页）
  */
-export const getPayRecordsService = (params: PayRecordQueryParams) => {
+export const getPayRecordPage = (params: PayRecordQueryParams) => {
   const {
     pageNum = 1,
     pageSize = 20,
@@ -368,3 +368,9 @@ export function createOrder(configId: number, channel: PaymentChannel) {
   })
   return 'iceeboot-demo:' + channel + '/' + id
 }
+
+/** @deprecated 请使用 getPaymentConfigPage。 */
+export const getPaymentConfigsService = getPaymentConfigPage
+
+/** @deprecated 请使用 getPayRecordPage。 */
+export const getPayRecordsService = getPayRecordPage

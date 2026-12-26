@@ -91,6 +91,13 @@ export const mockAgentConsole: AgentConsoleApi = {
   deleteModel: async id => removeRow(models, row => row.id === id),
   invokeModel: async (_id, input) => '演示回复：' + input,
   capabilities: async kind => copy(capabilities.filter(row => !kind || row.kind === kind)),
+  skillSummaries: async () => capabilities.filter(row => row.kind === 'SKILL')
+    .map(({ id, kind, code, name, description, enabled }) => ({ id, kind, code, name, description, enabled })),
+  getSkill: async id => {
+    const skill = capabilities.find(row => row.kind === 'SKILL' && row.id === id)
+    if (!skill) throw new Error('技能不存在')
+    return copy(skill)
+  },
   // 测试演示连接仅返回静态目录，不访问用户提供的地址。
   discoverMcp: async () => [
     { name: 'list_projects', description: '列出可访问的项目', signature: '1'.repeat(64), inputSchema: { type: 'object', properties: {} } },

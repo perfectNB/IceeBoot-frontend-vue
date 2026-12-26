@@ -15,9 +15,7 @@ const elementLocale = computed(() => {
 
 <template>
   <ElConfigProvider :locale="elementLocale">
-    <div id="app">
-      <RouterView />
-    </div>
+    <RouterView />
   </ElConfigProvider>
 </template>
 

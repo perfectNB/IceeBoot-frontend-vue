@@ -3,9 +3,10 @@ import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
-import { getSMSProviders, sendSms, querySmsStatus, querySmsBalance, type SMSProvider, type SmsResponse, type SmsSendDTO, type SmsStatusQuery, type SmsBalanceQuery } from '@/api'
+import { getSmsProviders, sendSms, getSmsStatus, getSmsBalance, type SmsProvider, type SmsResponse, type SmsSendDTO, type SmsStatusQuery, type SmsBalanceQuery } from '@/api'
 
 import { Refresh } from '@element-plus/icons-vue'
+import { hasPermission } from '@/utils/permission'
 import '../third/third-management.scss'
 
 const { t } = useI18n()
@@ -21,7 +22,7 @@ const sending = ref(false)
 const queryingStatus = ref(false)
 const queryingBalance = ref(false)
 
-const providerList = ref<SMSProvider[]>([])
+const providerList = ref<SmsProvider[]>([])
 
 const sendFormRef = ref<FormInstance>()
 const statusFormRef = ref<FormInstance>()
@@ -142,7 +143,7 @@ const balanceRules: FormRules = {
 const loadProviders = async () => {
   loadingProviders.value = true
   try {
-    providerList.value = await getSMSProviders()
+    providerList.value = await getSmsProviders()
   } catch {
     ElMessage.error(t('smsManagement.loadProvidersFailed'))
   } finally {
@@ -194,7 +195,7 @@ const handleQueryStatus = async () => {
       provider: statusForm.provider || undefined
     }
     queryingStatus.value = true
-    statusResult.value = await querySmsStatus(payload)
+    statusResult.value = await getSmsStatus(payload)
     ElMessage.success(t('smsManagement.querySuccess'))
   } catch {
     return
@@ -212,7 +213,7 @@ const handleQueryBalance = async () => {
       provider: balanceForm.provider || undefined
     }
     queryingBalance.value = true
-    balanceResult.value = await querySmsBalance(payload)
+    balanceResult.value = await getSmsBalance(payload)
     ElMessage.success(t('smsManagement.balanceQuerySuccess'))
   } catch {
     return
@@ -420,7 +421,7 @@ onMounted(() => {
             </el-collapse>
             <div class="action-row">
               <span class="action-hint">{{ t('thirdCommon.operationHint') }}</span>
-              <el-button type="primary" :loading="sending" @click="handleSend">{{ t('smsManagement.sendSms') }}</el-button>
+              <el-button type="primary" :loading="sending" v-if="hasPermission('third:sms:send:api')" @click="handleSend">{{ t('smsManagement.sendSms') }}</el-button>
               <el-button @click="resetSendForm">{{ t('smsManagement.reset') }}</el-button>
             </div>
           </el-form>
@@ -473,7 +474,7 @@ onMounted(() => {
               </el-col>
             </el-row>
             <div class="action-row">
-              <el-button type="primary" :loading="queryingStatus" @click="handleQueryStatus">{{ t('smsManagement.queryStatus') }}</el-button>
+              <el-button type="primary" :loading="queryingStatus" v-if="hasPermission('third:sms:send:status:api')" @click="handleQueryStatus">{{ t('smsManagement.queryStatus') }}</el-button>
               <el-button @click="resetStatusForm">{{ t('smsManagement.reset') }}</el-button>
             </div>
           </el-form>
@@ -521,7 +522,7 @@ onMounted(() => {
               </el-col>
             </el-row>
             <div class="action-row">
-              <el-button type="primary" :loading="queryingBalance" @click="handleQueryBalance">{{ t('smsManagement.queryBalance') }}</el-button>
+              <el-button type="primary" :loading="queryingBalance" v-if="hasPermission('third:sms:balance:api')" @click="handleQueryBalance">{{ t('smsManagement.queryBalance') }}</el-button>
               <el-button @click="resetBalanceForm">{{ t('smsManagement.reset') }}</el-button>
             </div>
           </el-form>

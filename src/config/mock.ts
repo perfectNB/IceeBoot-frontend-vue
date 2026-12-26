@@ -13,14 +13,13 @@ export interface MockConfig {
   log: boolean
 }
 
-// Mock配置
+// 真实后端构建必须能在编译时剪除所有演示分支。
+const includesMock = import.meta.env.VITE_USE_MOCK === 'true'
+
 export const mockConfig: MockConfig = {
-  // 注释：修改此字段控制是否使用Mock数据
-  // true: 使用Mock数据进行开发
-  // false: 调用真实后端API
-  enabled: import.meta.env.VITE_USE_MOCK === 'true',
+  enabled: includesMock,
   delay: 30,
-  log: true
+  log: false
 }
 
 // 获取Mock配置
@@ -30,18 +29,19 @@ export const getMockConfig = (): MockConfig => {
 
 // 是否启用Mock
 export const isMockEnabled = (): boolean => {
-  return mockConfig.enabled
+  return includesMock && mockConfig.enabled
 }
 
 // Mock日志输出
-export const mockLog = (message: string, data?: unknown): void => {
+export function mockLog(message: string, details?: unknown): void
+export function mockLog(message: string): void {
   if (mockConfig.log) {
-    console.log(`[Mock] ${message}`, data || '')
+    console.log(`[Mock] ${message}`)
   }
 }
 
 // Mock延迟函数
 export const mockDelay = (ms?: number): Promise<void> => {
-  const delay = ms || mockConfig.delay
+  const delay = ms ?? mockConfig.delay
   return new Promise(resolve => setTimeout(resolve, delay))
 }

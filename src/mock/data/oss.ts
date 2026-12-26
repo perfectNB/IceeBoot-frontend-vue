@@ -1,7 +1,7 @@
-import type { OSSProvider, OSSKey } from '@/api/oss'
+import type { OssProvider, OssKey } from '@/api/oss'
 
 // OSS密钥mock数据
-export const ossKeys: OSSKey[] = [
+export const ossKeys: OssKey[] = [
   {
     id: 1,
     ossProvider: 'aliyun',
@@ -75,7 +75,7 @@ export const ossKeys: OSSKey[] = [
 ]
 
 // OSS服务商mock数据
-export const ossProviders: OSSProvider[] = [
+export const ossProviders: OssProvider[] = [
   {
     providerName: 'aliyun',
     displayName: '阿里云OSS',

@@ -111,6 +111,7 @@
                 :disabled="!hasPermission('third:email:edit')"
                 :active-value="'active'"
                 :inactive-value="'inactive'"
+                :loading="changingKeys.has(row.id)"
                 @change="handleKeyStatusChange(row)"
               />
             </template>
@@ -252,7 +253,7 @@ const { t } = useI18n()
 // 导入API接口
 import {
   getEmailProviders,
-  addEmailKey,
+  createEmailKey,
   updateEmailKey,
   deleteEmailKey,
   updateEmailKeyStatus
@@ -327,20 +328,6 @@ const getProviderColor = (name: string) => {
 
 // 掩码显示密钥
 const maskKey = (key: string) => key ? '••••••••' : '—'
-
-// // 状态变更
-// const handleStatusChange = async (provider: EmailProvider) => {
-//   try {
-//     // TODO: 调用API更新服务商状态
-//     // await updateEmailProviderStatus(provider.providerName, provider.status)
-//     ElMessage.success('状态更新成功')
-//   } catch (error) {
-//     console.error('状态更新失败:', error)
-//     ElMessage.error('状态更新失败')
-//     // 恢复原状态
-//     provider.status = provider.status === 'active' ? 'inactive' : 'active'
-//   }
-// }
 
 // 管理密钥
 const handleManageKeys = (provider: EmailProvider) => {
@@ -425,21 +412,25 @@ const handleDeleteKey = async (key: EmailKey) => {
     }
   } catch (error) {
     if (error !== 'cancel') {
-      console.error('删除密钥失败:', error)
+
       ElMessage.error(t('thirdEmail.keyDeleteFailed'))
     }
   }
 }
 
 // 密钥状态变更
+const changingKeys = ref(new Set<number>())
 const handleKeyStatusChange = async (key: EmailKey) => {
+  if (changingKeys.value.has(key.id)) return
+  changingKeys.value.add(key.id)
   try {
     await updateEmailKeyStatus(currentProvider.value!.providerName, key.id, key.status)
     ElMessage.success(t('thirdEmail.keyStatusUpdateSuccess'))
-  } catch (error) {
-    console.error('密钥状态更新失败:', error)
+  } catch {
     ElMessage.error(t('thirdEmail.keyStatusUpdateFailed'))
     key.status = key.status === 'active' ? 'inactive' : 'active'
+  } finally {
+    changingKeys.value.delete(key.id)
   }
 }
 
@@ -460,14 +451,6 @@ const handleSubmitKey = async () => {
       await updateEmailKey(currentProvider.value!.providerName, keyForm.id, keyData)
       ElMessage.success(t('thirdEmail.keyUpdateSuccess'))
 
-      // 重新加载所有服务商数据
-      await loadProviders()
-
-      // 更新当前服务商数据
-      const updatedProvider = providerList.value.find(p => p.providerName === currentProvider.value!.providerName)
-      if (updatedProvider) {
-        currentProvider.value = updatedProvider
-      }
     } else {
       // 新增模式
       const keyData = {
@@ -475,7 +458,7 @@ const handleSubmitKey = async () => {
         ...keyForm,
         status: 'active' as const
       }
-      await addEmailKey(keyData)
+      await createEmailKey(keyData)
       ElMessage.success(t('thirdEmail.keyAddSuccess'))
     }
 
@@ -491,7 +474,7 @@ const handleSubmitKey = async () => {
     addKeyDialogVisible.value = false
   } catch (error) {
     if (error !== 'cancel') {
-      console.error('操作密钥失败:', error)
+
       ElMessage.error(t('thirdEmail.keyOperationFailed'))
     }
   } finally {
@@ -538,8 +521,7 @@ const loadProviders = async () => {
   try {
     const providers = await getEmailProviders()
     providerList.value = providers
-  } catch (error) {
-    console.error('加载服务商数据失败:', error)
+  } catch {
     ElMessage.error(t('thirdEmail.loadProvidersFailed'))
   } finally {
     loading.value = false

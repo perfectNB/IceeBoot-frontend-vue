@@ -6,9 +6,7 @@ import { useUserStore } from '@/stores/user'
  * @returns 是否有权限
  */
 export function hasPermission(permission: string): boolean {
-  const userStore = useUserStore()
-  const userPermissions = userStore.permissions || []
-  return userPermissions.includes(permission)
+  return useUserStore().hasPermission(permission)
 }
 
 /**

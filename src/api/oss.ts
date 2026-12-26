@@ -9,7 +9,7 @@ import { isMockEnabled } from '@/config/mock'
 import { MockOSSService } from '@/mock/services/oss'
 
 // OSS密钥相关接口
-export interface OSSKey {
+export interface OssKey {
   id: number
   ossProvider: string
   accessKeyId: string
@@ -24,61 +24,44 @@ export interface OSSKey {
   createTime: string
 }
 
-export interface OSSProvider {
+export interface OssProvider {
   providerName: string
   displayName: string
   description: string
   status: 'active' | 'inactive'
-  keys?: OSSKey[]
+  keys?: OssKey[]
 }
 
 // 获取OSS服务商列表
-export const getOSSProviders = async (): Promise<OSSProvider[]> => {
+export const getOssProviders = async (): Promise<OssProvider[]> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockOSSService.getOSSProviders()
+    return await MockOSSService.getOssProviders()
   } else {
     // 调用真实API
-    return await request.get<OSSProvider[]>('/api/v1/oss-keys')
+    return await request.get<OssProvider[]>('/api/v1/oss-keys')
   }
 }
 
 // 获取OSS服务商详情
-export const getOSSProvider = async (providerName: string): Promise<OSSProvider> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    const providers = await MockOSSService.getOSSProviders()
-    const provider = providers.find(p => p.providerName === providerName)
-    if (!provider) {
-      throw new Error(`OSS服务商 "${providerName}" 不存在`)
-    }
-    return provider
-  } else {
-    // 调用真实API
-    return await request.get<OSSProvider>(`/api/v1/oss-keys/providers/${providerName}`)
-  }
+export const getOssProvider = async (providerName: string): Promise<OssProvider> => {
+  const providers = await getOssProviders()
+  const provider = providers.find(row => row.providerName === providerName)
+  if (!provider) throw new Error(`OSS服务商 "${providerName}" 不存在`)
+  return provider
 }
 
 // 获取OSS密钥列表
-export const getOSSKeys = async (providerName: string): Promise<OSSKey[]> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    const providers = await MockOSSService.getOSSProviders()
-    const provider = providers.find(p => p.providerName === providerName)
-    return provider?.keys || []
-  } else {
-    // 调用真实API - 从完整列表中筛选
-    const response = await request.get<OSSProvider[]>('/api/v1/oss-keys/providers')
-    const provider = response.find(p => p.providerName === providerName)
-    return provider?.keys || []
-  }
+export const getOssKeys = async (providerName: string): Promise<OssKey[]> => {
+  const providers = await getOssProviders()
+  return providers.find(provider => provider.providerName === providerName)?.keys ?? []
 }
 
 // 创建OSS密钥
-export const createOSSKey = async (data: Omit<OSSKey, 'id' | 'createTime'>): Promise<void> => {
+export const createOssKey = async (data: Omit<OssKey, 'id' | 'createTime'>): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    await MockOSSService.addOSSKey(data.ossProvider || '', data)
+    await MockOSSService.createOssKey(data.ossProvider || '', data)
   } else {
     // 调用真实API
     await request.post('/api/v1/oss-keys', data)
@@ -86,16 +69,16 @@ export const createOSSKey = async (data: Omit<OSSKey, 'id' | 'createTime'>): Pro
 }
 
 // 更新OSS密钥
-export const updateOSSKey = async (keyId: number, data: Partial<OSSKey>): Promise<void> => {
+export const updateOssKey = async (keyId: number, data: Partial<OssKey>): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
     // 需要先找到对应的provider
-    const providers = await MockOSSService.getOSSProviders()
-    const provider = providers.find(p => p.keys?.some((k: OSSKey) => k.id === keyId))
+    const providers = await MockOSSService.getOssProviders()
+    const provider = providers.find(p => p.keys?.some((k: OssKey) => k.id === keyId))
     if (!provider) {
       throw new Error(`OSS密钥 "${keyId}" 不存在`)
     }
-    await MockOSSService.updateOSSKey(provider.providerName, keyId, data)
+    await MockOSSService.updateOssKey(provider.providerName, keyId, data)
   } else {
     // 调用真实API - 后端接口是PUT /api/v1/oss-keys，ID包含在请求体中
     const requestData = { ...data, id: keyId }
@@ -104,14 +87,14 @@ export const updateOSSKey = async (keyId: number, data: Partial<OSSKey>): Promis
 }
 
 // 删除OSS密钥（批量删除）
-export const deleteOSSKeys = async (ids: number[]): Promise<boolean> => {
+export const deleteOssKeys = async (ids: number[]): Promise<boolean> => {
   if (isMockEnabled()) {
     // 使用Mock数据
     for (const keyId of ids) {
-      const providers = await MockOSSService.getOSSProviders()
-      const provider = providers.find(p => p.keys?.some((k: OSSKey) => k.id === keyId))
+      const providers = await MockOSSService.getOssProviders()
+      const provider = providers.find(p => p.keys?.some((k: OssKey) => k.id === keyId))
       if (provider) {
-        await MockOSSService.deleteOSSKey(provider.providerName, keyId)
+        await MockOSSService.deleteOssKey(provider.providerName, keyId)
       } else {
         throw new Error(`OSS密钥 "${keyId}" 不存在`)
       }
@@ -127,53 +110,23 @@ export const deleteOSSKeys = async (ids: number[]): Promise<boolean> => {
 }
 
 // 删除单个OSS密钥（兼容性保留）
-export const deleteOSSKey = async (keyId: number): Promise<void> => {
-  await deleteOSSKeys([keyId])
+export const deleteOssKey = async (keyId: number): Promise<void> => {
+  await deleteOssKeys([keyId])
 }
 
-// 启用OSS密钥
-export const enableOSSKey = async (keyId: number): Promise<void> => {
+async function setOssKeyStatus(keyId: number, status: 'active' | 'inactive', providerName?: string): Promise<void> {
   if (isMockEnabled()) {
-    // 使用Mock数据
-    // 需要先找到对应的provider
-    const providers = await MockOSSService.getOSSProviders()
-    const provider = providers.find(p => p.keys?.some((k: OSSKey) => k.id === keyId))
-    if (!provider) {
-      throw new Error(`OSS密钥 "${keyId}" 不存在`)
-    }
-    await MockOSSService.updateOSSKey(provider.providerName, keyId, { status: 'active' })
-  } else {
-    // 调用真实API
-    await request.put(`/api/v1/oss-keys/${keyId}/enable`)
+    const provider = providerName ?? (await getOssProviders()).find(row => row.keys?.some(key => key.id === keyId))?.providerName
+    if (!provider) throw new Error(`OSS密钥 "${keyId}" 不存在`)
+    return MockOSSService.updateOssKeyStatus(provider, keyId, status)
   }
+  await request.put(`/api/v1/oss-keys/${keyId}/status`, { status })
 }
 
-// 禁用OSS密钥
-export const disableOSSKey = async (keyId: number): Promise<void> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    // 需要先找到对应的provider
-    const providers = await MockOSSService.getOSSProviders()
-    const provider = providers.find(p => p.keys?.some((k: OSSKey) => k.id === keyId))
-    if (!provider) {
-      throw new Error(`OSS密钥 "${keyId}" 不存在`)
-    }
-    await MockOSSService.updateOSSKey(provider.providerName, keyId, { status: 'inactive' })
-  } else {
-    // 调用真实API
-    await request.put(`/api/v1/oss-keys/${keyId}/disable`)
-  }
-}
-
-// 兼容性函数 - 保持向后兼容
-export const addOSSKey = createOSSKey
-export const updateOSSKeyStatus = async (providerName: string, keyId: number, status: 'active' | 'inactive'): Promise<void> => {
-  if (status === 'active') {
-    await enableOSSKey(keyId)
-  } else {
-    await disableOSSKey(keyId)
-  }
-}
+export const enableOssKey = (keyId: number) => setOssKeyStatus(keyId, 'active')
+export const disableOssKey = (keyId: number) => setOssKeyStatus(keyId, 'inactive')
+export const updateOssKeyStatus = (providerName: string, keyId: number, status: 'active' | 'inactive') =>
+  setOssKeyStatus(keyId, status, providerName)
 
 // OSS文件接口
 export interface OssFile {
@@ -250,10 +203,10 @@ export interface UploadFileParams {
 }
 
 // 获取存储桶列表
-export const getBucketList = async (params: BucketQueryParams): Promise<PageResult<OssBucket>> => {
+export const getBucketPage = async (params: BucketQueryParams): Promise<PageResult<OssBucket>> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockOSSService.getBucketList(params)
+    return await MockOSSService.getBucketPage(params)
   } else {
     // 调用真实API
     return await request.get<PageResult<OssBucket>>('/api/v1/oss-files/buckets', params)
@@ -305,10 +258,10 @@ export const deleteBuckets = async (ids: number[]): Promise<boolean> => {
 }
 
 // 获取文件列表
-export const getFileList = async (params: FileQueryParams): Promise<PageResult<OssFile>> => {
+export const getFilePage = async (params: FileQueryParams): Promise<PageResult<OssFile>> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockOSSService.getFileList(params)
+    return await MockOSSService.getFilePage(params)
   } else {
     // 调用真实API
     return await request.get<PageResult<OssFile>>('/api/v1/oss-files', params)
@@ -405,47 +358,18 @@ export const getDownloadUrl = async (id: number): Promise<string> => {
     const blob = await MockOSSService.downloadFile(id)
     // 为Mock数据创建临时URL
     return window.URL.createObjectURL(blob)
-  } else {
-    try {
-      // 调用真实API - 获取下载链接
-      const response = await request.get<DownloadFileResponse>(`/api/v1/oss-files/download/${id}`)
-      const apiResponse = response as unknown as DownloadFileResponse
-
-      if (!apiResponse || !apiResponse.success) {
-        throw new Error(apiResponse?.message || '获取下载链接失败')
-      }
-
-      // 返回下载链接（在message字段中）
-      return apiResponse.message
-    } catch (error: unknown) {
-      const err = error as Error & { response?: { status?: number, data?: unknown } }
-
-      // 检查是否是HTTP错误
-      if (err.response) {
-        if (err.response.status === 404) {
-          throw new Error('文件不存在或已被删除')
-        } else if (err.response.status === 403) {
-          throw new Error('没有权限下载该文件')
-        } else {
-          throw new Error(`获取下载链接失败：HTTP ${err.response.status}`)
-        }
-      }
-
-      throw new Error('获取下载链接失败：' + (err.message || '未知错误'))
-    }
   }
+
+  // 统一请求层已将 R.ok(String) 的 message 或 result 解包为字符串。
+  const url = await request.get<string>(`/api/v1/oss-files/download/${id}`)
+  if (typeof url !== 'string' || !url.trim()) throw new Error('未返回文件下载地址')
+  return url
 }
 
-// 下载文件 - 通过链接下载为Blob（保持向后兼容）
-export const downloadFile = async (id: number): Promise<Blob> => {
-  if (isMockEnabled()) {
-    // Mock模式下直接返回Blob
-    return await MockOSSService.downloadFile(id)
-  } else {
-    // 真实API模式下，OSS链接存在CORS问题，无法直接fetch
-    // 建议使用 downloadFileByUrl 或 downloadAndSaveFile 方法
-    throw new Error('OSS链接存在CORS限制，请使用 downloadFileByUrl 或 downloadAndSaveFile 方法进行下载')
-  }
+// 从后端直接下载文件内容。
+export const downloadFile = (id: number): Promise<Blob> => {
+  if (isMockEnabled()) return MockOSSService.downloadFile(id)
+  return request.download(`/api/v1/oss-files/download/direct/${id}`)
 }
 
 // 直接通过链接下载文件（推荐使用）
@@ -454,7 +378,7 @@ export const downloadFileByUrl = async (id: number): Promise<void> => {
     const downloadUrl = await getDownloadUrl(id)
 
     // 直接打开下载链接
-    window.open(downloadUrl, '_blank')
+    window.open(downloadUrl, '_blank', 'noopener,noreferrer')
   } catch (error) {
     throw error
   }
@@ -481,6 +405,7 @@ export const downloadAndSaveFile = async (id: number, fileName?: string): Promis
 
     // 设置target为_blank以确保在新窗口打开（某些浏览器需要）
     link.target = '_blank'
+    link.rel = 'noopener noreferrer'
 
     // 触发下载
     document.body.appendChild(link)
@@ -497,3 +422,48 @@ export const downloadAndSaveFile = async (id: number, fileName?: string): Promis
     throw error
   }
 }
+
+/** @deprecated 请使用 OssKey。 */
+export type OSSKey = OssKey
+
+/** @deprecated 请使用 OssProvider。 */
+export type OSSProvider = OssProvider
+
+/** @deprecated 请使用 getOssProviders。 */
+export const getOSSProviders = getOssProviders
+
+/** @deprecated 请使用 getOssProvider。 */
+export const getOSSProvider = getOssProvider
+
+/** @deprecated 请使用 getOssKeys。 */
+export const getOSSKeys = getOssKeys
+
+/** @deprecated 请使用 createOssKey。 */
+export const createOSSKey = createOssKey
+
+/** @deprecated 请使用 updateOssKey。 */
+export const updateOSSKey = updateOssKey
+
+/** @deprecated 请使用 deleteOssKeys。 */
+export const deleteOSSKeys = deleteOssKeys
+
+/** @deprecated 请使用 deleteOssKey。 */
+export const deleteOSSKey = deleteOssKey
+
+/** @deprecated 请使用 enableOssKey。 */
+export const enableOSSKey = enableOssKey
+
+/** @deprecated 请使用 disableOssKey。 */
+export const disableOSSKey = disableOssKey
+
+/** @deprecated 请使用 updateOssKeyStatus。 */
+export const updateOSSKeyStatus = updateOssKeyStatus
+
+/** @deprecated 请使用 createOssKey。 */
+export const addOSSKey = createOssKey
+
+/** @deprecated 请使用 getBucketPage。 */
+export const getBucketList = getBucketPage
+
+/** @deprecated 请使用 getFilePage。 */
+export const getFileList = getFilePage

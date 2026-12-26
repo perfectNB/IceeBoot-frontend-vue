@@ -4,7 +4,7 @@ import { mockDelay, mockLog } from '@/config/mock'
 
 export class MockRedisService {
   // 获取Redis键列表
-  static async getRedisKeys(params: RedisQueryParams): Promise<RedisResponse> {
+  static async getRedisKeyPage(params: RedisQueryParams): Promise<RedisResponse> {
     await mockDelay()
     mockLog('获取Redis键列表', params)
     
@@ -97,4 +97,7 @@ export class MockRedisService {
     }
     return { ...item }
   }
+
+  /** @deprecated 请使用 getRedisKeyPage。 */
+  static getRedisKeys = MockRedisService.getRedisKeyPage
 }

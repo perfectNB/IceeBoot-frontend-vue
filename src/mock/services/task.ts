@@ -4,7 +4,7 @@ import type { Task, TaskQueryParams, TaskResponse } from '@/api/task'
 
 export class MockTaskService {
   // 获取任务列表
-  static async getTasks(params: TaskQueryParams): Promise<TaskResponse> {
+  static async getTaskPage(params: TaskQueryParams): Promise<TaskResponse> {
     const { pageNum = 1, pageSize = 20, name, status } = params
     
     // 过滤数据
@@ -117,20 +117,22 @@ export class MockTaskService {
     }
   }
   
-  // 删除任务
-  static async deleteTask(id: string): Promise<void> {
-    const index = taskData.findIndex(item => item.id === id)
-    if (index > -1) {
-      taskData.splice(index, 1)
-    }
+  static async deleteTasks(ids: string[]): Promise<void> {
+    const selected = new Set(ids)
+    const remaining = taskData.filter(task => !selected.has(task.id))
+    taskData.splice(0, taskData.length, ...remaining)
   }
-  
+
+  static deleteTask(id: string): Promise<void> {
+    return this.deleteTasks([id])
+  }
+
   // 启动任务
   static async startTask(id: string): Promise<void> {
     const index = taskData.findIndex(item => item.id === id)
     if (index > -1) {
       const now = new Date().toISOString().replace('T', ' ').substring(0, 19)
-      taskData[index].status = 'running'
+      taskData[index].status = 'active'
       taskData[index].lastExecuteTime = now
       taskData[index].updateTime = now
     }
@@ -141,8 +143,11 @@ export class MockTaskService {
     const index = taskData.findIndex(item => item.id === id)
     if (index > -1) {
       const now = new Date().toISOString().replace('T', ' ').substring(0, 19)
-      taskData[index].status = 'stopped'
+      taskData[index].status = 'inactive'
       taskData[index].updateTime = now
     }
   }
+
+  /** @deprecated 请使用 getTaskPage。 */
+  static getTasks = MockTaskService.getTaskPage
 }

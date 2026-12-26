@@ -1,3 +1,4 @@
+import { effectiveUser } from './grants'
 import type { LoginForm, LoginResponse, User } from '@/types'
 import { useUserStore } from '@/stores/user'
 import { mockLoginUsers, mockUsers } from '../data/user'
@@ -15,7 +16,7 @@ export function demoUserId() {
 function tokens(user: User): LoginResponse {
   const suffix = user.id + '-' + Date.now()
   return { accessToken: 'mock-token-' + suffix, refreshToken: 'mock-refresh-' + suffix,
-    user, tokenType: 'Bearer', expires: Date.now() + 24 * 60 * 60 * 1000 }
+    user: effectiveUser(user), tokenType: 'Bearer', expires: Date.now() + 24 * 60 * 60 * 1000 }
 }
 
 export const MockAuthService = {

@@ -21,6 +21,8 @@
 
 ---
 
+新维护者可以先按[管理台开发与联调](../docs/development.md)跑通页面、权限、记忆回执与构建验证。
+
 ## 项目概述
 
 **项目名称：** IceeBoot Frontend Vue

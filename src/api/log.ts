@@ -1,3 +1,4 @@
+import type { PageResult } from '@/types'
 import { request } from '@/utils/request'
 import { isMockEnabled } from '@/config/mock'
 import { MockLogService } from '@/mock/services/log'
@@ -24,21 +25,13 @@ export interface LogQueryParams {
   [key: string]: unknown
 }
 
-export interface LogResponse {
-  records: LogItem[]
-  total: number
-  current: number
-  size: number
-  pages: number
-  hasPrevious: boolean
-  hasNext: boolean
-}
+export type LogResponse = PageResult<LogItem>
 
 // 获取日志列表
-export const getLogs = async (params: LogQueryParams): Promise<LogResponse> => {
+export const getLogPage = async (params: LogQueryParams): Promise<LogResponse> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockLogService.getLogs(params)
+    return await MockLogService.getLogPage(params)
   } else {
     // 调用真实API
     return await request.get<LogResponse>('/api/v1/logs', params)
@@ -72,11 +65,9 @@ export const batchDeleteLogs = async (ids: string[]): Promise<void> => {
 
 // 清空日志
 export const clearLogs = async (params?: { level?: string; beforeDate?: string }): Promise<void> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    await MockLogService.clearLogs(params)
-  } else {
-    // 调用真实API
-    await request.delete('/api/v1/logs/clear', params)
-  }
+  if (isMockEnabled()) return MockLogService.clearLogs(params)
+  throw new Error('当前后端不支持按条件清空日志，请选择日志后按 ID 删除。')
 }
+
+/** @deprecated 请使用 getLogPage。 */
+export const getLogs = getLogPage

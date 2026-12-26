@@ -1,3 +1,5 @@
+import workbench from './workbench'
+import agentMemory from './agentMemory'
 import common from './common'
 import layout from './layout'
 import login from './login'
@@ -36,6 +38,8 @@ import payRecord from './payRecord'
 import documentation from './documentation'
 
 export default {
+  workbench,
+  agentMemory,
   common,
   layout,
   login,

@@ -1,7 +1,7 @@
 <template>
   <div class="user-management admin-page">
     <AdminPageHeader :title="t('userManagement.pageTitle')" :description="t('userManagement.pageDescription')">
-      <el-button type="primary" @click="handleCreate" v-if="hasPermission('system:user:view')">
+      <el-button type="primary" @click="handleCreate" v-if="hasPermission('system:user:create')">
         <el-icon><Plus /></el-icon>
         {{ t('userManagement.createUser') }}
       </el-button>
@@ -16,6 +16,7 @@
       </el-button>
       <el-button @click="handleExport"
                  v-if="hasPermission('system:user:export')"
+                 :disabled="loading || !tableData.length"
       >
         <el-icon><Download /></el-icon>
         {{ t('userManagement.export') }}
@@ -96,7 +97,7 @@
         style="width: 100%"
         @selection-change="handleSelectionChange"
       >
-        <el-table-column type="selection" width="55" />
+        <el-table-column type="selection" width="55" :selectable="(row: User) => row.username !== 'admin'" />
         <el-table-column prop="id" label="ID" width="80" />
         <el-table-column :label="t('userManagement.avatar')" width="80">
           <template #default="{ row }">
@@ -114,12 +115,12 @@
             <div v-if="row.roleList && row.roleList.length > 0">
               <el-tag
                 v-for="role in row.roleList"
-                :key="role.id"
-                :type="getRoleType(role.code)"
+                :key="typeof role === 'string' ? role : role.id"
+                :type="getRoleType(typeof role === 'string' ? role : role.code)"
                 size="small"
                 style="margin-right: 4px; margin-bottom: 2px;"
               >
-                {{ role.name }}
+                {{ typeof role === 'string' ? role : role.name }}
               </el-tag>
             </div>
             <span v-else class="text-gray-400">{{ t('userManagement.noRole') }}</span>
@@ -129,6 +130,7 @@
           <template #default="{ row }">
             <el-switch
               v-model="row.status"
+              :disabled="!hasPermission('system:user:status:api') || changingStatus.has(row.id)"
               :active-value="'active'"
               :inactive-value="'inactive'"
               @change="handleStatusChange(row)"
@@ -143,6 +145,7 @@
               type="primary"
               size="small"
               :icon="Edit"
+              v-if="hasPermission('system:user:edit')"
               @click="handleEdit(row)"
             >
               {{ t('userManagement.edit') }}
@@ -151,6 +154,7 @@
               type="warning"
               size="small"
               :icon="Key"
+              v-if="hasPermission('system:user:reset:password')"
               @click="handleResetPassword(row)"
             >
               {{ t('userManagement.resetPassword') }}
@@ -258,6 +262,7 @@
 </template>
 
 <script setup lang="ts">
+import { useLatestLoad } from '@/composables/useLatestLoad'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, reactive, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -273,7 +278,7 @@ import {
 } from '@element-plus/icons-vue'
 import type { User } from '@/types'
 import {
-  getUserList,
+  getUserPage,
   createUser,
   updateUser,
   deleteUser,
@@ -282,7 +287,7 @@ import {
 } from '@/api'
 import { deleteUsers } from '@/api/user'
 import { getAllRoles } from '@/api/role'
-import {hasPermission} from "@/utils/permission.ts";
+import { hasPermission } from '@/utils/permission'
 
 const { t } = useI18n()
 
@@ -306,7 +311,6 @@ interface UserForm {
 }
 
 // 响应式数据
-const loading = ref(false)
 const submitting = ref(false)
 const dialogVisible = ref(false)
 const isEdit = ref(false)
@@ -389,10 +393,9 @@ const getRoleType = (role: string) => {
 
 
 // 加载用户数据
-const loadUsers = async () => {
-  loading.value = true
-  try {
-    console.log('发送分页参数:', {
+const { loading, load: loadUsers } = useLatestLoad(
+  () => {
+    return getUserPage({
       pageNum: pagination.current,
       pageSize: pagination.size,
       username: searchForm.username,
@@ -401,28 +404,16 @@ const loadUsers = async () => {
       phone: searchForm.phone,
       status: searchForm.status
     })
-    const result = await getUserList({
-      pageNum: pagination.current,
-      pageSize: pagination.size,
-      username: searchForm.username,
-      nickname: searchForm.nickname,
-      email: searchForm.email,
-      phone: searchForm.phone,
-      status: searchForm.status
-    })
-    console.log('API返回结果:', result)
+  },
+  result => {
     tableData.value = result.records
     pagination.total = result.total
     pagination.pages = result.pages
     pagination.current = result.current
     pagination.size = result.size
-  } catch (error) {
-    console.error('加载用户数据失败:', error)
-    ElMessage.error(t('userManagement.loadUsersFailed'))
-  } finally {
-    loading.value = false
-  }
-}
+  },
+  () => ElMessage.error(t('userManagement.loadUsersFailed')),
+)
 
 
 
@@ -445,37 +436,29 @@ const handleReset = () => {
 }
 
 // 新建用户
-const handleCreate = async () => {
-  isEdit.value = false
-  resetForm()
-
-  // 加载所有角色选项
-  await loadRoles()
-
-  dialogVisible.value = true
-}
-
-// 加载角色数据
-const loadRoles = async () => {
+let editorRequest = 0
+const loadEditorRoles = async (request: number) => {
   try {
     const roles = await getAllRoles()
-    roleOptions.value = roles.map(role => ({
-      label: role.name,
-      value: role.code,
-      id: role.id
-    }))
-  } catch (error) {
-    console.error('加载角色数据失败:', error)
-    ElMessage.error(t('userManagement.loadRolesFailed'))
+    if (request !== editorRequest) return false
+    roleOptions.value = roles.map(role => ({ label: role.name, value: role.code, id: role.id }))
+    return true
+  } catch {
+    if (request === editorRequest) ElMessage.error(t('userManagement.loadRolesFailed'))
+    return false
   }
 }
 
-// 编辑用户
-const handleEdit = async (row: User) => {
-  isEdit.value = true
+const handleCreate = async () => {
+  if (!await loadEditorRoles(++editorRequest)) return
+  isEdit.value = false
+  resetForm()
+  dialogVisible.value = true
+}
 
-  // 先加载所有角色选项
-  await loadRoles()
+const handleEdit = async (row: User) => {
+  if (!await loadEditorRoles(++editorRequest)) return
+  isEdit.value = true
 
   // 处理角色回显，支持Role对象数组和字符串数组两种格式
   let userRoles: string[] = []
@@ -591,7 +574,9 @@ const handleResetPassword = async (row: User) => {
 }
 
 // 状态变更
+const changingStatus = reactive(new Set<User['id']>())
 const handleStatusChange = async (row: User) => {
+  changingStatus.add(row.id)
   try {
     await updateUserStatus(row.id, row.status!)
     const statusText = row.status === 'active' ? t('userManagement.active') : t('userManagement.inactive')
@@ -601,12 +586,32 @@ const handleStatusChange = async (row: User) => {
     row.status = row.status === 'active' ? 'inactive' : 'active'
     console.error('状态更新失败:', error)
     ElMessage.error(t('userManagement.statusUpdateFailed'))
+  } finally {
+    changingStatus.delete(row.id)
   }
 }
 
 // 导出
 const handleExport = () => {
-  ElMessage.info(t('userManagement.exportInProgress'))
+  const headers = ['ID', ...['username', 'nickname', 'email', 'phone', 'role', 'status',
+    'lastLogin', 'createTime'].map(key => t('userManagement.' + key))]
+  const rows = tableData.value.map(user => [
+    user.id, user.username, user.nickname, user.email, user.phone,
+    user.roleList?.map(role => typeof role === 'string' ? role : role.name).join(', '),
+    user.status ? t('userManagement.' + user.status) : '', user.lastLoginTime, user.createTime,
+  ])
+  const csvCell = (value: unknown) => {
+    const raw = String(value ?? '')
+    const text = /^\s*[=+@-]|^[\t\r\n]/.test(raw) ? "'" + raw : raw
+    return '"' + text.replace(/"/g, '""') + '"'
+  }
+  const csv = [headers, ...rows].map(row => row.map(csvCell).join(',')).join('\r\n')
+  const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = 'users-page-' + pagination.current + '.csv'
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 // 选择变更
@@ -629,12 +634,11 @@ const handleCurrentChange = (page: number) => {
 
 // 提交表单
 const handleSubmit = async () => {
-  if (!formRef.value) return
+  if (!formRef.value || submitting.value) return
 
   try {
-    await formRef.value.validate()
-
     submitting.value = true
+    if (!await formRef.value.validate().catch(() => false)) return
 
     // 将角色代码转换为角色ID
     const roleIds = userForm.roles.map(roleCode => {
@@ -672,8 +676,8 @@ const handleSubmit = async () => {
 
     // 自动关闭弹窗
     dialogVisible.value = false
-  } catch {
-    // 表单验证失败
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : t('userManagement.saveFailed'))
   } finally {
     submitting.value = false
   }

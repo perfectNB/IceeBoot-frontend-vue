@@ -39,7 +39,7 @@ export const capabilities: Capability[] = [{
   tool: { kind: 'HTTP', url: 'https://example.invalid/search', method: 'POST', headers: {}, inputSchema: {}, script: '', projectApi: false, permissionCode: '' },
 }, {
   id: 5, kind: 'SANDBOX', code: 'demo-workspace', name: '演示工作区', description: '本地预览模板', enabled: true,
-  sandbox: { templateId: 'demo-template', timeoutSeconds: 60 },
+  sandbox: { provider: 'aliyun-e2b', templateId: 'demo-template', timeoutSeconds: 60 },
 }]
 const draft: AgentSpec = {
   id: 1, name: '运行助手', code: 'ops-demo', description: '用于体验对话、版本与运行记录。', avatar: '', prompt: '帮助阅读运行日志。',

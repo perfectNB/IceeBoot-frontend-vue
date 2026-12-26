@@ -5,18 +5,20 @@ const vm = require('node:vm')
 const ts = require('typescript')
 const vue = require('vue')
 // 模拟同一标签页重载和账号切换。
-function page(api, permissions=()=>true, sessionStorage, owner=1, timer=()=>0) {
- api = { sessions: async()=>[], files: async()=>[], ...api }
+function page(api, permissions=()=>true, sessionStorage, owner=1, timer=()=>0, storage=new Map()) {
+ api = { getSessions: async()=>[], getFiles: async()=>[], ...api }
  if (!api.invokeStream) api.invokeStream = (code, text, session) => api.invoke?.(code, text, session)
  const unmount=[]
  const source=fs.readFileSync(__dirname+'/../src/pages/admin/agent-console/components/AgentConversation.vue','utf8').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]+`
- export const state={chosenSkills,continuePlan,select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,interactionSignal,interactionRun,loadTrace,stop,streamError,showTrace,eventFailed,upload,pasteImage,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
+ export const state={receiptLabels,chosenSkills,continuePlan,select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,interactionSignal,interactionRun,loadTrace,stop,streamError,showTrace,eventFailed,placement,setPlacement,inlineRunId,toggleTrace,upload,pasteImage,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
- const context={exports:{},URL,sessionStorage,AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:timer,clearTimeout:()=>{},require:(name)=>{
+ const context={exports:{},URL,sessionStorage,localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:timer,clearTimeout:()=>{},require:(name)=>{
   if(name==='vue') return {...vue,onMounted:()=>{},onBeforeUnmount:(fn)=>unmount.push(fn)}
   if(name==='markdown-it') return {default:require('markdown-it')}
   if(name==='element-plus') return {ElMessage:{error:()=>{},warning:()=>{}},ElMessageBox:{confirm:async()=>{}}}
+  if(name==='../message-format') return require('jiti').createJiti(__filename)('../src/pages/admin/agent-console/message-format.ts')
   if(name==='@/stores/user') return {useUserStore:()=>({user:{id:owner}})}
+  if(name==='../run-metrics') return require('jiti').createJiti(__filename)('../src/pages/admin/agent-console/run-metrics.ts')
   if(name==='@/api/agentConsole') return {agentConsole:api}
   if(name==='@/utils/permission') return {hasPermission:permissions}
   throw Error(name)
@@ -27,7 +29,7 @@ function page(api, permissions=()=>true, sessionStorage, owner=1, timer=()=>0) {
 const session=(id)=>({agentId:7,sessionId:id,title:id,version:1})
 test('restored session is reused for consecutive messages and history is reloaded',async()=>{
  const calls=[]
- const {s}=page({messages:async()=>[],invoke:async(...args)=>calls.push(args)})
+ const {s}=page({getMessages:async()=>[],invoke:async(...args)=>calls.push(args)})
  await s.select(session('saved'))
  s.input.value='first';await s.send()
  s.input.value='second';await s.send()
@@ -37,7 +39,7 @@ test('restored session is reused for consecutive messages and history is reloade
 })
 test('late history from a previous selection cannot replace current messages',async()=>{
  let resolve
- const {s}=page({messages:async(id,session)=>session==='old'?new Promise(r=>resolve=r):[{id:2,content:'new'}]})
+ const {s}=page({getMessages:async(id,session)=>session==='old'?new Promise(r=>resolve=r):[{id:2,content:'new'}]})
  const previous=s.select(session('old'))
  await s.select(session('new'))
  resolve([{id:1,content:'old'}]);await previous
@@ -45,7 +47,7 @@ test('late history from a previous selection cannot replace current messages',as
 })
 test('history failure prevents sending and a retry restores the conversation',async()=>{
  let failing=true,calls=0
- const {s}=page({messages:async()=>{if(failing)throw Error('offline');return []},invoke:async()=>calls++})
+ const {s}=page({getMessages:async()=>{if(failing)throw Error('offline');return []},invoke:async()=>calls++})
  await s.select(session('saved'));s.input.value='question';await s.send()
  assert.equal(calls,0)
  failing=false;await s.select(session('saved'));s.input.value='question';await s.send()
@@ -53,7 +55,7 @@ test('history failure prevents sending and a retry restores the conversation',as
 })
 test('failed send retains the input and reloads stored execution status',async()=>{
  let requests=0
- const {s}=page({messages:async()=>++requests===1?[]:[{id:1,status:'FAILED',content:''}],invoke:async()=>{throw Error('failed')}})
+ const {s}=page({getMessages:async()=>++requests===1?[]:[{id:1,status:'FAILED',content:''}],invoke:async()=>{throw Error('failed')}})
  await s.select(session('saved'));s.input.value='retry me';await s.send()
  assert.equal(s.input.value,'retry me')
  assert.equal(s.messages.value[0].status,'FAILED')
@@ -62,7 +64,7 @@ test('failed send retains the input and reloads stored execution status',async()
 
 test('history search filters titles without changing the selected conversation',async()=>{
  const rows=[{...session('first'),title:'项目计划'},{...session('second'),title:'代码审查'}]
- const {s}=page({sessions:async()=>rows,messages:async()=>[]})
+ const {s}=page({getSessions:async()=>rows,getMessages:async()=>[]})
  await s.loadSessions()
  s.sessionQuery.value='  审查  '
  assert.equal(s.visibleSessions.value.length,1)
@@ -89,7 +91,7 @@ test('messages and answer deltas appear before completion; child output stays in
  let emit,finish
  const stored=[{id:10,runId:'run1',role:'user',content:'question',status:'SUCCEEDED'},{id:11,runId:'run1',role:'assistant',content:'final answer',status:'SUCCEEDED'}]
  let reads=0
- const {s}=page({messages:async()=>++reads===1?[]:stored,invokeStream:async(code,text,id,onEvent)=>{emit=onEvent;await new Promise(r=>finish=r)}})
+ const {s}=page({getMessages:async()=>++reads===1?[]:stored,invokeStream:async(code,text,id,onEvent)=>{emit=onEvent;await new Promise(r=>finish=r)}})
  await s.select(session('saved'));s.input.value='question';const pending=s.send()
  await new Promise(setImmediate)
  assert.equal(s.messages.value[0].content,'question');assert.equal(s.sending.value,true)
@@ -105,7 +107,7 @@ test('messages and answer deltas appear before completion; child output stays in
 test('stop targets current run and interrupted streams retain the question for retry',async()=>{
  let emit,finish,cancelled
  let reads=0
- const {s}=page({messages:async()=>++reads===1?[]:[{id:2,runId:'run1',role:'assistant',content:'partial',status:'CANCELLED'}],
+ const {s}=page({getMessages:async()=>++reads===1?[]:[{id:2,runId:'run1',role:'assistant',content:'partial',status:'CANCELLED'}],
   invokeStream:async(code,text,id,onEvent)=>{emit=onEvent;await new Promise(r=>finish=r)},cancelRun:async id=>{cancelled=id}})
  await s.select(session('saved'));s.input.value='question';const pending=s.send();await new Promise(setImmediate)
  emit(progress('RUN_STARTED',1));await s.stop();assert.equal(cancelled,'run1')
@@ -114,7 +116,7 @@ test('stop targets current run and interrupted streams retain the question for r
 })
 test('unmount aborts an active stream and late progress cannot mutate messages',async()=>{
  let emit,signal,finish
- const {s,unmount}=page({messages:async()=>[],invokeStream:async(code,text,id,onEvent,abort)=>{emit=onEvent;signal=abort;await new Promise(r=>finish=r)}})
+ const {s,unmount}=page({getMessages:async()=>[],invokeStream:async(code,text,id,onEvent,abort)=>{emit=onEvent;signal=abort;await new Promise(r=>finish=r)}})
  await s.select(session('saved'));s.input.value='question';const pending=s.send();await new Promise(setImmediate)
  unmount();assert.equal(signal.aborted,true)
  emit(progress('TEXT_DELTA',1,{text:'late response'}));s.flushStreaming()
@@ -123,7 +125,7 @@ test('unmount aborts an active stream and late progress cannot mutate messages',
 })
 test('late historical trace cannot replace a different selected conversation',async()=>{
  let resolve
- const {s}=page({messages:async()=>[],progress:async()=>new Promise(r=>resolve=r)})
+ const {s}=page({getMessages:async()=>[],getProgress:async()=>new Promise(r=>resolve=r)})
  await s.select(session('old'));const previous=s.loadTrace({runId:'old_run'})
  await s.select(session('new'));resolve([progress('RUN_STARTED',1)]);await previous
  assert.equal(s.traces.value.old_run,undefined)
@@ -131,7 +133,7 @@ test('late historical trace cannot replace a different selected conversation',as
 
 test('provider analysis streams separately and remains visible when history permission is stale',async()=>{
  let emit,finish,queries=0
- const {s}=page({messages:async()=>[],progress:async()=>{queries++;return []},invokeStream:async(code,text,id,onEvent)=>{emit=onEvent;await new Promise(r=>finish=r)}},code=>code!=='ai:session:events:api')
+ const {s}=page({getMessages:async()=>[],getProgress:async()=>{queries++;return []},invokeStream:async(code,text,id,onEvent)=>{emit=onEvent;await new Promise(r=>finish=r)}},code=>code!=='ai:session:events:api')
  await s.select(session('saved'));s.input.value='question';const pending=s.send();await new Promise(setImmediate)
  emit(progress('RUN_STARTED',1));emit(progress('MODEL_STARTED',2));emit(progress('REASONING_DELTA',3,{callId:'analysis',text:'模型返回的分析片段'}));s.flushStreaming()
  assert.equal(s.showTrace({runId:'run1'}),true)
@@ -146,7 +148,7 @@ test('provider analysis streams separately and remains visible when history perm
 
 test('uploads stay in the selected session and oversized batches are rejected before transport',async()=>{
  const calls=[]
- const {s}=page({messages:async()=>[],uploadFile:async(id,sid,file)=>{calls.push([id,sid,file.name]);return {id:'file-1',name:file.name,sizeBytes:file.size,kind:'ATTACHMENT'}}})
+ const {s}=page({getMessages:async()=>[],uploadFile:async(id,sid,file)=>{calls.push([id,sid,file.name]);return {id:'file-1',name:file.name,sizeBytes:file.size,kind:'ATTACHMENT'}}})
  await s.select(session('files'))
  const picker={files:[{name:'data.csv',size:1024}],value:'selected'}
  await s.upload({target:picker})
@@ -158,7 +160,7 @@ test('uploads stay in the selected session and oversized batches are rejected be
 })
 test('PDF and Word files can be added together in the current conversation', async () => {
   const { s } = page({
-    messages: async () => [],
+    getMessages: async () => [],
     uploadFile: async (_, sessionId, file) => ({
       id: sessionId + '/' + file.name, name: file.name, sizeBytes: file.size, kind: 'ATTACHMENT',
     }),
@@ -170,7 +172,7 @@ test('PDF and Word files can be added together in the current conversation', asy
 })
 test('a conversation cannot switch during an attachment upload',async()=>{
  let resolve
- const {s}=page({messages:async()=>[],uploadFile:()=>new Promise(r=>resolve=r)})
+ const {s}=page({getMessages:async()=>[],uploadFile:()=>new Promise(r=>resolve=r)})
  await s.select(session('original'))
  const pending=s.upload({target:{files:[{name:'file',size:1}],value:'selected'}})
  await s.select(session('other'))
@@ -180,7 +182,7 @@ test('a conversation cannot switch during an attachment upload',async()=>{
 })
 test('recovery prepares an editable fresh session without invoking the model',async()=>{
  let invokes=0
- const {s}=page({messages:async()=>[],recover:async()=>({session:{...session('retry'),version:1},input:'task plus previous context',attachments:[{id:'copy',name:'data',sizeBytes:10,kind:'ATTACHMENT'}]}),invoke:async()=>invokes++})
+ const {s}=page({getMessages:async()=>[],recover:async()=>({session:{...session('retry'),version:1},input:'task plus previous context',attachments:[{id:'copy',name:'data',sizeBytes:10,kind:'ATTACHMENT'}]}),invoke:async()=>invokes++})
  await s.select(session('failed'))
  await s.recover({runId:'failed-run'})
  assert.equal(s.current.value.sessionId,'retry')
@@ -191,7 +193,7 @@ test('recovery prepares an editable fresh session without invoking the model',as
 })
 test('reused generated files are removed from the next request without deleting history',async()=>{
  let deletes=0
- const {s}=page({messages:async()=>[],deleteFile:async()=>deletes++})
+ const {s}=page({getMessages:async()=>[],deleteFile:async()=>deletes++})
  await s.select(session('files'))
  s.reuseFile({id:'artifact',name:'report',sizeBytes:100,kind:'ARTIFACT'})
  await s.removeAttachment(s.pendingAttachments.value[0])
@@ -202,7 +204,7 @@ test('reused generated files are removed from the next request without deleting 
 test('inspector opens the requested historical turn using the selected session scope',async()=>{
  const calls=[]
  const rows=[{id:1,runId:'older',role:'assistant',createTime:'2026-11-12T12:00:00Z'},{id:2,runId:'latest',role:'assistant',createTime:'2026-11-12T12:01:00Z'}]
- const {s}=page({messages:async()=>rows,progress:async()=>[],files:async(id,sid,run)=>{calls.push([id,sid,run]);return run?[{id:run+'-file',name:'report',sizeBytes:1,kind:'ARTIFACT'}]:[]}})
+ const {s}=page({getMessages:async()=>rows,getProgress:async()=>[],getFiles:async(id,sid,run)=>{calls.push([id,sid,run]);return run?[{id:run+'-file',name:'report',sizeBytes:1,kind:'ARTIFACT'}]:[]}})
  await s.select(session('owned'))
  await s.openInspector('files',rows[0])
  assert.equal(s.inspectorOpen.value,true)
@@ -213,7 +215,7 @@ test('inspector opens the requested historical turn using the selected session s
 })
 test('late inspector data from a previous session cannot populate the new session',async()=>{
  let finish
- const {s}=page({messages:async(id,sid)=>[{id:1,runId:sid+'-run',role:'assistant',createTime:'2026-11-12T12:00:00Z'}],progress:async()=>[],files:async(id,sid,run)=>sid==='old'&&run?new Promise(resolve=>finish=resolve):[]})
+ const {s}=page({getMessages:async(id,sid)=>[{id:1,runId:sid+'-run',role:'assistant',createTime:'2026-11-12T12:00:00Z'}],getProgress:async()=>[],getFiles:async(id,sid,run)=>sid==='old'&&run?new Promise(resolve=>finish=resolve):[]})
  await s.select(session('old'))
  const loading=s.openInspector('files',s.messages.value[0])
  await s.select(session('new'))
@@ -224,7 +226,7 @@ test('late inspector data from a previous session cannot populate the new sessio
 })
 test('selecting the current history row closes history without clearing its draft',async()=>{
  let loads=0
- const {s}=page({messages:async()=>{loads++;return []}})
+ const {s}=page({getMessages:async()=>{loads++;return []}})
  await s.select(session('same'));s.input.value='unsent draft';s.historyVisible.value=true
  await s.chooseSession(session('same'))
  assert.equal(s.historyVisible.value,false)
@@ -232,7 +234,7 @@ test('selecting the current history row closes history without clearing its draf
  assert.equal(loads,1)
 })
 test('history refresh failure does not invalidate a loaded chat',async()=>{
- const {s}=page({messages:async()=>[],sessions:async()=>{throw Error('offline')}})
+ const {s}=page({getMessages:async()=>[],getSessions:async()=>{throw Error('offline')}})
  await s.select(session('owned'));await s.loadSessions()
  assert.equal(s.failed.value,false)
  assert.ok(s.historyError.value.includes('无法加载'))
@@ -240,7 +242,7 @@ test('history refresh failure does not invalidate a loaded chat',async()=>{
 })
 test('the file inspector cannot request files without list permission',async()=>{
  let calls=0
- const {s}=page({messages:async()=>[],files:async()=>{calls++;return []}},()=>false)
+ const {s}=page({getMessages:async()=>[],getFiles:async()=>{calls++;return []}},()=>false)
  await s.select(session('owned'));await s.openInspector('files')
  assert.equal(s.inspectorOpen.value,false)
  assert.equal(calls,0)
@@ -269,7 +271,7 @@ test('刷新后订阅运行中的消息，不重复提交或新增气泡', async
   let finished = false
   let resumed = 0
   const { s } = page({
-    messages: async () => {
+    getMessages: async () => {
       const reply = { id: 2, runId: 'r', role: 'assistant', content: '', status: 'RUNNING' }
       if (finished) Object.assign(reply, { content: '结果', status: 'SUCCEEDED' })
       return [{ id: 1, runId: 'r', role: 'user', content: '输入', status: 'SUCCEEDED' }, reply]
@@ -300,8 +302,8 @@ test('排队时刷新只恢复自己的回执，允许在首条消息落库前�
   let finish, resume, stopped, submissions = 0
   const job = { runId: 'job-1', sessionId: 'queued', status: 'QUEUED', queuePosition: 4 }
   const api = {
-    sessions: async () => [session('newer'), session('queued')],
-    messages: async () => [],
+    getSessions: async () => [session('newer'), session('queued')],
+    getMessages: async () => [],
     jobStatus: async () => job,
     invokeStream: async (_code, _input, _session, _emit, _signal, _attachments, accepted, _retry, onStatus) => {
       submissions++
@@ -350,7 +352,7 @@ test('expired queued receipt is removed without blocking the conversation', asyn
   const saved = new Map([['iceeboot:agent-job:1:7:queued', 'expired']])
   const storage = { getItem: key => saved.get(key), removeItem: key => saved.delete(key) }
   const { s } = page({
-    messages: async () => [],
+    getMessages: async () => [],
     jobStatus: async () => { throw Object.assign(new Error('回执已过期'), { status: 404 }) },
   }, () => true, storage)
   await s.select(session('queued'))
@@ -371,7 +373,7 @@ test('排队期间已失败、超时或取消，刷新后显示结果并清除�
     const { saved, storage, job } = queuedReceipt()
     let resumed = 0
     const { s } = page({
-      messages: async () => [],
+      getMessages: async () => [],
       jobStatus: async () => ({ ...job, status, error }),
       resumeRun: async () => { resumed++ },
     }, () => true, storage)
@@ -389,7 +391,7 @@ test('轮询发现排队任务已终止时保留失败原因，释放输入框',
   const timers = []
   let status = 'QUEUED'
   const { s } = page({
-    messages: async () => [],
+    getMessages: async () => [],
     jobStatus: async () => ({ ...job, status, error: '队列等待超时' }),
   }, () => true, storage, 1, fn => timers.push(fn))
   await s.select(session('queued'))
@@ -406,7 +408,7 @@ test('切换会话后迟到的终态不污染新会话，也不消费旧回执',
   const { saved, storage, job } = queuedReceipt()
   let finish
   const { s } = page({
-    messages: async () => [],
+    getMessages: async () => [],
     jobStatus: () => new Promise(resolve => { finish = resolve }),
   }, () => true, storage)
   const loading = s.select(session('queued'))
@@ -422,7 +424,7 @@ test('切换会话后迟到的终态不污染新会话，也不消费旧回执',
 test('消息列表与完成回执发生竞态时，优先显示已返回的最终答案', async () => {
   const { saved, storage, job } = queuedReceipt()
   const { s } = page({
-    messages: async () => [],
+    getMessages: async () => [],
     jobStatus: async () => ({ ...job, status: 'SUCCEEDED', output: '执行成功' }),
   }, () => true, storage)
   await s.select(session('queued'))
@@ -437,7 +439,7 @@ test('waiting phase targets the root conversation and leaves the subscription op
   const received = new Promise(resolve => { waiting = resolve })
   const gate = new Promise(resolve => { unblock = resolve })
   const { s } = page({
-    messages: async () => [],
+    getMessages: async () => [],
     invokeStream: async (_code, _text, _session, emit, _signal, _files, accept) => {
       accept('root')
       emit({ type: 'PHASE', status: 'WAITING_HUMAN', sequence: 1, runId: 'child', parentRunId: 'root', rootRunId: 'root',
@@ -470,7 +472,7 @@ test('挂起后切换会话只释放读者，回到原任务后再排队且不�
   let detached = 0
   let finish
   const { s } = page({
-    messages: async (_, id) => {
+    getMessages: async (_, id) => {
       if (id === 'a') return [{ ...savedReply }]
       return []
     },
@@ -520,7 +522,7 @@ test('截图粘贴保留普通文本输入行为，屏蔽无权限上传', async
   let blocked = 0
   let allowed = false
   const { s, unmount } = page({
-    messages: async () => [],
+    getMessages: async () => [],
     uploadFile: async (_, id, file) => {
       calls++
       assert.equal(id, 'photo')
@@ -547,7 +549,7 @@ test('截图粘贴保留普通文本输入行为，屏蔽无权限上传', async
 test('技能只用于当前提交，切换会话清空尚未发送的选择', async () => {
   const options = []
   const { s } = page({
-    messages: async () => [],
+    getMessages: async () => [],
     invokeStream: async (...args) => {
       options.push([...args[9]])
       args[6]('r-1')
@@ -563,4 +565,43 @@ test('技能只用于当前提交，切换会话清空尚未发送的选择', as
   s.chosenSkills.value = ['other']
   await s.select(session('s2'))
   assert.equal(s.chosenSkills.value.length, 0)
+})
+
+test('activity follows the chosen turn and location while files remain available in the panel', async () => {
+ const rows = ['a', 'b'].map((runId, i) => ({ id:i + 1, runId, role:'assistant', status:'SUCCEEDED' }))
+ const api = {getMessages:async()=>rows,getProgress:async()=>[]}
+ const storage = new Map()
+ const {s} = page(api, ()=>true, undefined, 1, undefined, storage)
+ await s.select(session('owned'))
+ await s.openInspector('activity', rows[0])
+ s.setPlacement('inline')
+ assert.equal(s.inlineRunId.value, '')
+ assert.equal(s.inspectorOpen.value, false)
+ s.toggleTrace(rows[0])
+ assert.equal(s.inlineRunId.value, 'a')
+ s.toggleTrace(rows[0])
+ assert.equal(s.inlineRunId.value, '')
+ s.toggleTrace(rows[1])
+ await s.openInspector('files', rows[0])
+ assert.equal(s.inlineRunId.value, 'b')
+ assert.equal(s.inspectorTab.value, 'files')
+ const reopened = page(api, ()=>true, undefined, 1, undefined, storage).s
+ await reopened.select(session('owned'))
+ assert.equal(reopened.placement.value, 'inline')
+ assert.equal(reopened.inlineRunId.value, '')
+ s.setPlacement('side')
+ assert.equal(s.inlineRunId.value, '')
+ assert.equal(s.inspectorOpen.value, true)
+ assert.equal(s.inspectedRun.value.runId, 'b')
+})
+
+test('memory badges distinguish an actual write, a candidate and an empty background extraction', () => {
+ const {s}=page({})
+ const badges = message => [...s.receiptLabels(message)]
+ assert.deepEqual(badges({role:'assistant',status:'SUCCEEDED',content:'我记住了'}),['NO_WRITE_RECEIPT'])
+ assert.deepEqual(badges({memoryReceipts:['RECALL_EMPTY','RECALLED']}),['RECALLED'])
+ assert.deepEqual(badges({memoryReceipts:['QUEUED'], extractionStatus:'PENDING'}),['QUEUED'])
+ assert.deepEqual(badges({memoryReceipts:['QUEUED'], extractionStatus:'SUCCEEDED'}),['NO_ACTIVE_CHANGE'])
+ assert.deepEqual(badges({memoryReceipts:['SAVED','QUEUED'], extractionStatus:'SUCCEEDED',extractionApplied:true,extractionPending:true}),['SAVED','PENDING_REVIEW'])
+ assert.deepEqual(badges({memoryReceipts:['QUEUED'], extractionStatus:'FAILED'}),['EXTRACTION_FAILED'])
 })

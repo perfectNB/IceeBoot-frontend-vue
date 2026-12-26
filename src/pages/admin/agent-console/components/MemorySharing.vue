@@ -41,18 +41,18 @@ onMounted(async () => {
 <template>
   <el-form v-loading="busy" label-position="top" class="sharing">
     <template v-if="grant">
-      <header class="sharing-heading"><h3>让共享有清晰的边界</h3><p>只开放需要的通用画像字段。读取与更新分别授权，清空后保存即可撤回。</p></header><div class="sharing-grid">
-      <section class="sharing-card"><span class="sharing-index">01 · 对话上下文</span><h4>允许读取的字段</h4><p>智能体可以参考这些信息，让回答更贴合你的偏好。</p><el-form-item label="可读取字段">
-        <el-select v-model="grant.readFields" multiple clearable :disabled="!editable" placeholder="暂未授权" no-data-text="请先配置通用画像字段">
+      <header class="sharing-heading"><h3>{{ $t('workbench.sharing.setSharingBoundaries') }}</h3><p>{{ $t('workbench.sharing.shareOnlyTheNeededGeneralProfileFields') }}</p></header><div class="sharing-grid">
+      <section class="sharing-card"><span class="sharing-index">{{ $t('workbench.sharing.section01ConversationContext') }}</span><h4>{{ $t('workbench.sharing.fieldsTheAgentCanRead') }}</h4><p>{{ $t('workbench.sharing.theAgentMayUseTheseFieldsTo') }}</p><el-form-item :label="$t('workbench.sharing.readableFields')">
+        <el-select v-model="grant.readFields" multiple clearable :disabled="!editable" :placeholder="$t('workbench.noAccessGranted')" no-data-text="请先配置通用画像字段">
           <el-option v-for="field in fields" :key="field" :value="field" />
         </el-select>
       </el-form-item>
-      </section><section class="sharing-card"><span class="sharing-index">02 · 记忆更新</span><h4>允许提议更新的字段</h4><p>智能体可以根据对话，为这些字段提出新的记忆。</p><el-form-item label="可提议更新字段">
-        <el-select v-model="grant.writeFields" multiple clearable :disabled="!editable" placeholder="暂未授权" no-data-text="请先配置通用画像字段">
+      </section><section class="sharing-card"><span class="sharing-index">{{ $t('workbench.sharing.section02MemoryUpdates') }}</span><h4>{{ $t('workbench.sharing.fieldsOpenToSuggestedUpdates') }}</h4><p>{{ $t('workbench.sharing.theAgentCanProposeNewValuesFor') }}</p><el-form-item :label="$t('workbench.sharing.updatableFields')">
+        <el-select v-model="grant.writeFields" multiple clearable :disabled="!editable" :placeholder="$t('workbench.noAccessGranted')" no-data-text="请先配置通用画像字段">
           <el-option v-for="field in fields" :key="field" :value="field" />
         </el-select>
       </el-form-item>
-      </section></div><footer class="sharing-footer"><span>未选中的字段不会向此智能体开放。</span><el-button v-if="editable" type="primary" :loading="busy" @click="save">保存授权</el-button></footer>
+      </section></div><footer class="sharing-footer"><span>{{ $t('workbench.sharing.unselectedFieldsStayPrivateToThisAgent') }}</span><el-button v-if="editable" type="primary" :loading="busy" @click="save">{{ $t('workbench.sharing.savePermissions') }}</el-button></footer>
     </template>
   </el-form>
 </template>

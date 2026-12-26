@@ -3,7 +3,6 @@ import { createPinia } from 'pinia'
 
 // Element Plus - 优化加载
 import ElementPlus from 'element-plus'
-import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 // 主题样式在首屏前加载，避免深色页面混入亮色组件。
 import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
@@ -13,7 +12,7 @@ import App from './App.vue'
 import router from './router'
 
 // 国际化
-import i18n, { setLocale } from './locales'
+import i18n, { getLocale } from './locales'
 
 // 全局样式
 import './assets/base.css'
@@ -31,7 +30,6 @@ import { initPerformanceMonitoring } from './utils/performance'
 // SEO初始化
 import { initSEO } from './utils/seo'
 import { setupPWA } from './pwa'
-import { setupVersionGuard } from './versionGuard'
 
 const app = createApp(App)
 
@@ -50,12 +48,6 @@ if (import.meta.env.PROD) {
   setupPWA()
 }
 
-setupVersionGuard()
-
-// 注册 Element Plus 图标
-for (const [key, component] of Object.entries(ElementPlusIconsVue)) {
-  app.component(key, component)
-}
 
 // 使用插件
 app.use(createPinia())
@@ -63,10 +55,7 @@ app.use(router)
 app.use(i18n)
 app.use(ElementPlus)
 
-// Restore the explicit preference before mounting to avoid a language flash.
-const savedLocale = localStorage.getItem('app-locale')
-const defaultLocale = navigator.language.startsWith('zh') ? 'zh-CN' : 'en'
-setLocale(savedLocale === 'en' || savedLocale === 'zh-CN' ? savedLocale : defaultLocale)
+document.documentElement.lang = getLocale()
 
 // 挂载应用
 app.mount('#app')

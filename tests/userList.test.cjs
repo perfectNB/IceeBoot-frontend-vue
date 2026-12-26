@@ -16,9 +16,10 @@ const rows = [
   { id: 2, username: 'bob', status: 'active', roleList: [] },
 ]
 
-function execute(source, dependencies) {
+function execute(source, dependencies, globals = {}) {
   const context = {
     exports: {},
+    ...globals,
     console: { log() {}, error() {} },
     require(name) {
       if (Object.hasOwn(dependencies, name)) return dependencies[name]
@@ -32,7 +33,7 @@ function execute(source, dependencies) {
   return context.exports
 }
 
-function setup(records = rows) {
+function setup(records = rows, globals = {}) {
   const calls = []
   const messages = []
   const result = { records, total: records.length, pages: 1, current: 1, size: 20 }
@@ -46,7 +47,7 @@ function setup(records = rows) {
   })
   const component = fs.readFileSync(path.join(__dirname, '../src/pages/admin/system/UserManagement.vue'), 'utf8')
   const script = component.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]
-  const page = execute(script + '\nexport const probe = { loadUsers, handleEdit, tableData, userForm, dialogVisible }', {
+  const page = execute(script + '\nexport const probe = { loadUsers, handleExport, handleEdit, tableData, userForm, dialogVisible }', {
     vue: { ...vue, onMounted() {} },
     'vue-i18n': { useI18n: () => ({ t: key => key }) },
     'element-plus': { ElMessage: { error: message => messages.push(message) }, ElMessageBox: {} },
@@ -54,14 +55,15 @@ function setup(records = rows) {
     '@/api': api,
     '@/api/user': api,
     '@/api/role': { getAllRoles: async () => roles },
-    '@/utils/permission.ts': { hasPermission: () => true },
-  }).probe
+    '@/composables/useLatestLoad': require('./helpers/latestLoad.cjs'),
+    '@/utils/permission': { hasPermission: () => true },
+  }, globals).probe
   return { api, page, calls, result, messages }
 }
 
 test('user list keeps the GET route, pagination and role summaries without authorization trees', async () => {
   const { api, calls, result } = setup()
-  assert.equal(await api.getUserList({ pageNum: 1, pageSize: 20 }), result)
+  assert.equal(await api.getUserPage({ pageNum: 1, pageSize: 20 }), result)
   assert.deepEqual(calls, [{ method: 'GET', url: '/api/v1/users', params: { pageNum: 1, pageSize: 20 } }])
   assert.equal(Object.hasOwn(result.records[0], 'menus'), false)
   assert.equal(Object.hasOwn(result.records[0], 'permissions'), false)
@@ -84,4 +86,74 @@ test('empty summarized user page does not start detail or permission requests', 
   assert.deepEqual(clean(page.tableData.value), [])
   assert.equal(calls.length, 1)
   assert.deepEqual(messages, [])
+})
+
+test('changing search keeps the latest result and suppresses stale errors even when they finish later', async () => {
+  const { useLatestLoad } = require('./helpers/latestLoad.cjs')
+  const results = []
+  const errors = []
+  const requests = []
+  const { load, loading, invalidate } = useLatestLoad(
+    () => new Promise((resolve, reject) => requests.push({ resolve, reject })),
+    result => results.push(result),
+    error => errors.push(error),
+  )
+  const old = load()
+  const recent = load()
+  requests[0].reject(new Error('previous query'))
+  await old
+  assert.equal(loading.value, true)
+  requests[1].resolve('recent')
+  await recent
+  const closed = load()
+  invalidate()
+  requests[2].resolve('dialog already closed')
+  await closed
+  assert.deepEqual(results, ['recent'])
+  assert.deepEqual(errors, [])
+  assert.equal(loading.value, false)
+})
+
+test('user management actions follow their distinct button and API permissions', () => {
+  const { parse } = require('@vue/compiler-dom')
+  const component = fs.readFileSync(path.join(__dirname, '../src/pages/admin/system/UserManagement.vue'), 'utf8')
+  const tree = parse(component.slice(0, component.indexOf('<script')))
+  const guards = new Map()
+  function visit(node) {
+    if (node.tag === 'el-button' || node.tag === 'el-switch') {
+      const click = node.props.find(prop => prop.name === 'on')
+      const guard = node.props.find(prop => prop.name === 'if' || prop.arg?.content === 'disabled')
+      if (click && guard) guards.set(click.exp.content, guard.exp.content)
+    }
+    for (const child of node.children ?? []) visit(child)
+  }
+  visit(tree)
+  assert.equal(guards.get('handleCreate'), "hasPermission('system:user:create')")
+  assert.equal(guards.get('handleEdit(row)'), "hasPermission('system:user:edit')")
+  assert.equal(guards.get('handleResetPassword(row)'), "hasPermission('system:user:reset:password')")
+  assert.match(guards.get('handleStatusChange(row)'), /!hasPermission\('system:user:status:api'\)/)
+})
+
+
+test('user export downloads only visible page fields and neutralizes spreadsheet formulas', async () => {
+  let data
+  let clicked = false
+  let revoked
+  const link = { click() { clicked = true } }
+  const { page, calls } = setup([{ ...rows[0], username: '=formula()', nickname: 'a,"b"', internalNote: 'hiddenUserData' }], {
+    Blob,
+    URL: { createObjectURL(blob) { data = blob; return 'blob:csv' }, revokeObjectURL(url) { revoked = url } },
+    document: { createElement: () => link },
+    setTimeout: fn => fn(),
+  })
+  await page.loadUsers()
+  page.handleExport()
+  assert.equal(clicked, true)
+  assert.equal(link.download, 'users-page-1.csv')
+  assert.equal(revoked, 'blob:csv')
+  assert.equal(calls.length, 1)
+  const csv = await data.text()
+  assert.match(csv, /"'=formula\(\)"/)
+  assert.match(csv, /"a,""b"""/)
+  assert.doesNotMatch(csv, /hiddenUserData/)
 })

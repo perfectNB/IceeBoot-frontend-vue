@@ -3,7 +3,7 @@ export default {
   pageDescription: 'Manage system users and permissions',
   createUser: 'Create User',
   batchDelete: 'Batch Delete',
-  export: 'Export',
+  export: 'Export current page',
   username: 'Username',
   nickname: 'Nickname',
   email: 'Email',
@@ -68,5 +68,5 @@ export default {
   loadRolesFailed: 'Failed to load role data',
   userUpdateSuccess: 'User updated successfully',
   userCreateSuccess: 'User created successfully',
-  exportInProgress: 'Export feature is under development...',
+  saveFailed: 'Could not save user',
 }

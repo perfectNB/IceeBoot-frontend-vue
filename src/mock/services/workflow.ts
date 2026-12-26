@@ -328,7 +328,10 @@ export class MockWorkflowService {
     }
   }
 
-  static async myTasks() {
+  /** @deprecated 请使用 getMyWorkflowTasks。 */
+  static myTasks() { return this.getMyWorkflowTasks() }
+
+  static async getMyWorkflowTasks() {
     const user = actor()
     return mockTasks.filter(row => row.assignee === user.username || row.assignee === String(user.id) || candidate(row, user.username))
   }
@@ -346,7 +349,10 @@ export class MockWorkflowService {
     }
   }
 
-  static async instanceDiagram(id: string) {
+  /** @deprecated 请使用 getWorkflowInstanceDiagram。 */
+  static instanceDiagram(id: string) { return this.getWorkflowInstanceDiagram(id) }
+
+  static async getWorkflowInstanceDiagram(id: string) {
     return renderDiagram(await this.getWorkflowProcessNodes(id))
   }
 }

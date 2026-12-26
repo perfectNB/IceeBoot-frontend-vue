@@ -1,420 +1,61 @@
+import type {
+  Provider,
+  CapabilityKind,
+  ModelConfig,
+  ToolConfig,
+  McpDiscoveryInput,
+  McpDiscoveredTool,
+  Capability,
+  SandboxInstance,
+  SkillImportDraft,
+  SkillImportPreview,
+  SkillGithubRequest,
+  SkillImportSource,
+  SkillHistory,
+  SkillVersionDiff,
+  PublishAgentSkill,
+  SwitchAgentModel,
+  AgentSpec,
+  AgentEventSettings,
+  AgentEventUpdate,
+  AgentDelivery,
+  AgentView,
+  ReleaseView,
+  AgentSession,
+  AgentMessage,
+  AgentProgress,
+  AgentFile,
+  AgentPreflight,
+  ReleaseDiff,
+  AgentRecovery,
+  InvokeResult,
+  RunView,
+  RunDetail,
+  AgentQuota,
+  SecretRotation,
+  AgentScheduleRequest,
+  AgentSchedule,
+  AgentScheduleExecution,
+  UsagePeriod,
+  UsageOverview,
+  KnowledgeImport,
+  KnowledgeDocument,
+  KnowledgeDocumentInput,
+  KnowledgeDetail,
+  KnowledgeHit,
+  RecallRequest,
+  RecallPage,
+  AgentInteraction,
+  InteractionReply,
+  AgentJob,
+} from '@/types/agent-console'
 import { isMockEnabled } from '@/config/mock'
 import { mockAgentConsole } from '@/mock/services/agentConsole'
 import { request } from '@/utils/request'
 
-export type Provider =
-  | 'GPT'
-  | 'CLAUDE'
-  | 'GEMINI'
-  | 'QWEN'
-  | 'DEEPSEEK'
-  | 'GLM'
-  | 'KIMI'
-  | 'MINIMAX'
-export type CapabilityKind = 'SKILL' | 'TOOL' | 'MCP' | 'SANDBOX' | 'KNOWLEDGE'
-export interface Generation {
-  temperature?: number
-  maxTokens?: number
-  thinking?: boolean
-  reasoningEffort?: string
-  thinkingBudget?: number
-  extra?: Record<string, unknown>
-}
-export interface ModelConfig {
-  id?: number
-  name: string
-  provider: Provider
-  protocol: string
-  baseUrl: string
-  apiKey: string
-  model: string
-  inputPricePerMillion?: number
-  outputPricePerMillion?: number
-  contextWindow?: number
-  visionEnabled?: boolean
-  enabled: boolean
-  generation: Generation
-}
-export interface ToolConfig {
-  kind: 'HTTP' | 'SCRIPT' | 'LOCAL'
-  url: string
-  method: string
-  headers: Record<string, string>
-  inputSchema: Record<string, unknown>
-  script: string
-  projectApi: boolean
-  permissionCode: string
-}
-// @author CodeIcee
-export interface McpDiscoveryInput {
-  id?: number
-  url: string
-  headers?: Record<string, string>
-}
-export interface McpDiscoveredTool {
-  name: string
-  description: string
-  inputSchema: Record<string, unknown>
-  signature: string
-}
-export interface McpConfiguration {
-  url: string
-  headers: Record<string, string>
-  allowedTools: string[]
-  toolSignatures?: Record<string, string>
-}
-export interface Capability {
-  id?: number
-  kind: CapabilityKind
-  code: string
-  name: string
-  description: string
-  enabled: boolean
-  skill?: { content: string; resources: Record<string, string>; toolIds: number[] }
-  tool?: ToolConfig
-  mcp?: McpConfiguration
-  sandbox?: { templateId: string; timeoutSeconds: number; idleSeconds?: number; lazyStart?: boolean; maxLifetimeSeconds?: number }
-}
-// @author CodeIcee
-export interface SandboxInstance {
-  id: string
-  agentId: number
-  userId: string
-  sessionId: string
-  templateId: string
-  createdAt: number
-  expiresAt: number
-  idleUntil: number
-  lastStartMillis: number
-  reuseCount: number
-  status: 'ACTIVE' | 'IDLE'
-}
-export interface SkillImportDraft {
-  code: string
-  name: string
-  description: string
-  enabled: boolean
-  content: string
-  resources: Record<string, string>
-  toolIds: number[]
-}
-export interface SkillImportItem extends SkillImportDraft { sourcePath: string }
-export interface SkillImportPreview { skills: SkillImportItem[]; warnings: string[] }
-export interface SkillGithubRequest { url: string; ref?: string; path?: string }
-export interface SkillImportSource {
-  github: SkillGithubRequest
-  sourcePaths: Record<string, string>
-}
-export interface SkillReference {
-  agentId: number
-  name: string
-  code: string
-  draft: boolean
-  direct: boolean
-  indirect: boolean
-  skillVersion?: number
-  latest: boolean
-  activeReleaseId: string
-  activeVersion: number
-}
-export interface SkillHistory {
-  versions: { version: number; createdAt: string }[]
-  references: SkillReference[]
-  githubUrl?: string
-  githubRef?: string
-  sourcePath?: string
-}
-export interface SkillVersionDiff {
-  changes: { path: string; before: string | null; after: string | null }[]
-  candidate?: SkillImportDraft & { id: number }
-}
-export interface PublishAgentSkill {
-  expectedReleaseId: string
-  skillId: number
-  version: number
-}
-export interface SwitchAgentModel {
-  expectedReleaseId: string
-  modelId: number
-}
-// @author CodeIcee
-export interface AgentRunLimits {
-  maxModelRequests?: number
-  maxToolCalls?: number
-  maxCallsPerTool?: number
-  repeatWarn?: number
-  repeatStop?: number
-  maxInputTokens?: number
-  maxOutputTokens?: number
-  maxTotalTokens?: number
-  maxCost?: number
-  maxDailyCost?: number
-  maxSandboxSeconds?: number
-  requiredFiles?: string[]
-  requirePlan?: boolean
-  requireCitation?: boolean
-  reviewCriteria?: string
-}
-export interface AgentSpec {
-  runLimits?: AgentRunLimits
-  id?: number
-  code: string
-  name: string
-  description: string
-  avatar: string
-  prompt: string
-  modelConfigId?: number
-  fallbackModelConfigId?: number
-  maxRounds: number
-  enabled: boolean
-  sandboxEnabled: boolean
-  sandboxTemplateId?: number
-  planMode: boolean
-  askHumanEnabled?: boolean
-  confirmTools?: string[]
-  outputFormat: 'TEXT' | 'JSON_SCHEMA'
-  outputSchema: Record<string, unknown>
-  generation: Generation
-  skillIds: number[]
-  toolIds: number[]
-  mcpIds: number[]
-  knowledgeIds: number[]
-  knowledgeSearch?: KnowledgeSearchOptions
-  childAgentIds: number[]
-  environment: Record<string, string>
-}
-export interface AgentEventSettings {
-  noticeTypes: AgentDelivery['type'][]
-  eventName: string
-  enabled: boolean
-  webhookUrl: string
-  secret: string
-  revision: string
-}
-export interface AgentEventUpdate extends Omit<AgentEventSettings, 'secret'> { secret?: string }
-export interface AgentDelivery {
-  id: number
-  eventName: string
-  runId: string
-  channel: 'SPRING' | 'WEBHOOK'
-  type: 'WAITING_HUMAN' | 'ARTIFACT' | 'FINISHED'
-  referenceId: string
-  runStatus: string
-  status: 'DELIVERED' | 'FAILED' | 'PENDING' | 'SKIPPED' | 'SENDING'
-  attempts: number
-  nextAt: number
-  updatedAt: number
-  detail: string
-}
+export type * from '@/types/agent-console'
 
-export interface AgentView {
-  draft: AgentSpec
-  activeReleaseId: string
-  activeVersion: number
-  totalInputTokens?: number
-  totalOutputTokens?: number
-  totalCachedTokens?: number | null
-  callCount: number
-}
-export interface ReleaseView {
-  id: string
-  version: number
-  createdAt: string
-  createdBy: string
-}
-export interface AgentSession {
-  agentId: number
-  sessionId: string
-  releaseId: string
-  version: number
-  title: string
-  updateTime: string
-}
-export interface AgentMessage {
-  id: number
-  runId: string
-  role: 'user' | 'assistant'
-  content: string
-  status: string
-  createTime: string
-}
-export interface AgentProgress {
-  sequence: number
-  type: 'RUN_STARTED' | 'PLAN' | 'SKILLS' | 'PHASE' | 'PHASE_FINISHED' | 'MODEL_STARTED' | 'MODEL_FIRST_TOKEN' | 'MODEL_FINISHED' | 'ARTIFACT' | 'REASONING_DELTA' | 'REASONING_FINISHED' | 'TEXT_DELTA' | 'TOOL_STARTED' | 'TOOL_FINISHED' | 'AGENT_FINISHED' | 'RUN_FINISHED' | 'ERROR' | 'HEARTBEAT'
-  rootRunId: string
-  runId: string
-  parentRunId: string
-  agentCode: string
-  title: string
-  text: string
-  callId: string
-  toolName: string
-  status: string
-  timestamp: number
-  cachedTokens?: number | null
-  durationMs?: number | null
-  inputTokens?: number | null
-  outputTokens?: number | null
-  usageKnown?: boolean | null
-}
-export interface AgentFile {
-  id: string
-  kind: 'ATTACHMENT' | 'ARTIFACT'
-  name: string
-  sizeBytes: number
-  sha256: string
-  createTime: string
-}
-export interface AgentPreflight {
-  passed: boolean
-  durationMs: number
-  checks: { name: string; status: 'PASS' | 'WARN' | 'ERROR'; detail: string; durationMs: number }[]
-}
-export interface ReleaseDiff {
-  fromVersion: number
-  toVersion: number
-  changes: { path: string; before: string; after: string; sensitive: boolean }[]
-}
-export interface AgentRecovery {
-  session: AgentSession
-  input: string
-  attachments: AgentFile[]
-  sourceRunId: string
-}
-export interface InvokeResult {
-  sessionId: string
-  runId: string
-  output: string
-  inputTokens: number
-  outputTokens: number
-  cachedTokens?: number | null
-  usageKnown: boolean
-}
-export interface RunView {
-  id: string
-  rootRunId: string
-  parentRunId: string
-  agentId: number
-  agentCode: string
-  version: number
-  userId: string
-  status: string
-  input: string
-  output: string
-  error: string
-  inputTokens: number
-  outputTokens: number
-  cachedTokens?: number | null
-  usageKnown: boolean
-  startedAt: string
-  finishedAt: string
-  errorCode?: string
-  traceId?: string
-  cancelRequested?: boolean
-}
-export interface ModelCall {
-  id: string
-  runId: string
-  rootRunId: string
-  agentCode: string
-  model: string
-  input: string
-  output: string
-  inputTokens: number
-  outputTokens: number
-  cachedTokens?: number | null
-  usageKnown: boolean
-  createdAt: string
-}
-export interface RunDetail {
-  agents: RunView[]
-  modelCalls: ModelCall[]
-  totalInputTokens: number
-  totalOutputTokens: number
-  totalCachedTokens?: number | null
-  usageKnown: boolean
-}
-export interface AgentQuota {
-  usageDay: string
-  usedRequests: number
-  dailyLimit: number
-  remainingRequests: number | null
-}
-export interface SecretRotation {
-  activeKeyId: string
-  updatedRows: number
-}
-export interface AgentScheduleRequest {
-  name: string
-  agentCode: string
-  input: string
-  scheduleType: 'ONCE' | 'CRON'
-  cronExpression?: string
-  zoneId: string
-  executeAt?: number
-  enabled: boolean
-}
-export interface AgentSchedule extends AgentScheduleRequest {
-  id: number
-  nextFireAt: number | null
-  running: boolean
-}
-export interface AgentScheduleExecution {
-  id: string
-  scheduledAt: number
-  startedAt: number
-  finishedAt: number | null
-  status: 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'TIMED_OUT' | 'INTERRUPTED' | 'SKIPPED_OVERLAP' | 'SKIPPED_MISFIRE'
-  message: string
-  runId: string | null
-  sessionId: string
-}
 const root = '/api/v1/agent-console'
-
-// @author CodeIcee
-export interface KnowledgeSearchOptions {
-  topK: number
-  minScore: number
-  documentIds: Record<number, number[]>
-}
-export interface KnowledgeImport { documentId: number; name: string; duplicate: boolean }
-export interface KnowledgeDocument {
-  id: number
-  hasSource?: boolean
-  name: string
-  characterCount: number
-  chunkCount: number
-  updatedAt: string
-}
-export interface KnowledgeDocumentInput { name: string; content: string }
-export interface KnowledgeDetail extends KnowledgeDocument { content: string }
-export interface KnowledgeHit { documentId: number; name: string; chunkIndex: number; excerpt: string; score: number }
-export interface RecallRequest { scope: 'HISTORY' | 'MEMORY'; query: string; cursor?: string; messageId?: string }
-export interface RecallHit { source: string; title: string; text: string; runId?: string; messageId?: string; truncated?: boolean }
-export interface RecallPage { items: RecallHit[]; nextCursor?: string }
-export interface AgentInteraction {
-  id: string
-  runId: string
-  agentCode: string
-  kind: 'QUESTION' | 'CONFIRM'
-  status: 'PENDING' | 'ANSWERED' | 'APPROVED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED'
-  question: string
-  options: string[]
-  toolName: string
-  preview: string
-  expiresAt: number
-}
-export type InteractionReply = { answer: string } | { approved: boolean }
-
-export interface AgentJob {
-  runId: string
-  sessionId: string
-  status: string
-  lastSequence: number
-  queuePosition?: number
-  output?: string
-  error?: string
-}
 
 // 路径中的编码与执行编号分别转义。
 function jobRoot(code: string) {
@@ -512,6 +153,7 @@ interface CapabilityResource {
   permissionCode?: string
   allowedTools?: string[]
   toolSignatures?: Record<string, string>
+  provider?: string
   templateId?: string
   timeoutSeconds?: number
   idleSeconds?: number
@@ -560,6 +202,7 @@ function capabilityFromResource(kind: CapabilityKind, value: CapabilityResource)
       break
     case 'SANDBOX':
       capability.sandbox = {
+        provider: value.provider ?? 'aliyun-e2b',
         templateId: value.templateId ?? '',
         timeoutSeconds: value.timeoutSeconds ?? 600,
         ...(value.idleSeconds != null && { idleSeconds: value.idleSeconds }),
@@ -593,28 +236,6 @@ function capabilityPayload(value: Capability) {
     description: value.description,
     enabled: value.enabled,
   }
-}
-
-export type UsagePeriod = 'TODAY' | 'MONTH' | 'ALL'
-export interface UsageRow {
-  agentId?: number
-  agentName?: string
-  label: string
-  provider: string | null
-  calls: number
-  knownCalls: number
-  pricedCalls: number
-  inputTokens: number
-  outputTokens: number
-  cachedTokens: number | null
-  cacheWriteTokens: number | null
-  costCny: number | null
-}
-export interface UsageOverview {
-  updatedAt: string
-  agents: UsageRow[]
-  models: UsageRow[]
-  days: UsageRow[]
 }
 
 // 对执行编号与智能体编码分别转义，待办不使用本地缓存。
@@ -694,6 +315,14 @@ const liveAgentConsole = {
     )
     return groups.flat()
   },
+  skillSummaries: async (): Promise<Capability[]> => {
+    const rows = await request.get<CapabilityResource[]>(`${root}/skills`, { view: 'summary' })
+    return rows.map(({ id, code, name, description, enabled }) => ({
+      id, code, name, description: description ?? '', enabled, kind: 'SKILL',
+    }))
+  },
+  getSkill: async (id: number) => capabilityFromResource('SKILL',
+    await request.get<CapabilityResource>(`${root}/skills/${id}`)),
   saveCapability: async (value: Capability): Promise<Capability> => {
     const url = `${root}/${capabilityRoutes[value.kind]}`
     const payload = capabilityPayload(value)
@@ -813,4 +442,24 @@ export const providers: Provider[] = [
 ]
 
 export type AgentConsoleApi = typeof liveAgentConsole
-export const agentConsole: typeof liveAgentConsole = isMockEnabled() ? mockAgentConsole : liveAgentConsole
+const client: AgentConsoleApi = isMockEnabled() ? mockAgentConsole : liveAgentConsole
+export const agentConsole = {
+  ...client,
+  getUsageOverview: client.usageOverview,
+  getSchedules: client.schedules,
+  getScheduleExecutions: client.scheduleExecutions,
+  getModels: client.models,
+  getCapabilities: client.capabilities,
+  getCapabilityCatalog: (kind: CapabilityKind) =>
+    kind === 'SKILL' ? client.skillSummaries() : client.capabilities(kind),
+  getAgents: client.agents,
+  getReleases: client.releases,
+  getReleaseDiff: client.releaseDiff,
+  getFiles: client.files,
+  getProgress: client.progress,
+  getSessions: client.sessions,
+  getMessages: client.messages,
+  getQuota: client.quota,
+  getRuns: client.runs,
+  getRun: client.run,
+}

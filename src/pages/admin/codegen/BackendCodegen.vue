@@ -125,11 +125,11 @@
 
     <!-- 操作按钮 -->
     <div class="action-section">
-      <el-button type="primary" size="large" @click="handleGenerate" :loading="generating">
+      <el-button type="primary" size="large" v-if="hasPermission('codegen:backend:generate')" @click="handleGenerate">
         <el-icon><Setting /></el-icon>
         {{ t('backendCodegen.generateCode') }}
       </el-button>
-      <el-button size="large" @click="handlePreview">
+      <el-button v-if="hasPermission('codegen:backend:view')" size="large" @click="handlePreview">
         <el-icon><View /></el-icon>
         {{ t('backendCodegen.previewCode') }}
       </el-button>
@@ -138,17 +138,9 @@
     <!-- 代码预览对话框 -->
     <el-dialog v-model="previewVisible" :title="t('backendCodegen.codePreview')" width="80%" top="5vh">
       <el-tabs v-model="activeTab">
-        <el-tab-pane label="Entity" name="entity" v-if="generateOptions.includes('entity')">
-          <pre><code>{{ previewCode.entity }}</code></pre>
-        </el-tab-pane>
-        <el-tab-pane label="Mapper" name="mapper" v-if="generateOptions.includes('mapper')">
-          <pre><code>{{ previewCode.mapper }}</code></pre>
-        </el-tab-pane>
-        <el-tab-pane label="Service" name="service" v-if="generateOptions.includes('service')">
-          <pre><code>{{ previewCode.service }}</code></pre>
-        </el-tab-pane>
-        <el-tab-pane label="Controller" name="controller" v-if="generateOptions.includes('controller')">
-          <pre><code>{{ previewCode.controller }}</code></pre>
+        <el-tab-pane v-for="output in generateOptions" :key="output" :name="output"
+          :label="t('backendCodegen.' + output)">
+          <pre><code>{{ previewCode[output] }}</code></pre>
         </el-tab-pane>
       </el-tabs>
     </el-dialog>
@@ -156,6 +148,8 @@
 </template>
 
 <script setup lang="ts">
+import { hasPermission } from '@/utils/permission'
+import { generateJava, validJavaConfig, type JavaConfig, type JavaField, type JavaOutput } from './generators/java'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { ref, reactive } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -164,26 +158,8 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 
-// 字段接口
-interface Field {
-  fieldName: string
-  fieldType: string
-  comment: string
-  nullable: boolean
-  primaryKey: boolean
-}
-
-// 配置接口
-interface Config {
-  moduleName: string
-  packageName: string
-  author: string
-  tableName: string
-  framework: string
-}
-
 // 响应式数据
-const config = reactive<Config>({
+const config = reactive<JavaConfig>({
   moduleName: '',
   packageName: 'com.example.demo',
   author: '',
@@ -191,18 +167,12 @@ const config = reactive<Config>({
   framework: 'spring-boot'
 })
 
-const fieldList = ref<Field[]>([])
-const generateOptions = ref(['entity', 'mapper', 'service', 'controller'])
-const generating = ref(false)
+const fieldList = ref<JavaField[]>([])
+const generateOptions = ref<JavaOutput[]>(['entity', 'mapper', 'service', 'controller'])
 const previewVisible = ref(false)
 const activeTab = ref('entity')
 
-const previewCode = reactive({
-  entity: '',
-  mapper: '',
-  service: '',
-  controller: ''
-})
+const previewCode = ref<Partial<Record<JavaOutput, string>>>({})
 
 // 添加字段
 const handleAddField = () => {
@@ -220,243 +190,19 @@ const handleDeleteField = (index: number) => {
   fieldList.value.splice(index, 1)
 }
 
-// 生成Entity代码
-const generateEntityCode = () => {
-  const className = config.moduleName.charAt(0).toUpperCase() + config.moduleName.slice(1)
-  const fields = fieldList.value.map(field => {
-    const annotations = []
-    if (field.primaryKey) {
-      annotations.push('    @Id')
-      annotations.push('    @GeneratedValue(strategy = GenerationType.IDENTITY)')
-    }
-    if (!field.nullable) {
-      annotations.push('    @NotNull')
-    }
-    annotations.push(`    @Column(name = "${field.fieldName}")`)
-
-    return `${annotations.join('\n')}
-    private ${field.fieldType} ${field.fieldName}; // ${field.comment}`
-  }).join('\n\n')
-
-  return `package ${config.packageName}.entity;
-
-import javax.persistence.*;
-import javax.validation.constraints.NotNull;
-import java.util.Date;
-
-/**
- * ${config.moduleName} 实体类
- *
- * @author ${config.author}
- * @date ${new Date().toISOString().split('T')[0]}
- */
-@Entity
-@Table(name = "${config.tableName}")
-public class ${className} {
-
-${fields}
-
-    // Getters and Setters
-${fieldList.value.map(field => {
-    const fieldName = field.fieldName
-    const fieldType = field.fieldType
-    const capitalizedName = fieldName.charAt(0).toUpperCase() + fieldName.slice(1)
-    return `    public ${fieldType} get${capitalizedName}() {
-        return ${fieldName};
-    }
-
-    public void set${capitalizedName}(${fieldType} ${fieldName}) {
-        this.${fieldName} = ${fieldName};
-    }`
-  }).join('\n\n')}
-}`
-}
-
-// 生成Mapper代码
-const generateMapperCode = () => {
-  const className = config.moduleName.charAt(0).toUpperCase() + config.moduleName.slice(1)
-  const primaryKeyField = fieldList.value.find(field => field.primaryKey)
-  const primaryKeyType = primaryKeyField ? primaryKeyField.fieldType : 'Long'
-
-  return `package ${config.packageName}.mapper;
-
-import ${config.packageName}.entity.${className};
-import org.apache.ibatis.annotations.*;
-import java.util.List;
-
-/**
- * ${config.moduleName} Mapper接口
- *
- * @author ${config.author}
- * @date ${new Date().toISOString().split('T')[0]}
- */
-@Mapper
-public interface ${className}Mapper {
-
-    @Select("SELECT * FROM ${config.tableName}")
-    List<${className}> selectAll();
-
-    @Select("SELECT * FROM ${config.tableName} WHERE id = #{id}")
-    ${className} selectById(${primaryKeyType} id);
-
-    @Insert("INSERT INTO ${config.tableName} (${fieldList.value.filter(f => !f.primaryKey).map(f => f.fieldName).join(', ')}) VALUES (${fieldList.value.filter(f => !f.primaryKey).map(f => '#{' + f.fieldName + '}').join(', ')})")
-    @Options(useGeneratedKeys = true, keyProperty = "id")
-    int insert(${className} ${config.moduleName});
-
-    @Update("UPDATE ${config.tableName} SET ${fieldList.value.filter(f => !f.primaryKey).map(f => f.fieldName + ' = #{' + f.fieldName + '}').join(', ')} WHERE id = #{id}")
-    int update(${className} ${config.moduleName});
-
-    @Delete("DELETE FROM ${config.tableName} WHERE id = #{id}")
-    int deleteById(${primaryKeyType} id);
-}`
-}
-
-// 生成Service代码
-const generateServiceCode = () => {
-  const className = config.moduleName.charAt(0).toUpperCase() + config.moduleName.slice(1)
-  const primaryKeyField = fieldList.value.find(field => field.primaryKey)
-  const primaryKeyType = primaryKeyField ? primaryKeyField.fieldType : 'Long'
-
-  return `package ${config.packageName}.service;
-
-import ${config.packageName}.entity.${className};
-import ${config.packageName}.mapper.${className}Mapper;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
-import java.util.List;
-
-/**
- * ${config.moduleName} 服务类
- *
- * @author ${config.author}
- * @date ${new Date().toISOString().split('T')[0]}
- */
-@Service
-public class ${className}Service {
-
-    @Autowired
-    private ${className}Mapper ${config.moduleName}Mapper;
-
-    public List<${className}> findAll() {
-        return ${config.moduleName}Mapper.selectAll();
-    }
-
-    public ${className} findById(${primaryKeyType} id) {
-        return ${config.moduleName}Mapper.selectById(id);
-    }
-
-    public ${className} save(${className} ${config.moduleName}) {
-        if (${config.moduleName}.getId() == null) {
-            ${config.moduleName}Mapper.insert(${config.moduleName});
-        } else {
-            ${config.moduleName}Mapper.update(${config.moduleName});
-        }
-        return ${config.moduleName};
-    }
-
-    public void deleteById(${primaryKeyType} id) {
-        ${config.moduleName}Mapper.deleteById(id);
-    }
-}`
-}
-
-// 生成Controller代码
-const generateControllerCode = () => {
-  const className = config.moduleName.charAt(0).toUpperCase() + config.moduleName.slice(1)
-  const primaryKeyField = fieldList.value.find(field => field.primaryKey)
-  const primaryKeyType = primaryKeyField ? primaryKeyField.fieldType : 'Long'
-
-  return `package ${config.packageName}.controller;
-
-import ${config.packageName}.entity.${className};
-import ${config.packageName}.service.${className}Service;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.web.bind.annotation.*;
-import java.util.List;
-
-/**
- * ${config.moduleName} 控制器
- *
- * @author ${config.author}
- * @date ${new Date().toISOString().split('T')[0]}
- */
-@RestController
-@RequestMapping("/api/${config.moduleName}")
-public class ${className}Controller {
-
-    @Autowired
-    private ${className}Service ${config.moduleName}Service;
-
-    @GetMapping
-    public List<${className}> findAll() {
-        return ${config.moduleName}Service.findAll();
-    }
-
-    @GetMapping("/{id}")
-    public ${className} findById(@PathVariable ${primaryKeyType} id) {
-        return ${config.moduleName}Service.findById(id);
-    }
-
-    @PostMapping
-    public ${className} create(@RequestBody ${className} ${config.moduleName}) {
-        return ${config.moduleName}Service.save(${config.moduleName});
-    }
-
-    @PutMapping("/{id}")
-    public ${className} update(@PathVariable ${primaryKeyType} id, @RequestBody ${className} ${config.moduleName}) {
-        ${config.moduleName}.setId(id);
-        return ${config.moduleName}Service.save(${config.moduleName});
-    }
-
-    @DeleteMapping("/{id}")
-    public void delete(@PathVariable ${primaryKeyType} id) {
-        ${config.moduleName}Service.deleteById(id);
-    }
-}`
-}
-
-// 预览代码
-const handlePreview = () => {
-  if (!config.moduleName || fieldList.value.length === 0) {
+function handlePreview() {
+  if (!validJavaConfig(config, fieldList.value) || !generateOptions.value.length) {
     ElMessage.warning(t('backendCodegen.completeConfigWarning'))
-    return
+    return false
   }
-
-  if (generateOptions.value.includes('entity')) {
-    previewCode.entity = generateEntityCode()
-  }
-  if (generateOptions.value.includes('mapper')) {
-    previewCode.mapper = generateMapperCode()
-  }
-  if (generateOptions.value.includes('service')) {
-    previewCode.service = generateServiceCode()
-  }
-  if (generateOptions.value.includes('controller')) {
-    previewCode.controller = generateControllerCode()
-  }
-
+  previewCode.value = generateJava(config, fieldList.value)
+  activeTab.value = generateOptions.value[0]
   previewVisible.value = true
+  return true
 }
 
-// 生成代码
-const handleGenerate = async () => {
-  if (!config.moduleName || fieldList.value.length === 0) {
-    ElMessage.warning(t('backendCodegen.completeConfigWarning'))
-    return
-  }
-
-  try {
-    generating.value = true
-
-    // 模拟生成过程
-    await new Promise(resolve => setTimeout(resolve, 2000))
-
-    ElMessage.success(t('backendCodegen.generateSuccess'))
-  } catch {
-    ElMessage.error(t('backendCodegen.generateFailed'))
-  } finally {
-    generating.value = false
-  }
+function handleGenerate() {
+  if (handlePreview()) ElMessage.success(t('backendCodegen.generateSuccess'))
 }
 </script>
 

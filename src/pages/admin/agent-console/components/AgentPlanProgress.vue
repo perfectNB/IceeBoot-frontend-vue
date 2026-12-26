@@ -3,7 +3,7 @@
 import { computed, ref, watch } from 'vue'
 import { CircleCheckFilled, Clock, Loading } from '@element-plus/icons-vue'
 import type { AgentProgress } from '@/api/agentConsole'
-import { formatDuration } from './runMetrics'
+import { formatDuration } from '../run-metrics'
 
 interface Step { subject: string; agent: string; status: string; elapsedMs: number; startedAt: number }
 const props = defineProps<{ events: AgentProgress[]; status: string; canContinue?: boolean }>()

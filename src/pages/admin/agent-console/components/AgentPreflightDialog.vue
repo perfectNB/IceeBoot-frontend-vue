@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, onBeforeUnmount } from 'vue'
 import { agentConsole, type AgentPreflight } from '@/api/agentConsole'
-import { formatDuration } from './runMetrics'
+import { formatDuration } from '../run-metrics'
 const props = defineProps<{ agentId: number; dirty: boolean }>()
 const visible = defineModel<boolean>({ default: false })
 const result = ref<AgentPreflight>()
@@ -16,17 +16,17 @@ async function run() {
 }
 </script>
 <template>
-  <el-dialog v-model="visible" title="技能与环境预检" width="min(720px,94vw)" append-to-body :close-on-click-modal="!loading" :close-on-press-escape="!loading" :show-close="!loading">
-    <div class="preflight-intro"><strong>运行前，先确认准备就绪</strong><p>检查已保存的草稿、能力绑定、沙箱模板和 Python 依赖。会短暂创建并释放运行环境，不调用模型，不安装依赖，也不执行技能脚本。</p></div>
-    <el-alert v-if="dirty" type="warning" title="有未保存的修改，本次检查最近保存的草稿。" :closable="false" show-icon />
-    <p class="preflight-note">预检覆盖静态可识别的依赖；动态导入、npm 依赖和业务接口仍需实际验证。</p>
-    <div v-if="loading" class="preflight-loading" role="status">正在检查配置与运行环境…</div>
+  <el-dialog v-model="visible" :title="$t('workbench.checkSkillsAndEnvironment')" width="min(720px,94vw)" append-to-body :close-on-click-modal="!loading" :close-on-press-escape="!loading" :show-close="!loading">
+    <div class="preflight-intro"><strong>{{ $t('workbench.preflight.checkReadinessBeforeRunning') }}</strong><p>{{ $t('workbench.preflight.checkTheSavedDraftBindingsSandboxAnd') }}</p></div>
+    <el-alert v-if="dirty" type="warning" :title="$t('workbench.preflight.youHaveUnsavedEditsThisCheckUses')" :closable="false" show-icon />
+    <p class="preflight-note">{{ $t('workbench.preflight.preflightChecksStaticallyIdentifiableDependenciesVerifyDynamic') }}</p>
+    <div v-if="loading" class="preflight-loading" role="status">{{ $t('workbench.preflight.checkingSettingsAndEnvironment') }}</div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
     <template v-if="result">
-      <div class="preflight-result"><el-tag :type="result.passed ? 'success' : 'danger'">{{ result.passed ? '未发现阻断问题' : '需要处理后再运行' }}</el-tag><span>总耗时 {{ formatDuration(result.durationMs) }}</span></div>
+      <div class="preflight-result"><el-tag :type="result.passed ? 'success' : 'danger'">{{ result.passed ? '未发现阻断问题' : '需要处理后再运行' }}</el-tag><span>{{ $t('workbench.preflight.totalDuration') }} {{ formatDuration(result.durationMs) }}</span></div>
       <ul class="preflight-checks"><li v-for="(check,index) in result.checks" :key="index"><el-tag :type="check.status === 'PASS' ? 'success' : check.status === 'WARN' ? 'warning' : 'danger'" size="small">{{ check.status === 'PASS' ? '通过' : check.status === 'WARN' ? '待核对' : '未通过' }}</el-tag><div><strong>{{ check.name }}</strong><p>{{ check.detail }}</p></div><small>{{ formatDuration(check.durationMs) }}</small></li></ul>
     </template>
-    <template #footer><el-button :disabled="loading" @click="visible=false">关闭</el-button><el-button type="primary" :loading="loading" @click="run">{{ result || error ? '重新预检' : '开始预检' }}</el-button></template>
+    <template #footer><el-button :disabled="loading" @click="visible=false">{{ $t('common.close') }}</el-button><el-button type="primary" :loading="loading" @click="run">{{ result || error ? '重新预检' : '开始预检' }}</el-button></template>
   </el-dialog>
 </template>
 <style scoped>

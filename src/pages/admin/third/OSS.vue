@@ -110,6 +110,7 @@
                 :disabled="!hasPermission('third:oss:edit')"
                 :active-value="'active'"
                 :inactive-value="'inactive'"
+                :loading="changingKeys.has(row.id)"
                 @change="handleKeyStatusChange(row)"
               />
             </template>
@@ -233,14 +234,14 @@ import { useI18n } from 'vue-i18n'
 
 // 导入API接口
 import {
-  getOSSProviders,
-  addOSSKey,
-  updateOSSKey,
-  deleteOSSKey,
-  updateOSSKeyStatus
+  getOssProviders,
+  createOssKey,
+  updateOssKey,
+  deleteOssKey,
+  updateOssKeyStatus
 } from '@/api/oss'
 import { hasPermission } from '@/utils/permission'
-import type { OSSProvider, OSSKey } from '@/api/oss'
+import type { OssProvider, OssKey } from '@/api/oss'
 
 const { t } = useI18n()
 
@@ -250,10 +251,10 @@ const submitting = ref(false)
 const keyDialogVisible = ref(false)
 const addKeyDialogVisible = ref(false)
 const keyFormRef = ref<FormInstance>()
-const currentProvider = ref<OSSProvider | null>(null)
+const currentProvider = ref<OssProvider | null>(null)
 
 // OSS服务商列表
-const providerList = ref<OSSProvider[]>([])
+const providerList = ref<OssProvider[]>([])
 const providerQuery = ref('')
 const visibleProviders = computed(() => {
   const query = providerQuery.value.trim().toLowerCase()
@@ -307,22 +308,8 @@ const getProviderColor = (name: string) => {
 // 掩码显示密钥
 const maskKey = (key: string) => key ? '••••••••' : '—'
 
-// 状态变更
-// const handleStatusChange = async (provider: OSSProvider) => {
-//   try {
-//     // TODO: 调用API更新服务商状态
-//     // await updateOSSProviderStatus(provider.providerName, provider.status)
-//     ElMessage.success('状态更新成功')
-//   } catch (error) {
-//     console.error('状态更新失败:', error)
-//     ElMessage.error('状态更新失败')
-//     // 恢复原状态
-//     provider.status = provider.status === 'active' ? 'inactive' : 'active'
-//   }
-// }
-
 // 管理密钥
-const handleManageKeys = (provider: OSSProvider) => {
+const handleManageKeys = (provider: OssProvider) => {
   currentProvider.value = provider
   keyDialogVisible.value = true
 }
@@ -334,7 +321,7 @@ const handleAddKey = () => {
 }
 
 // 删除密钥
-const handleDeleteKey = async (key: OSSKey) => {
+const handleDeleteKey = async (key: OssKey) => {
   try {
     await ElMessageBox.confirm(
       t('thirdOss.deleteConfirm'),
@@ -346,7 +333,7 @@ const handleDeleteKey = async (key: OSSKey) => {
       }
     )
 
-    await deleteOSSKey(key.id)
+    await deleteOssKey(key.id)
     ElMessage.success(t('thirdOss.keyDeleteSuccess'))
 
     // 重新加载所有服务商数据
@@ -359,21 +346,25 @@ const handleDeleteKey = async (key: OSSKey) => {
     }
   } catch (error) {
     if (error !== 'cancel') {
-      console.error('删除密钥失败:', error)
+
       ElMessage.error(t('thirdOss.keyDeleteFailed'))
     }
   }
 }
 
 // 密钥状态变更
-const handleKeyStatusChange = async (key: OSSKey) => {
+const changingKeys = ref(new Set<number>())
+const handleKeyStatusChange = async (key: OssKey) => {
+  if (changingKeys.value.has(key.id)) return
+  changingKeys.value.add(key.id)
   try {
-    await updateOSSKeyStatus(currentProvider.value!.providerName, key.id, key.status)
+    await updateOssKeyStatus(currentProvider.value!.providerName, key.id, key.status)
     ElMessage.success(t('thirdOss.keyStatusUpdateSuccess'))
-  } catch (error) {
-    console.error('密钥状态更新失败:', error)
+  } catch {
     ElMessage.error(t('thirdOss.keyStatusUpdateFailed'))
     key.status = key.status === 'active' ? 'inactive' : 'active'
+  } finally {
+    changingKeys.value.delete(key.id)
   }
 }
 
@@ -397,17 +388,9 @@ const handleSubmitKey = async () => {
         region: keyForm.region,
         customDomain: keyForm.customDomain
       }
-      await updateOSSKey(keyForm.id, keyData)
+      await updateOssKey(keyForm.id, keyData)
       ElMessage.success(t('thirdOss.keyUpdateSuccess'))
 
-      // 重新加载所有服务商数据
-      await loadProviders()
-
-      // 更新当前服务商数据
-      const updatedProvider = providerList.value.find(p => p.providerName === currentProvider.value!.providerName)
-      if (updatedProvider) {
-        currentProvider.value = updatedProvider
-      }
     } else {
       // 新增模式
       const keyData = {
@@ -415,7 +398,7 @@ const handleSubmitKey = async () => {
         ...keyForm,
         status: 'active' as const
       }
-      await addOSSKey(keyData)
+      await createOssKey(keyData)
       ElMessage.success(t('thirdOss.keyAddSuccess'))
     }
 
@@ -431,7 +414,7 @@ const handleSubmitKey = async () => {
     addKeyDialogVisible.value = false
   } catch (error) {
     if (error !== 'cancel') {
-      console.error('操作密钥失败:', error)
+
       ElMessage.error(t('thirdOss.keyOperationFailed'))
     }
   } finally {
@@ -454,7 +437,7 @@ const resetKeyForm = () => {
 }
 
 // 编辑密钥
-const handleEditKey = (key: OSSKey) => {
+const handleEditKey = (key: OssKey) => {
   resetKeyForm()
 
   Object.assign(keyForm, {
@@ -474,10 +457,9 @@ const handleEditKey = (key: OSSKey) => {
 const loadProviders = async () => {
   loading.value = true
   try {
-    const providers = await getOSSProviders()
+    const providers = await getOssProviders()
     providerList.value = providers
-  } catch (error) {
-    console.error('加载服务商数据失败:', error)
+  } catch {
     ElMessage.error(t('thirdOss.loadProvidersFailed'))
   } finally {
     loading.value = false

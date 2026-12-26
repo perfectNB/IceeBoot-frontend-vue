@@ -3,7 +3,7 @@ import type { LogQueryParams, LogResponse } from '@/api/log'
 
 export class MockLogService {
   // 获取日志列表
-  static async getLogs(params: LogQueryParams): Promise<LogResponse> {
+  static async getLogPage(params: LogQueryParams): Promise<LogResponse> {
     const { pageNum = 1, pageSize = 20, level, module, keyword, startTime, endTime } = params
     
     // 过滤数据
@@ -101,4 +101,7 @@ export class MockLogService {
       }
     }
   }
+
+  /** @deprecated 请使用 getLogPage。 */
+  static getLogs = MockLogService.getLogPage
 }

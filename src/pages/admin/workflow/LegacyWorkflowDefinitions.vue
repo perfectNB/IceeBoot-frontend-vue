@@ -111,7 +111,7 @@
 
 <script setup lang="ts">
 import { hasPermission } from '@/utils/permission'
-import { normalizeDiagramImage } from '@/utils/workflowDiagram'
+import { normalizeDiagramImage } from '@/utils/workflow-diagram'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'

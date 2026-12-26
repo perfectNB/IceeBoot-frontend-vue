@@ -1,5 +1,6 @@
 <template>
-  <div class="student-management admin-page">
+  <el-result v-if="!exampleEnabled" icon="info" :title="t('frontendTest.pageTitle')" :sub-title="t('frontendTest.exampleSetup')" />
+  <div v-else class="student-management admin-page">
     <AdminPageHeader :title="t('frontendTest.pageTitle')" :description="t('frontendTest.pageDescription')">
       <el-button type="primary" :icon="Plus" @click="handleCreate">
         {{ t('frontendTest.addStudent') }}
@@ -32,8 +33,8 @@
             style="width: 200px"
             clearable
           >
-            <el-option :label="t('frontendTest.option1')" value="option1" />
-            <el-option :label="t('frontendTest.option2')" value="option2" />
+            <el-option :label="t('frontendTest.option1')" value="男" />
+            <el-option :label="t('frontendTest.option2')" value="女" />
           </el-select>
         </el-form-item>
         <el-form-item>
@@ -134,8 +135,8 @@
             :placeholder="t('frontendTest.sexPlaceholder')"
             style="width: 100%"
           >
-            <el-option :label="t('frontendTest.option1')" value="option1" />
-            <el-option :label="t('frontendTest.option2')" value="option2" />
+            <el-option :label="t('frontendTest.option1')" value="男" />
+            <el-option :label="t('frontendTest.option2')" value="女" />
           </el-select>
         </el-form-item>
         <el-form-item :label="t('frontendTest.hobbyLabel')">
@@ -163,6 +164,7 @@
 
 <script setup lang="ts">
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
+import { isMockEnabled } from '@/config/mock'
 import { ref, reactive, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -175,8 +177,9 @@ import {
 import type { Student } from '@/types'
 import {
   deleteStudent,
+  deleteStudents,
   updateStudent,
-  getStudentList,
+  getStudentPage,
   createStudent
 } from '@/api/student'
 import { useI18n } from 'vue-i18n'
@@ -200,7 +203,6 @@ const currentId = ref<number | null>(null)
 // 搜索表单
 const searchForm = reactive({
   name: '',
-  age: '',
   sex: ''
 })
 
@@ -231,16 +233,18 @@ const pageSize = ref(20)
 const total = ref(0)
 
 // 加载数据
+let loadId = 0
 const loadData = async () => {
+  const id = ++loadId
   loading.value = true
   try {
-    const result = await getStudentList({
+    const result = await getStudentPage({
       pageNum: currentPage.value,
       pageSize: pageSize.value,
       name: searchForm.name,
-      age: searchForm.age,
       sex: searchForm.sex
     })
+    if (id !== loadId) return
     studentList.value = result.records
     total.value = result.total
     currentPage.value = result.current
@@ -249,7 +253,7 @@ const loadData = async () => {
     console.error('加载数据失败:', error)
     ElMessage.error(t('frontendTest.loadDataFailed'))
   } finally {
-    loading.value = false
+    if (id === loadId) loading.value = false
   }
 }
 
@@ -263,7 +267,6 @@ const handleSearch = () => {
 const handleReset = () => {
   Object.assign(searchForm, {
     name: '',
-    age: '',
     sex: ''
   })
   handleSearch()
@@ -283,7 +286,9 @@ const handleEdit = (row: Student) => {
   isEdit.value = true
   dialogTitle.value = t('frontendTest.editTitle')
   currentId.value = row.id
-  Object.assign(formData, row)
+  Object.assign(formData, {
+    name: row.name, age: row.age, sex: row.sex, hobby: row.hobby ?? ''
+  })
   dialogVisible.value = true
 }
 
@@ -300,11 +305,12 @@ const resetForm = () => {
 
 // 提交表单
 const handleSubmit = async () => {
+  if (submitting.value || !formRef.value) return
+  submitting.value = true
   try {
-    await formRef.value?.validate()
-    submitting.value = true
+    if (!(await formRef.value.validate().catch(() => false))) return
 
-    if (isEdit.value && currentId.value) {
+    if (isEdit.value && currentId.value !== null) {
       await updateStudent(currentId.value, formData)
       ElMessage.success(t('frontendTest.updateSuccess'))
     } else {
@@ -326,6 +332,7 @@ const handleSubmit = async () => {
 
 // 批量删除
 const handleBatchDelete = async () => {
+  const ids = selectedRows.value.map(item => item.id)
   if (selectedRows.value.length === 0) {
     ElMessage.warning(t('frontendTest.selectDataWarning'))
     return
@@ -333,7 +340,7 @@ const handleBatchDelete = async () => {
 
   try {
     await ElMessageBox.confirm(
-      t('frontendTest.batchDeleteMessage', { count: selectedRows.value.length }),
+      t('frontendTest.batchDeleteMessage', { count: ids.length }),
       t('frontendTest.batchDeleteConfirm'),
       {
         confirmButtonText: t('frontendTest.confirm'),
@@ -343,15 +350,13 @@ const handleBatchDelete = async () => {
     )
 
     // 批量删除
-    for (const item of selectedRows.value) {
-      await deleteStudent(item.id)
-    }
+    await deleteStudents(ids)
 
     ElMessage.success(t('frontendTest.batchDeleteSuccess'))
     await loadData()
     tableRef.value?.clearSelection()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('批量删除失败:', error)
       ElMessage.error(t('frontendTest.batchDeleteFailed'))
     }
@@ -375,7 +380,7 @@ const handleDelete = async (row: Student) => {
     ElMessage.success(t('frontendTest.deleteSuccess'))
     await loadData()
   } catch (error) {
-    if (error !== 'cancel') {
+    if (error !== 'cancel' && error !== 'close') {
       console.error('删除失败:', error)
       ElMessage.error(t('frontendTest.deleteFailed'))
     }
@@ -401,8 +406,9 @@ const handleCurrentChange = (page: number) => {
 }
 
 // 组件挂载
+const exampleEnabled = isMockEnabled() || import.meta.env.VITE_STUDENT_EXAMPLE_API === 'true'
 onMounted(() => {
-  loadData()
+  if (exampleEnabled) loadData()
 })
 </script>
 

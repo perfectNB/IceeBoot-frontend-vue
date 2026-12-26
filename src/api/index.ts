@@ -7,6 +7,7 @@
 export {
   login,
   logout,
+  getCurrentUser,
   getUserInfo,
   refreshToken,
   getWechatQrCode,
@@ -26,6 +27,7 @@ export {
 
 // 权限相关接口
 export {
+  getPermissionPage,
   getPermissions,
   getAllPermissions,
   createPermission,
@@ -36,6 +38,7 @@ export {
 
 // 角色相关接口
 export {
+  getRolePage,
   getRoles,
   createRole,
   updateRole,
@@ -46,6 +49,7 @@ export {
 // 用户管理相关接口
 export {
   // 用户管理相关
+  getUserPage,
   getUserList,
   getUserById,
   createUser,
@@ -69,21 +73,33 @@ export {
 
 // OSS相关接口
 export {
+  getOssProviders,
   getOSSProviders,
+  createOssKey,
   addOSSKey,
+  updateOssKey,
   updateOSSKey,
+  deleteOssKey,
   deleteOSSKey,
+  updateOssKeyStatus,
   updateOSSKeyStatus
 } from './oss'
 
 // SMS相关接口
 export {
+  getSmsProviders,
   getSMSProviders,
+  createSmsKey,
   addSMSKey,
+  updateSmsKey,
   updateSMSKey,
+  deleteSmsKey,
   deleteSMSKey,
+  updateSmsKeyStatus,
   updateSMSKeyStatus,
   sendSms,
+  getSmsStatus,
+  getSmsBalance,
   querySmsStatus,
   querySmsBalance
 } from './sms'
@@ -91,11 +107,13 @@ export {
 // Email相关接口
 export {
   getEmailProviders,
+  createEmailKey,
   addEmailKey,
   updateEmailKey,
   deleteEmailKey,
   updateEmailKeyStatus,
   sendEmail,
+  getEmailStatus,
   queryEmailStatus
 } from './email'
 
@@ -115,13 +133,16 @@ export {
   getUserTasks,
   getCandidateTasks,
   completeTask,
+  getMyWorkflowTasks,
   myWorkflowTasks,
   claimWorkflowTask,
+  getWorkflowInstanceDiagram,
   workflowInstanceDiagram
 } from './workflow'
 
 // 消息相关接口
 export {
+  getMessagePage,
   getMessages,
   markMessageAsRead,
   batchMarkAsRead,
@@ -148,12 +169,16 @@ export type {
 
 // 第三方服务类型定义
 export type {
+  OssKey,
   OSSKey,
+  OssProvider,
   OSSProvider
 } from './oss'
 
 export type {
+  SmsKey,
   SMSKey,
+  SmsProvider,
   SMSProvider,
   SmsSendDTO,
   SmsStatusQuery,
@@ -189,12 +214,14 @@ export type {
 
 // 支付相关接口
 export {
+  getPaymentConfigPage,
   getPaymentConfigs,
   createPaymentConfig,
   updatePaymentConfig,
   deletePaymentConfig,
   deletePaymentConfigs,
   updatePaymentConfigStatus,
+  getPayRecordPage,
   getPayRecords,
   getPayRecordDetail,
   createPayQrCode,

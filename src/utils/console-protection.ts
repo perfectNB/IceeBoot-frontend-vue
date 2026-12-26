@@ -22,7 +22,7 @@ interface ProtectionConfig {
 }
 
 const defaultConfig: ProtectionConfig = {
-  enabled: import.meta.env.PROD && !isMockEnabled(), // 仅在生产环境且非Mock模式下启用
+  enabled: import.meta.env.PROD && import.meta.env.VITE_CONSOLE_PROTECTION === 'true' && !isMockEnabled(), // 仅在生产环境且非Mock模式下启用
   detectInterval: 1000,
   warningMessage: '检测到开发者工具，为了系统安全，请关闭控制台！',
   showAlert: true,
@@ -30,12 +30,16 @@ const defaultConfig: ProtectionConfig = {
   redirectUrl: '/'
 }
 
+function isEditing(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && (target.isContentEditable || !!target.closest('input, textarea'))
+}
+
 class ConsoleProtection {
   private config: ProtectionConfig
   private isDevToolsOpen = false
   private detectTimer: number | null = null
-  private startTime = 0
-  private checkCount = 0
+  private listeners?: AbortController
+  private selectionStyle?: HTMLStyleElement
 
   constructor(config: Partial<ProtectionConfig> = {}) {
     this.config = { ...defaultConfig, ...config }
@@ -54,6 +58,8 @@ class ConsoleProtection {
       return
     }
 
+    if (this.listeners) return
+    this.listeners = new AbortController()
     console.log('控制台防护已启动')
     this.initProtection()
   }
@@ -66,6 +72,11 @@ class ConsoleProtection {
       clearInterval(this.detectTimer)
       this.detectTimer = null
     }
+    this.listeners?.abort()
+    this.listeners = undefined
+    this.selectionStyle?.remove()
+    this.selectionStyle = undefined
+    this.isDevToolsOpen = false
     console.log('控制台防护已停止')
   }
 
@@ -94,9 +105,10 @@ class ConsoleProtection {
    */
   private disableContextMenu(): void {
     document.addEventListener('contextmenu', (e) => {
+      if (isEditing(e.target)) return
       e.preventDefault()
       return false
-    })
+    }, { signal: this.listeners?.signal })
   }
 
   /**
@@ -138,7 +150,7 @@ class ConsoleProtection {
       }
 
       // 禁用Ctrl+A (全选)
-      if (e.ctrlKey && e.key === 'a') {
+      if (e.ctrlKey && e.key === 'a' && !isEditing(e.target)) {
         e.preventDefault()
         return false
       }
@@ -172,7 +184,7 @@ class ConsoleProtection {
           return false
         }
       }
-    })
+    }, { signal: this.listeners?.signal })
   }
 
   /**
@@ -200,39 +212,19 @@ class ConsoleProtection {
     }
 
     // 方法2: 使用console.log检测
-    this.startTime = performance.now()
+    const startTime = performance.now()
     console.log('%c', 'color: transparent')
     console.clear()
 
     const endTime = performance.now()
-    if (endTime - this.startTime > 100) {
+    if (endTime - startTime > 100) {
       if (!this.isDevToolsOpen) {
         this.handleDevToolsDetected()
       }
       return
     }
 
-    // 方法3: 检测调试器
-    try {
-      const devtools = {
-        open: false,
-        orientation: null as string | null
-      }
-
-      setInterval(() => {
-        if (window.outerHeight - window.innerHeight > 200 || window.outerWidth - window.innerWidth > 200) {
-          if (!devtools.open) {
-            devtools.open = true
-            this.handleDevToolsDetected()
-          }
-        } else {
-          devtools.open = false
-          this.isDevToolsOpen = false
-        }
-      }, 500)
-    } catch {
-      // 忽略错误
-    }
+    this.isDevToolsOpen = false
   }
 
   /**
@@ -270,7 +262,6 @@ class ConsoleProtection {
     console.log('%c⚠️ 警告 ⚠️', styles)
     console.log('%c此系统受到保护，禁止使用开发者工具！', 'color: red; font-size: 16px;')
     console.log('%c如果您是开发人员，请联系系统管理员获取授权。', 'color: orange; font-size: 14px;')
-    console.log('%c任何未经授权的调试行为都将被记录。', 'color: red; font-size: 14px;')
   }
 
   /**
@@ -278,14 +269,16 @@ class ConsoleProtection {
    */
   private disableTextSelection(): void {
     document.addEventListener('selectstart', (e) => {
+      if (isEditing(e.target)) return
       e.preventDefault()
       return false
-    })
+    }, { signal: this.listeners?.signal })
 
     document.addEventListener('dragstart', (e) => {
+      if (isEditing(e.target)) return
       e.preventDefault()
       return false
-    })
+    }, { signal: this.listeners?.signal })
 
     // 添加CSS样式防止选择
     const style = document.createElement('style')
@@ -299,13 +292,14 @@ class ConsoleProtection {
         -webkit-tap-highlight-color: transparent;
       }
 
-      input, textarea {
+      input, textarea, [contenteditable='true'], [contenteditable='true'] * {
         -webkit-user-select: text;
         -moz-user-select: text;
         -ms-user-select: text;
         user-select: text;
       }
     `
+    this.selectionStyle = style
     document.head.appendChild(style)
   }
 }

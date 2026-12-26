@@ -1,17 +1,24 @@
+import { demoUserId } from './auth'
+import { mockDelay } from '@/config/mock'
 import type { MessageItem, MessageQueryParams } from '@/api/message'
 import type { PageResult } from '@/types'
 import { mockMessages } from '@/mock/data/message'
 
 // 消息Mock服务
 export class MockMessageService {
-  private static messages: MessageItem[] = [...mockMessages]
+  private static messages = mockMessages.map(row => ({ ...row }))
+
+  private static inbox() {
+    const userId = demoUserId()
+    return this.messages.filter(row => row.userId === userId)
+  }
 
   // 获取消息列表
-  static async getMessages(params: MessageQueryParams): Promise<PageResult<MessageItem>> {
-    // 模拟网络延迟
-    await new Promise(resolve => setTimeout(resolve, 300))
+  static async getMessagePage(params: MessageQueryParams): Promise<PageResult<MessageItem>> {
+    const inbox = this.inbox()
+    await mockDelay()
 
-    let filteredMessages = [...this.messages]
+    let filteredMessages = inbox
 
     // 按状态筛选
     if (params.status) {
@@ -50,7 +57,7 @@ export class MockMessageService {
     const total = filteredMessages.length
     const startIndex = (pageNum - 1) * pageSize
     const endIndex = startIndex + pageSize
-    const records = filteredMessages.slice(startIndex, endIndex)
+    const records = filteredMessages.slice(startIndex, endIndex).map(row => ({ ...row }))
 
     return {
       records,
@@ -65,10 +72,10 @@ export class MockMessageService {
 
   // 获取单个消息详情
   static async getMessageById(id: number): Promise<MessageItem> {
-    // 模拟网络延迟
-    await new Promise(resolve => setTimeout(resolve, 200))
+    const inbox = this.inbox()
+    await mockDelay()
 
-    const message = this.messages.find(msg => msg.id === id)
+    const message = inbox.find(msg => msg.id === id)
     if (!message) {
       throw new Error(`消息 "${id}" 不存在`)
     }
@@ -78,10 +85,10 @@ export class MockMessageService {
 
   // 标记消息为已读
   static async markAsRead(id: number): Promise<void> {
-    // 模拟网络延迟
-    await new Promise(resolve => setTimeout(resolve, 200))
+    const inbox = this.inbox()
+    await mockDelay()
 
-    const message = this.messages.find(msg => msg.id === id)
+    const message = inbox.find(msg => msg.id === id)
     if (!message) {
       throw new Error(`消息 "${id}" 不存在`)
     }
@@ -94,11 +101,11 @@ export class MockMessageService {
 
   // 批量标记消息为已读
   static async batchMarkAsRead(ids: number[]): Promise<void> {
-    // 模拟网络延迟
-    await new Promise(resolve => setTimeout(resolve, 300))
+    const inbox = this.inbox()
+    await mockDelay()
 
     for (const id of ids) {
-      const message = this.messages.find(msg => msg.id === id)
+      const message = inbox.find(msg => msg.id === id)
       if (message && message.status !== 'read') {
         message.status = 'read'
         message.readTime = new Date().toISOString()
@@ -108,45 +115,38 @@ export class MockMessageService {
 
   // 删除消息
   static async deleteMessage(id: number): Promise<void> {
-    // 模拟网络延迟
-    await new Promise(resolve => setTimeout(resolve, 200))
+    const inbox = this.inbox()
+    await mockDelay()
 
-    const index = this.messages.findIndex(msg => msg.id === id)
-    if (index === -1) {
-      throw new Error(`消息 "${id}" 不存在`)
-    }
-
-    this.messages.splice(index, 1)
+    const message = inbox.find(msg => msg.id === id)
+    if (!message) throw new Error(`消息 "${id}" 不存在`)
+    this.messages = this.messages.filter(row => row !== message)
   }
 
   // 批量删除消息
   static async batchDeleteMessages(ids: number[]): Promise<void> {
-    // 模拟网络延迟
-    await new Promise(resolve => setTimeout(resolve, 300))
+    const inbox = this.inbox()
+    await mockDelay()
 
-    for (const id of ids) {
-      const index = this.messages.findIndex(msg => msg.id === id)
-      if (index !== -1) {
-        this.messages.splice(index, 1)
-      }
-    }
+    const selected = new Set(inbox.filter(row => ids.includes(row.id)))
+    this.messages = this.messages.filter(row => !selected.has(row))
   }
 
   // 获取未读消息数量
   static async getUnreadCount(): Promise<number> {
-    // 模拟网络延迟
-    await new Promise(resolve => setTimeout(resolve, 100))
+    const inbox = this.inbox()
+    await mockDelay()
 
-    return this.messages.filter(msg => msg.status === 'unread').length
+    return inbox.filter(msg => msg.status === 'unread').length
   }
 
   // 标记所有消息为已读
   static async markAllAsRead(): Promise<void> {
-    // 模拟网络延迟
-    await new Promise(resolve => setTimeout(resolve, 500))
+    const inbox = this.inbox()
+    await mockDelay()
 
     const now = new Date().toISOString()
-    this.messages.forEach(msg => {
+    inbox.forEach(msg => {
       if (msg.status !== 'read') {
         msg.status = 'read'
         msg.readTime = now
@@ -156,12 +156,11 @@ export class MockMessageService {
 
   // 创建新消息（用于测试）
   static async createMessage(messageData: Omit<MessageItem, 'id' | 'createTime' | 'isRead' | 'readTime'>): Promise<MessageItem> {
-    // 模拟网络延迟
-    await new Promise(resolve => setTimeout(resolve, 200))
+    await mockDelay()
 
     const newMessage: MessageItem = {
       ...messageData,
-      id: Math.max(...this.messages.map(msg => msg.id)) + 1,
+      id: Math.max(0, ...this.messages.map(msg => msg.id)) + 1,
       createTime: new Date().toISOString(),
       status: 'unread'
     }
@@ -172,7 +171,7 @@ export class MockMessageService {
 
   // 重置消息数据（用于测试）
   static resetMessages(): void {
-    this.messages = [...mockMessages]
+    this.messages = mockMessages.map(row => ({ ...row }))
   }
 
   // 获取消息统计信息
@@ -181,12 +180,12 @@ export class MockMessageService {
     unread: number
     read: number
   }> {
-    // 模拟网络延迟
-    await new Promise(resolve => setTimeout(resolve, 200))
+    const inbox = this.inbox()
+    await mockDelay()
 
-    const total = this.messages.length
-    const unread = this.messages.filter(msg => msg.status === 'unread').length
-    const read = this.messages.filter(msg => msg.status === 'read').length
+    const total = inbox.length
+    const unread = inbox.filter(msg => msg.status === 'unread').length
+    const read = inbox.filter(msg => msg.status === 'read').length
 
     return {
       total,
@@ -197,15 +196,9 @@ export class MockMessageService {
 
   // 全部已读
   static async allRead(): Promise<void> {
-    // 模拟网络延迟
-    await new Promise(resolve => setTimeout(resolve, 500))
-
-    const now = new Date().toISOString()
-    this.messages.forEach(msg => {
-      if (msg.status !== 'read') {
-        msg.status = 'read'
-        msg.readTime = now
-      }
-    })
+    return this.markAllAsRead()
   }
+
+  /** @deprecated 请使用 getMessagePage。 */
+  static getMessages = MockMessageService.getMessagePage
 }

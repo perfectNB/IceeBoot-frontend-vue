@@ -26,17 +26,16 @@ export interface MessageQueryParams extends PageParams {
 }
 
 // 获取消息列表
-export const getMessages = async (params: MessageQueryParams): Promise<PageResult<MessageItem>> => {
+export const getMessagePage = async (params: MessageQueryParams): Promise<PageResult<MessageItem>> => {
   if (isMockEnabled()) {
     // 使用Mock数据
     const { MockMessageService } = await import('@/mock/services/message')
-    return await MockMessageService.getMessages(params)
+    return await MockMessageService.getMessagePage(params)
   } else {
     // 调用真实API
     return await request.get<PageResult<MessageItem>>('/api/v1/messages', params)
   }
 }
-
 
 // 标记消息为已读
 export const markMessageAsRead = async (id: number): Promise<void> => {
@@ -90,30 +89,6 @@ export const batchDeleteMessages = async (ids: number[]): Promise<void> => {
   }
 }
 
-// 获取未读消息数量
-export const getUnreadCount = async (): Promise<number> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    const { MockMessageService } = await import('@/mock/services/message')
-    return await MockMessageService.getUnreadCount()
-  } else {
-    // 调用真实API
-    return await request.get<number>('/api/v1/messages/unread-count')
-  }
-}
-
-// 标记所有消息为已读
-export const markAllAsRead = async (): Promise<void> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    const { MockMessageService } = await import('@/mock/services/message')
-    await MockMessageService.markAllAsRead()
-  } else {
-    // 调用真实API
-    await request.put('/api/v1/messages/mark-all-read')
-  }
-}
-
 // 消息统计数据接口
 export interface MessageStats {
   unread: number
@@ -134,13 +109,22 @@ export const getMessageStats = async (): Promise<MessageStats> => {
 }
 
 // 全部已读
-export const allRead = async (): Promise<void> => {
+export const markAllAsRead = async (): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
     const { MockMessageService } = await import('@/mock/services/message')
-    await MockMessageService.allRead()
+    await MockMessageService.markAllAsRead()
   } else {
     // 调用真实API
     await request.put('/api/v1/messages/allRead')
   }
 }
+
+// 统计接口按当前用户返回各状态的消息数量。
+export const getUnreadCount = async (): Promise<number> => (await getMessageStats()).unread
+
+/** @deprecated 请使用 markAllAsRead。 */
+export const allRead = markAllAsRead
+
+/** @deprecated 请使用 getMessagePage。 */
+export const getMessages = getMessagePage

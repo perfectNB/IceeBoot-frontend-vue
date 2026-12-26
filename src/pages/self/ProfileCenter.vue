@@ -14,10 +14,6 @@
             >
               {{ userStore.user?.nickname?.charAt(0) || userStore.user?.username?.charAt(0) }}
             </el-avatar>
-            <el-button type="primary" size="small" class="upload-btn">
-              <el-icon><Camera /></el-icon>
-              {{ t('profile.changeAvatar') }}
-            </el-button>
           </div>
           <div class="user-info">
             <h2 class="user-name">{{ userStore.user?.nickname || userStore.user?.username }}</h2>
@@ -55,10 +51,6 @@
               <el-icon><User /></el-icon>
               {{ t('profile.basicInfo') }}
             </h3>
-            <el-button type="primary" text @click="editMode = !editMode">
-              <el-icon><Edit /></el-icon>
-              {{ editMode ? t('profile.cancelEdit') : t('profile.editInfo') }}
-            </el-button>
           </div>
 
           <div class="info-grid">
@@ -68,27 +60,18 @@
             </div>
             <div class="info-item">
               <label class="info-label">{{ t('profile.nickname') }}</label>
-              <div class="info-value" v-if="!editMode">{{ userStore.user?.nickname || '-' }}</div>
-              <el-input v-else v-model="editForm.nickname" :placeholder="t('profile.nicknamePlaceholder')" />
+              <div class="info-value">{{ userStore.user?.nickname || '-' }}</div>
             </div>
             <div class="info-item">
               <label class="info-label">{{ t('profile.email') }}</label>
-              <div class="info-value" v-if="!editMode">{{ userStore.user?.email || '-' }}</div>
-              <el-input v-else v-model="editForm.email" :placeholder="t('profile.emailPlaceholder')" />
+              <div class="info-value">{{ userStore.user?.email || '-' }}</div>
             </div>
             <div class="info-item">
               <label class="info-label">{{ t('profile.phone') }}</label>
-              <div class="info-value" v-if="!editMode">{{ userStore.user?.phone || '-' }}</div>
-              <el-input v-else v-model="editForm.phone" :placeholder="t('profile.phonePlaceholder')" />
+              <div class="info-value">{{ userStore.user?.phone || '-' }}</div>
             </div>
           </div>
 
-          <div class="edit-actions" v-if="editMode">
-            <el-button @click="editMode = false">{{ t('common.cancel') }}</el-button>
-            <el-button type="primary" @click="handleSave" :loading="saving">
-              {{ t('profile.saveChanges') }}
-            </el-button>
-          </div>
         </div>
 
         <!-- 角色权限信息 -->
@@ -173,209 +156,32 @@
           </div>
         </div>
 
-        <!-- 安全设置 -->
-        <div class="info-section">
-          <div class="section-header">
-            <h3 class="section-title">
-              <el-icon><Lock /></el-icon>
-              {{ t('profile.security') }}
-            </h3>
-          </div>
-
-          <div class="security-actions">
-            <el-button type="primary" @click="showPasswordDialog = true">
-              <el-icon><Key /></el-icon>
-              {{ t('profile.changePassword') }}
-            </el-button>
-            <el-button type="warning">
-              <el-icon><Warning /></el-icon>
-              {{ t('profile.clearLoginState') }}
-            </el-button>
-          </div>
-        </div>
       </div>
     </div>
 
-    <!-- 修改密码对话框 -->
-    <el-dialog
-      v-model="showPasswordDialog"
-      :title="t('profile.changePasswordTitle')"
-      width="400px"
-      :close-on-click-modal="false"
-    >
-      <el-form
-        ref="passwordFormRef"
-        :model="passwordForm"
-        :rules="passwordRules"
-        label-width="100px"
-      >
-        <el-form-item :label="t('profile.currentPassword')" prop="oldPassword">
-          <el-input
-            v-model="passwordForm.oldPassword"
-            type="password"
-            show-password
-            :placeholder="t('profile.currentPasswordPlaceholder')"
-          />
-        </el-form-item>
-        <el-form-item :label="t('profile.newPassword')" prop="newPassword">
-          <el-input
-            v-model="passwordForm.newPassword"
-            type="password"
-            show-password
-            :placeholder="t('profile.newPasswordPlaceholder')"
-          />
-        </el-form-item>
-        <el-form-item :label="t('profile.confirmPassword')" prop="confirmPassword">
-          <el-input
-            v-model="passwordForm.confirmPassword"
-            type="password"
-            show-password
-            :placeholder="t('profile.confirmPasswordPlaceholder')"
-          />
-        </el-form-item>
-      </el-form>
-
-      <template #footer>
-        <div class="dialog-footer">
-          <el-button @click="showPasswordDialog = false">{{ t('common.cancel') }}</el-button>
-          <el-button type="primary" @click="handleChangePassword" :loading="changingPassword">
-            {{ t('profile.confirmChange') }}
-          </el-button>
-        </div>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
-import { ref, reactive, computed, onMounted } from 'vue'
-import { ElMessage, type FormInstance } from 'element-plus'
-import {
-  User,
-  Edit,
-  Camera,
-  Key,
-  Lock,
-  Clock,
-  Warning
-} from '@element-plus/icons-vue'
+import { User, Key, Clock } from '@element-plus/icons-vue'
 import { useUserStore } from '@/stores/user'
 import { useI18n } from 'vue-i18n'
 
 const userStore = useUserStore()
-const { t } = useI18n()
-
-// 编辑模式
-const editMode = ref(false)
-const saving = ref(false)
-
-// 编辑表单
-const editForm = reactive({
-  nickname: '',
-  email: '',
-  phone: ''
-})
-
-// 密码修改
-const showPasswordDialog = ref(false)
-const changingPassword = ref(false)
-const passwordFormRef = ref<FormInstance>()
-
-const passwordForm = reactive({
-  oldPassword: '',
-  newPassword: '',
-  confirmPassword: ''
-})
-
-const passwordRules = computed(() => ({
-  oldPassword: [{ required: true, message: t('profile.currentPasswordRequired'), trigger: 'blur' }],
-  newPassword: [
-    { required: true, message: t('profile.newPasswordRequired'), trigger: 'blur' },
-    { min: 6, message: t('profile.passwordMinLength'), trigger: 'blur' }
-  ],
-  confirmPassword: [
-    { required: true, message: t('profile.confirmPasswordRequired'), trigger: 'blur' },
-    {
-      validator: (_rule: unknown, value: string, callback: (error?: Error) => void) => {
-        if (value !== passwordForm.newPassword) {
-          callback(new Error(t('profile.passwordMismatch')))
-        } else {
-          callback()
-        }
-      },
-      trigger: 'blur'
-    }
-  ]
-}))
+const { t, locale } = useI18n()
 
 // 格式化日期
 const formatDate = (dateStr?: string) => {
   if (!dateStr) return '-'
-  return new Date(dateStr).toLocaleDateString('zh-CN')
+  return new Date(dateStr).toLocaleDateString(locale.value)
 }
 
 const formatDateTime = (dateStr?: string) => {
   if (!dateStr) return '-'
-  return new Date(dateStr).toLocaleString('zh-CN')
+  return new Date(dateStr).toLocaleString(locale.value)
 }
 
-// 保存基本信息
-const handleSave = async () => {
-  saving.value = true
-  try {
-    // TODO: 调用更新用户信息API
-    await new Promise(resolve => setTimeout(resolve, 1000)) // 模拟API调用
-    ElMessage.success(t('profile.saveSuccess'))
-    editMode.value = false
-  } catch (error) {
-    console.error('更新用户信息失败:', error)
-    ElMessage.error(t('profile.saveFailed'))
-  } finally {
-    saving.value = false
-  }
-}
-
-// 修改密码
-const handleChangePassword = async () => {
-  if (!passwordFormRef.value) return
-
-  try {
-    await passwordFormRef.value.validate()
-    changingPassword.value = true
-
-    // TODO: 调用修改密码API
-    await new Promise(resolve => setTimeout(resolve, 1000)) // 模拟API调用
-
-    ElMessage.success(t('profile.passwordChangeSuccess'))
-    showPasswordDialog.value = false
-
-    // 重置表单
-    Object.assign(passwordForm, {
-      oldPassword: '',
-      newPassword: '',
-      confirmPassword: ''
-    })
-  } catch (error) {
-    console.error('修改密码失败:', error)
-    ElMessage.error(t('profile.passwordChangeFailed'))
-  } finally {
-    changingPassword.value = false
-  }
-}
-
-// 初始化编辑表单
-const initEditForm = () => {
-  if (userStore.user) {
-    editForm.nickname = userStore.user.nickname || ''
-    editForm.email = userStore.user.email || ''
-    editForm.phone = userStore.user.phone || ''
-  }
-}
-
-onMounted(() => {
-  initEditForm()
-})
 </script>
 
 <style scoped lang="scss">
@@ -383,19 +189,6 @@ onMounted(() => {
   padding: 20px;
   background: var(--bg-color-page);
   min-height: 100vh;
-}
-
-.page-title {
-  margin: 0 0 12px 0;
-  color: var(--text-primary);
-  font-size: 32px;
-  font-weight: 700;
-}
-
-.page-description {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: 16px;
 }
 
 .profile-content {
@@ -429,16 +222,6 @@ onMounted(() => {
   color: white;
   font-weight: 600;
   font-size: 32px;
-}
-
-.upload-btn {
-  position: absolute;
-  bottom: -5px;
-  right: -5px;
-  border-radius: 50%;
-  width: 32px;
-  height: 32px;
-  padding: 0;
 }
 
 .user-info {
@@ -538,14 +321,6 @@ onMounted(() => {
   }
 }
 
-.edit-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-  padding-top: 20px;
-  border-top: 1px solid var(--border-light);
-}
-
 .roles-section {
   display: grid;
   grid-template-columns: 1fr 2fr;
@@ -596,17 +371,6 @@ onMounted(() => {
   }
 }
 
-.security-actions {
-  display: flex;
-  gap: 12px;
-}
-
-.dialog-footer {
-  display: flex;
-  justify-content: flex-end;
-  gap: 12px;
-}
-
 // 响应式设计
 @media (max-width: 1024px) {
   .profile-content {
@@ -631,17 +395,10 @@ onMounted(() => {
     padding: 16px;
   }
 
-  .page-title {
-    font-size: 24px;
-  }
-
   .profile-card,
   .info-section {
     padding: 16px;
   }
 
-  .security-actions {
-    flex-direction: column;
-  }
 }
 </style>

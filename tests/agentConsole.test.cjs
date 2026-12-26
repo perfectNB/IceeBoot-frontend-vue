@@ -33,7 +33,7 @@ const resources = {
   SKILL: { content: 'analyze data', resources: { 'guide.txt': 'reference' }, toolIds: [8] },
   TOOL: { kind: 'HTTP', url: 'https://example.invalid', method: 'POST', headers: {}, inputSchema: { type: 'object' }, script: '', projectApi: false, permissionCode: '' },
   MCP: { url: 'https://example.invalid/mcp', headers: { Authorization: '********' }, allowedTools: ['search'] },
-  SANDBOX: { templateId: 'python-template', timeoutSeconds: 600 },
+  SANDBOX: { provider: 'e2b-compatible', templateId: 'python-template', timeoutSeconds: 600 },
   KNOWLEDGE: { kind: 'HTTP', url: 'https://example.invalid/retrieve', method: 'POST', headers: {}, inputSchema: { type: 'object' }, script: '', projectApi: false, permissionCode: '' },
 }
 const field = { SKILL: 'skill', TOOL: 'tool', MCP: 'mcp', SANDBOX: 'sandbox', KNOWLEDGE: 'tool' }
@@ -42,7 +42,7 @@ for (const [kind, route] of Object.entries(routes)) {
     const base = { id: 7, name: 'resource', code: 'resource', description: '', enabled: true }
     const flat = { ...base, ...resources[kind] }
     const { api, calls } = apiWithMock((method, url, body) => method === 'get' ? [flat] : body)
-    const listed = await api.capabilities(kind)
+    const listed = await api.getCapabilities(kind)
     assert.equal(listed[0].kind, kind)
     assert.deepEqual(clean(listed[0][field[kind]]), resources[kind])
     await api.saveCapability(listed[0])
@@ -58,12 +58,18 @@ for (const [kind, route] of Object.entries(routes)) {
     assert.equal(calls.at(-1).url, `/api/v1/agent-console/${route}/7`)
   })
 }
+test('sandbox templates created before provider selection default to Aliyun', async () => {
+  const { api } = apiWithMock(() => [{ templateId: 'existing', timeoutSeconds: 600 }])
+  const [template] = await api.getCapabilities('SANDBOX')
+  assert.equal(template.sandbox.provider, 'aliyun-e2b')
+})
+
 test('agent bindings aggregate all five resource catalogs', async () => {
   const { api, calls } = apiWithMock((method, url) => {
     const kind = Object.keys(routes).find((key) => url.endsWith('/' + routes[key]))
     return [{ id: 1, name: kind, code: kind, description: '', enabled: true, ...resources[kind] }]
   })
-  const result = await api.capabilities()
+  const result = await api.getCapabilities()
   assert.equal(result.length, 5)
   assert.deepEqual(clean(result.map((value) => value.kind)).sort(), Object.keys(routes).sort())
   assert.equal(calls.length, 5)
@@ -171,15 +177,27 @@ test('schedule APIs preserve request methods, task identifiers and pagination co
   ])
 })
 
+test('skill pickers request metadata and editing fetches the full skill by id', async () => {
+  const base = { id: 7, code: 'demo', name: 'Demo', description: 'Example', enabled: true }
+  const { api, calls } = apiWithMock((_method, url) =>
+    url.endsWith('/7') ? { ...base, ...resources.SKILL } : [base])
+  assert.deepEqual(clean(await api.getCapabilityCatalog('SKILL')), [{ ...base, kind: 'SKILL' }])
+  assert.deepEqual(clean((await api.getSkill(7)).skill), resources.SKILL)
+  assert.deepEqual(calls, [
+    { method: 'get', url: '/api/v1/agent-console/skills', body: { view: 'summary' } },
+    { method: 'get', url: '/api/v1/agent-console/skills/7', body: undefined },
+  ])
+})
+
 test('agent directory renders while models are pending and fetches only the active capability tab', async () => {
   const vue = require('vue')
   const calls = []
   let resolveModels, mount
   const models = new Promise(resolve => { resolveModels = resolve })
   const api = {
-    agents: async () => { calls.push('agents'); return [{ draft: { name: '助手' } }] },
-    models: () => { calls.push('models'); return models },
-    capabilities: async kind => { calls.push(kind); return [{ enabled: true, id: 5 }] },
+    getAgents: async () => { calls.push('agents'); return [{ draft: { name: '助手' } }] },
+    getModels: () => { calls.push('models'); return models },
+    getCapabilityCatalog: async kind => { calls.push(kind); return [{ enabled: true, id: 5 }] },
   }
   const script = fs.readFileSync(path.join(__dirname, '../src/pages/admin/agent-console/HarnessAgents.vue'), 'utf8')
     .match(/<script setup lang="ts">([\s\S]+?)<\/script>/)[1]
@@ -258,7 +276,7 @@ test('提交被拒绝不重试，取消只请求当前智能体和执行编号',
 })
 
 test('实例查询和释放走独立的受控路径，沙箱模板保留续期、空闲和按需策略', async () => {
-  const sandbox = { templateId: 'python', timeoutSeconds: 300, idleSeconds: 90, maxLifetimeSeconds: 3600, lazyStart: true }
+  const sandbox = { provider: 'e2b-compatible', templateId: 'python', timeoutSeconds: 300, idleSeconds: 90, maxLifetimeSeconds: 3600, lazyStart: true }
   const { api, calls } = apiWithMock((_method, url, body) => {
     if (url.endsWith('/release')) return true
     if (url.endsWith('/sandbox-instances')) return [{ id: 'instance/1', status: 'IDLE', reuseCount: 4 }]
@@ -272,7 +290,7 @@ test('实例查询和释放走独立的受控路径，沙箱模板保留续期�
   assert.equal(calls[0].url, '/api/v1/agent-console/sandbox-instances')
   assert.equal(calls[1].method, 'post')
   assert.equal(calls[1].url, '/api/v1/agent-console/sandbox-instances/instance%2F1/release')
-  const [row] = await api.capabilities('SANDBOX')
+  const [row] = await api.getCapabilities('SANDBOX')
   assert.deepEqual(clean(row.sandbox), sandbox)
   await api.saveCapability(row)
   assert.equal(calls.at(-1).body.maxLifetimeSeconds, 3600)
@@ -362,7 +380,7 @@ test('local knowledge base strips HTTP settings and binds document CRUD to the c
     if (method === 'get' && url.endsWith('/knowledge')) return [base]
     return body
   })
-  const [row] = await api.capabilities('KNOWLEDGE')
+  const [row] = await api.getCapabilities('KNOWLEDGE')
   assert.equal(row.tool.kind, 'LOCAL')
   row.tool.headers.Authorization = 'discard-me'
   await api.saveCapability(row)
@@ -557,10 +575,17 @@ test('confirmation picker includes bound and inherited tools and supports exclus
   const rows = {
     TOOL: [{ id: 2, code: 'unused' }, { id: 1, code: 'email' }, { id: 3, code: 'send' }],
     MCP: [{ id: 4, code: 'kb', mcp: { allowedTools: ['search'] } }],
-    SKILL: [{ id: 5, skill: { toolIds: [3] } }],
+    SKILL: [{ id: 5, code: 'writer' }, { id: 8, code: 'unbound' }],
     KNOWLEDGE: [{ id: 6, code: 'policy' }],
   }
-  const api = { capabilities: async kind => rows[kind].map(item => ({ ...item, enabled: true })) }
+  const skillRequests = []
+  const api = {
+    getCapabilityCatalog: async kind => rows[kind].map(item => ({ ...item, kind, enabled: true })),
+    getSkill: async id => {
+      skillRequests.push(id)
+      return { id, kind: 'SKILL', enabled: true, skill: { toolIds: [3] } }
+    },
+  }
   const ctx = { exports: {}, require(name) {
     if (name === 'vue') return { ...vue, onMounted() {} }
     if (name === '@/api/agentConsole') return { agentConsole: api }
@@ -577,6 +602,7 @@ test('confirmation picker includes bound and inherited tools and supports exclus
     s.agents.value = [{ draft: { id: 7, code: 'helper' } }]
     s.section.value = 'interaction'
     await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(skillRequests, [5])
     const codes = s.confirmationTools.value.map(item => item.code)
     for (const code of ['email', 'send', 'kb__search', 'policy', 'agent_helper', 'execute', 'deliver_artifact']) assert.ok(codes.includes(code))
     assert.equal(codes.includes('unused'), false)
@@ -608,7 +634,7 @@ test('MCP 测试只发连接字段，已选择的签名可随配置往返', asyn
   assert.deepEqual(await api.discoverMcp(body), [result])
   assert.deepEqual(calls[0], { method: 'post', url: '/api/v1/agent-console/mcps/discover',
     body: { id: body.id, url: body.url, headers: body.headers } })
-  const [row] = await api.capabilities('MCP')
+  const [row] = await api.getCapabilities('MCP')
   assert.deepEqual(clean(row.mcp.toolSignatures), body.toolSignatures)
   await api.saveCapability(row)
   assert.deepEqual(calls.at(-1).body.toolSignatures, body.toolSignatures)

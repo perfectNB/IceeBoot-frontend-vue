@@ -1,13 +1,112 @@
+import { mockDelay } from '@/config/mock'
 import { ossProviders, ossKeys } from '../data/oss'
-import type { OSSKey, OSSProvider, OssFile, OssBucket, CreateBucketData, UpdateBucketData, FileQueryParams, BucketQueryParams, UploadFileParams } from '@/api/oss'
+import type { OssKey, OssProvider, OssFile, OssBucket, CreateBucketData, UpdateBucketData, FileQueryParams, BucketQueryParams, UploadFileParams } from '@/api/oss'
 import type { PageResult } from '@/types'
 
 const mockOSSKeys = [...ossKeys]
 let nextId = Math.max(...mockOSSKeys.map(k => k.id)) + 1
 
+let mockBuckets: OssBucket[] = [
+  {
+    id: 1,
+    bucketName: 'my-bucket-1',
+    provider: 'aliyun',
+    keyId: 1,
+    description: '阿里云存储桶1',
+    status: 'active',
+    fileCount: 25,
+    createTime: '2024-01-15 10:30:00',
+    updateTime: '2024-01-15 10:30:00'
+  },
+  {
+    id: 2,
+    bucketName: 'my-bucket-2',
+    provider: 'tencent',
+    keyId: 2,
+    description: '腾讯云存储桶1',
+    status: 'active',
+    fileCount: 12,
+    createTime: '2024-01-16 14:20:00',
+    updateTime: '2024-01-16 14:20:00'
+  },
+  {
+    id: 3,
+    bucketName: 'test-bucket',
+    provider: 'qiniu',
+    keyId: 3,
+    description: '七牛云测试桶',
+    status: 'inactive',
+    fileCount: 0,
+    createTime: '2024-01-17 09:15:00',
+    updateTime: '2024-01-17 09:15:00'
+  }
+]
+
+let mockFiles: OssFile[] = [
+  {
+    id: 1,
+    fileName: 'avatar_20240115_001.jpg',
+    originalName: '头像.jpg',
+    fileSize: 1024000,
+    fileUrl: 'https://example.com/files/avatar_20240115_001.jpg',
+    fileType: 'image/jpeg',
+    provider: 'aliyun',
+    bucketName: 'my-bucket-1',
+    fileMd5: 'abc123def456',
+    status: 'active',
+    fileSizeFormatted: '1.0 MB',
+    createTime: '2024-01-15 10:30:00',
+    updateTime: '2024-01-15 10:30:00'
+  },
+  {
+    id: 2,
+    fileName: 'document_20240116_001.pdf',
+    originalName: '重要文档.pdf',
+    fileSize: 2048000,
+    fileUrl: 'https://example.com/files/document_20240116_001.pdf',
+    fileType: 'application/pdf',
+    provider: 'tencent',
+    bucketName: 'my-bucket-2',
+    fileMd5: 'def456ghi789',
+    status: 'active',
+    fileSizeFormatted: '2.0 MB',
+    createTime: '2024-01-16 14:20:00',
+    updateTime: '2024-01-16 14:20:00'
+  },
+  {
+    id: 3,
+    fileName: 'video_20240117_001.mp4',
+    originalName: '演示视频.mp4',
+    fileSize: 10240000,
+    fileUrl: 'https://example.com/files/video_20240117_001.mp4',
+    fileType: 'video/mp4',
+    provider: 'qiniu',
+    bucketName: 'test-bucket',
+    fileMd5: 'ghi789jkl012',
+    status: 'active',
+    fileSizeFormatted: '10.0 MB',
+    createTime: '2024-01-17 09:15:00',
+    updateTime: '2024-01-17 09:15:00'
+  }
+]
+
+let nextBucketId = Math.max(...mockBuckets.map(bucket => bucket.id)) + 1
+let nextFileId = Math.max(...mockFiles.map(file => file.id)) + 1
+const uploadedFiles = new Map<number, Blob>()
+function occupied(bucket: OssBucket) {
+  return mockFiles.some(file => file.provider === bucket.provider && file.bucketName === bucket.bucketName)
+}
+function bucketData(data: CreateBucketData, id?: number) {
+  if (data.keyId == null) throw new Error('请选择密钥')
+  if (mockBuckets.some(bucket => bucket.id !== id && bucket.provider === data.provider && bucket.bucketName === data.bucketName)) {
+    throw new Error('同供应商下已存在相同名称的桶')
+  }
+  return { ...data, keyId: data.keyId, description: data.description ?? '' }
+}
+
 export class MockOSSService {
   // 获取OSS服务商列表
-  static async getOSSProviders(): Promise<OSSProvider[]> {
+  static async getOssProviders(): Promise<OssProvider[]> {
     const providersWithKeys = ossProviders.map(provider => ({
       ...provider,
       keys: mockOSSKeys.filter(key => key.ossProvider === provider.providerName)
@@ -16,7 +115,7 @@ export class MockOSSService {
   }
 
   // 获取OSS服务商详情
-  static async getOSSProvider(providerName: string): Promise<OSSProvider> {
+  static async getOssProvider(providerName: string): Promise<OssProvider> {
     const provider = ossProviders.find(p => p.providerName === providerName)
 
     if (!provider) {
@@ -30,8 +129,8 @@ export class MockOSSService {
   }
 
   // 创建OSS服务商
-  static async createOSSProvider(providerData: Partial<OSSProvider>): Promise<OSSProvider> {
-    const newProvider: OSSProvider = {
+  static async createOssProvider(providerData: Partial<OssProvider>): Promise<OssProvider> {
+    const newProvider: OssProvider = {
       providerName: providerData.providerName || '',
       displayName: providerData.displayName || '',
       description: providerData.description || '',
@@ -44,7 +143,7 @@ export class MockOSSService {
   }
 
   // 更新OSS服务商
-  static async updateOSSProvider(providerName: string, providerData: Partial<OSSProvider>): Promise<OSSProvider> {
+  static async updateOssProvider(providerName: string, providerData: Partial<OssProvider>): Promise<OssProvider> {
     const index = ossProviders.findIndex(p => p.providerName === providerName)
 
     if (index === -1) {
@@ -61,7 +160,7 @@ export class MockOSSService {
   }
 
   // 删除OSS服务商
-  static async deleteOSSProvider(providerName: string): Promise<void> {
+  static async deleteOssProvider(providerName: string): Promise<void> {
     const index = ossProviders.findIndex(p => p.providerName === providerName)
 
     if (index === -1) {
@@ -72,14 +171,14 @@ export class MockOSSService {
   }
 
   // 添加OSS密钥
-  static async addOSSKey(providerName: string, keyData: Partial<OSSKey>): Promise<OSSKey> {
+  static async createOssKey(providerName: string, keyData: Partial<OssKey>): Promise<OssKey> {
     const provider = ossProviders.find(p => p.providerName === providerName)
 
     if (!provider) {
       throw new Error(`OSS服务商 "${providerName}" 不存在`)
     }
 
-    const newKey: OSSKey = {
+    const newKey: OssKey = {
       id: nextId++,
       ossProvider: providerName,
       accessKeyId: keyData.accessKeyId || '',
@@ -99,7 +198,7 @@ export class MockOSSService {
   }
 
   // 删除OSS密钥
-  static async deleteOSSKey(providerName: string, keyId: number): Promise<void> {
+  static async deleteOssKey(providerName: string, keyId: number): Promise<void> {
     const keyIndex = mockOSSKeys.findIndex(k => k.id === keyId && k.ossProvider === providerName)
 
     if (keyIndex === -1) {
@@ -110,7 +209,7 @@ export class MockOSSService {
   }
 
   // 更新OSS密钥
-  static async updateOSSKey(providerName: string, keyId: number, data: Partial<OSSKey>): Promise<OSSKey> {
+  static async updateOssKey(providerName: string, keyId: number, data: Partial<OssKey>): Promise<OssKey> {
     const keyIndex = mockOSSKeys.findIndex(k => k.id === keyId && k.ossProvider === providerName)
 
     if (keyIndex === -1) {
@@ -128,7 +227,7 @@ export class MockOSSService {
   }
 
   // 更新OSS服务商状态
-  static async updateOSSProviderStatus(providerName: string, status: 'active' | 'inactive'): Promise<OSSProvider> {
+  static async updateOssProviderStatus(providerName: string, status: 'active' | 'inactive'): Promise<OssProvider> {
     const provider = ossProviders.find(p => p.providerName === providerName)
 
     if (!provider) {
@@ -141,7 +240,7 @@ export class MockOSSService {
   }
 
   // 更新OSS密钥状态
-  static async updateOSSKeyStatus(providerName: string, keyId: number, status: string): Promise<void> {
+  static async updateOssKeyStatus(providerName: string, keyId: number, status: string): Promise<void> {
     const keyIndex = mockOSSKeys.findIndex(k => k.id === keyId && k.ossProvider === providerName)
     
     if (keyIndex === -1) {
@@ -152,46 +251,9 @@ export class MockOSSService {
   }
 
   // 获取存储桶列表
-  static async getBucketList(params: BucketQueryParams): Promise<PageResult<OssBucket>> {
-    await new Promise(resolve => setTimeout(resolve, 300))
-    
-    // 模拟存储桶数据
-    const mockBuckets: OssBucket[] = [
-      {
-        id: 1,
-        bucketName: 'my-bucket-1',
-        provider: 'aliyun',
-        keyId: 1,
-        description: '阿里云存储桶1',
-        status: 'active',
-        fileCount: 25,
-        createTime: '2024-01-15 10:30:00',
-        updateTime: '2024-01-15 10:30:00'
-      },
-      {
-        id: 2,
-        bucketName: 'my-bucket-2',
-        provider: 'tencent',
-        keyId: 2,
-        description: '腾讯云存储桶1',
-        status: 'active',
-        fileCount: 12,
-        createTime: '2024-01-16 14:20:00',
-        updateTime: '2024-01-16 14:20:00'
-      },
-      {
-        id: 3,
-        bucketName: 'test-bucket',
-        provider: 'qiniu',
-        keyId: 3,
-        description: '七牛云测试桶',
-        status: 'inactive',
-        fileCount: 0,
-        createTime: '2024-01-17 09:15:00',
-        updateTime: '2024-01-17 09:15:00'
-      }
-    ]
-    
+  static async getBucketPage(params: BucketQueryParams): Promise<PageResult<OssBucket>> {
+    await mockDelay()
+
     let filteredBuckets = [...mockBuckets]
     
     // 应用过滤条件
@@ -215,7 +277,9 @@ export class MockOSSService {
     const pagedBuckets = filteredBuckets.slice(startIndex, endIndex)
     
     return {
-      records: pagedBuckets,
+      records: pagedBuckets.map(bucket => ({ ...bucket, fileCount: mockFiles.filter(
+        file => file.provider === bucket.provider && file.bucketName === bucket.bucketName,
+      ).length })),
       total: filteredBuckets.length,
       size: pageSize,
       current: pageNum,
@@ -227,78 +291,34 @@ export class MockOSSService {
 
   // 创建存储桶
   static async createBucket(data: CreateBucketData): Promise<void> {
-    await new Promise(resolve => setTimeout(resolve, 500))
-    // 模拟创建成功
-    console.log('Mock创建存储桶:', data)
+    await mockDelay()
+    const now = new Date().toISOString()
+    mockBuckets.unshift({ ...bucketData(data), id: nextBucketId++, fileCount: 0, createTime: now, updateTime: now })
   }
 
   // 更新存储桶
   static async updateBucket(data: UpdateBucketData): Promise<void> {
-    await new Promise(resolve => setTimeout(resolve, 500))
-    // 模拟更新成功
-    console.log('Mock更新存储桶:', data)
+    await mockDelay()
+    const bucket = mockBuckets.find(row => row.id === data.id)
+    if (!bucket) throw new Error('桶不存在')
+    if (occupied(bucket)) throw new Error('桶下存在文件，无法修改')
+    Object.assign(bucket, bucketData(data, bucket.id), { updateTime: new Date().toISOString() })
   }
 
   // 删除存储桶
   static async deleteBuckets(ids: number[]): Promise<boolean> {
-    await new Promise(resolve => setTimeout(resolve, 500))
-    console.log('Mock删除存储桶:', ids)
+    await mockDelay()
+    if (mockBuckets.some(bucket => ids.includes(bucket.id) && occupied(bucket))) {
+      throw new Error('桶下存在文件，无法删除')
+    }
+    mockBuckets = mockBuckets.filter(bucket => !ids.includes(bucket.id))
     return true
   }
 
   // 获取文件列表
-  static async getFileList(params: FileQueryParams): Promise<PageResult<OssFile>> {
-    await new Promise(resolve => setTimeout(resolve, 300))
-    
-    // 模拟文件数据
-    const mockFiles: OssFile[] = [
-      {
-        id: 1,
-        fileName: 'avatar_20240115_001.jpg',
-        originalName: '头像.jpg',
-        fileSize: 1024000,
-        fileUrl: 'https://example.com/files/avatar_20240115_001.jpg',
-        fileType: 'image/jpeg',
-        provider: 'aliyun',
-        bucketName: 'my-bucket-1',
-        fileMd5: 'abc123def456',
-        status: 'active',
-        fileSizeFormatted: '1.0 MB',
-        createTime: '2024-01-15 10:30:00',
-        updateTime: '2024-01-15 10:30:00'
-      },
-      {
-        id: 2,
-        fileName: 'document_20240116_001.pdf',
-        originalName: '重要文档.pdf',
-        fileSize: 2048000,
-        fileUrl: 'https://example.com/files/document_20240116_001.pdf',
-        fileType: 'application/pdf',
-        provider: 'tencent',
-        bucketName: 'my-bucket-2',
-        fileMd5: 'def456ghi789',
-        status: 'active',
-        fileSizeFormatted: '2.0 MB',
-        createTime: '2024-01-16 14:20:00',
-        updateTime: '2024-01-16 14:20:00'
-      },
-      {
-        id: 3,
-        fileName: 'video_20240117_001.mp4',
-        originalName: '演示视频.mp4',
-        fileSize: 10240000,
-        fileUrl: 'https://example.com/files/video_20240117_001.mp4',
-        fileType: 'video/mp4',
-        provider: 'qiniu',
-        bucketName: 'test-bucket',
-        fileMd5: 'ghi789jkl012',
-        status: 'active',
-        fileSizeFormatted: '10.0 MB',
-        createTime: '2024-01-17 09:15:00',
-        updateTime: '2024-01-17 09:15:00'
-      }
-    ]
-    
+  static async getFilePage(params: FileQueryParams): Promise<PageResult<OssFile>> {
+    await mockDelay()
+
     let filteredFiles = [...mockFiles]
     
     // 应用过滤条件
@@ -333,7 +353,7 @@ export class MockOSSService {
     const pagedFiles = filteredFiles.slice(startIndex, endIndex)
     
     return {
-      records: pagedFiles,
+      records: pagedFiles.map(file => ({ ...file })),
       total: filteredFiles.length,
       size: pageSize,
       current: pageNum,
@@ -345,11 +365,12 @@ export class MockOSSService {
 
   // 上传文件
   static async uploadFile(params: UploadFileParams): Promise<OssFile> {
-    await new Promise(resolve => setTimeout(resolve, 1000))
+    await mockDelay()
     
-    // 模拟上传成功返回的文件信息
+    const bucket = mockBuckets.find(row => row.provider === params.provider && row.bucketName === params.bucketName)
+    if (!bucket || bucket.status !== 'active') throw new Error('存储桶不存在或已停用')
     const mockFile: OssFile = {
-      id: Date.now(),
+      id: nextFileId++,
       fileName: `upload_${Date.now()}_${params.file.name}`,
       originalName: params.file.name,
       fileSize: params.file.size,
@@ -364,22 +385,54 @@ export class MockOSSService {
       updateTime: new Date().toISOString().replace('T', ' ').substring(0, 19)
     }
     
-    return mockFile
+    mockFiles.unshift(mockFile)
+    uploadedFiles.set(mockFile.id, params.file)
+    return { ...mockFile }
   }
 
   // 删除文件
   static async deleteFiles(ids: number[]): Promise<boolean> {
-    await new Promise(resolve => setTimeout(resolve, 500))
-    console.log('Mock删除文件:', ids)
+    await mockDelay()
+    mockFiles = mockFiles.filter(file => !ids.includes(file.id))
+    for (const id of ids) uploadedFiles.delete(id)
     return true
   }
 
   // 下载文件
   static async downloadFile(id: number): Promise<Blob> {
-    await new Promise(resolve => setTimeout(resolve, 500))
+    await mockDelay()
     
-    // 模拟文件内容
+    if (!mockFiles.some(file => file.id === id)) throw new Error('文件不存在或已被删除')
+    const uploaded = uploadedFiles.get(id)
+    if (uploaded) return uploaded
+
+    // 预置演示文件只有元数据
     const content = `Mock file content for file ID: ${id}`
     return new Blob([content], { type: 'text/plain' })
   }
+
+  /** @deprecated 请使用 getOssProviders。 */
+  static getOSSProviders = MockOSSService.getOssProviders
+  /** @deprecated 请使用 getOssProvider。 */
+  static getOSSProvider = MockOSSService.getOssProvider
+  /** @deprecated 请使用 createOssProvider。 */
+  static createOSSProvider = MockOSSService.createOssProvider
+  /** @deprecated 请使用 updateOssProvider。 */
+  static updateOSSProvider = MockOSSService.updateOssProvider
+  /** @deprecated 请使用 deleteOssProvider。 */
+  static deleteOSSProvider = MockOSSService.deleteOssProvider
+  /** @deprecated 请使用 createOssKey。 */
+  static addOSSKey = MockOSSService.createOssKey
+  /** @deprecated 请使用 deleteOssKey。 */
+  static deleteOSSKey = MockOSSService.deleteOssKey
+  /** @deprecated 请使用 updateOssKey。 */
+  static updateOSSKey = MockOSSService.updateOssKey
+  /** @deprecated 请使用 updateOssProviderStatus。 */
+  static updateOSSProviderStatus = MockOSSService.updateOssProviderStatus
+  /** @deprecated 请使用 updateOssKeyStatus。 */
+  static updateOSSKeyStatus = MockOSSService.updateOssKeyStatus
+  /** @deprecated 请使用 getBucketPage。 */
+  static getBucketList = MockOSSService.getBucketPage
+  /** @deprecated 请使用 getFilePage。 */
+  static getFileList = MockOSSService.getFilePage
 }

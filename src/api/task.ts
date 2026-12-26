@@ -1,3 +1,4 @@
+import type { PageResult } from '@/types'
 import { request } from '@/utils/request'
 import { isMockEnabled } from '@/config/mock'
 import { MockTaskService } from '@/mock/services/task'
@@ -23,21 +24,13 @@ export interface TaskQueryParams {
   [key: string]: unknown
 }
 
-export interface TaskResponse {
-  records: Task[]
-  total: number
-  current: number
-  size: number
-  pages: number
-  hasPrevious: boolean
-  hasNext: boolean
-}
+export type TaskResponse = PageResult<Task>
 
 // 获取任务列表
-export const getTasks = async (params: TaskQueryParams): Promise<TaskResponse> => {
+export const getTaskPage = async (params: TaskQueryParams): Promise<TaskResponse> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockTaskService.getTasks(params)
+    return await MockTaskService.getTaskPage(params)
   } else {
     // 调用真实API
     return await request.get<TaskResponse>('/api/v1/tasks', params)
@@ -45,13 +38,13 @@ export const getTasks = async (params: TaskQueryParams): Promise<TaskResponse> =
 }
 
 // 创建任务
-export const createTask = async (data: Omit<Task, 'id'>): Promise<Task> => {
+export const createTask = async (data: Omit<Task, 'id'>): Promise<void> => {
   if (isMockEnabled()) {
     // 使用Mock数据
-    return await MockTaskService.createTask(data)
+    await MockTaskService.createTask(data)
   } else {
     // 调用真实API
-    return await request.post<Task>('/api/v1/tasks', data)
+    await request.post<void>('/api/v1/tasks', data)
   }
 }
 
@@ -66,16 +59,14 @@ export const updateTask = async (id: string, data: Partial<Task>): Promise<Task>
   }
 }
 
-// 删除任务
-export const deleteTask = async (id: string): Promise<void> => {
-  if (isMockEnabled()) {
-    // 使用Mock数据
-    await MockTaskService.deleteTask(id)
-  } else {
-    // 调用真实API
-    await request.delete(`/api/v1/tasks/${id}`)
-  }
+// 服务端同时接受单个或多个任务 ID，始终以数组提交。
+export const deleteTasks = async (ids: string[]): Promise<void> => {
+  if (ids.length === 0) return
+  if (isMockEnabled()) return MockTaskService.deleteTasks(ids)
+  await request.delete('/api/v1/tasks', {}, { data: ids })
 }
+
+export const deleteTask = (id: string): Promise<void> => deleteTasks([id])
 
 // 启动任务
 export const startTask = async (id: string): Promise<void> => {
@@ -98,3 +89,6 @@ export const stopTask = async (id: string): Promise<void> => {
     await request.post(`/api/v1/tasks/${id}/stop`)
   }
 }
+
+/** @deprecated 请使用 getTaskPage。 */
+export const getTasks = getTaskPage

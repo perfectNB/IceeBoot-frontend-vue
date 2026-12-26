@@ -9,7 +9,7 @@ import { mockLog, mockDelay } from '@/config/mock'
 export class MockPermissionService {
 
   // 获取权限列表
-  static async getPermissions(params: PageParams): Promise<PageResult<Permission>> {
+  static async getPermissionPage(params: PageParams): Promise<PageResult<Permission>> {
     await mockDelay()
     mockLog('获取权限列表', params)
 
@@ -130,4 +130,7 @@ export class MockPermissionService {
     mockPermissions.splice(permissionIndex, 1)
     return true
   }
+
+  /** @deprecated 请使用 getPermissionPage。 */
+  static getPermissions = MockPermissionService.getPermissionPage
 }

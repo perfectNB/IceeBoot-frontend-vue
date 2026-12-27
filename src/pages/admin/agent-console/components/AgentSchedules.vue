@@ -2,11 +2,11 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Clock, Plus, Refresh } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { agentConsole, type AgentView, type AgentSchedule, type AgentScheduleRequest, type AgentScheduleExecution, type RunDetail } from '@/api/agentConsole'
+import { agentConsole, type AgentOption, type AgentSchedule, type AgentScheduleRequest, type AgentScheduleExecution, type RunDetail } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
 
 const visible = defineModel<boolean>({ required: true })
-const props = defineProps<{ agents: AgentView[] }>()
+const props = defineProps<{ agents: AgentOption[] }>()
 const tasks = ref<AgentSchedule[]>([]), loading = ref(false), loadError = ref('')
 const editing = ref(false), saving = ref(false), editId = ref<number>(), pending = ref<number>()
 const browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
@@ -32,7 +32,7 @@ function time(value?: number | null, zone = browserZone) {
   try { return new Intl.DateTimeFormat('zh-CN', { timeZone: zone, dateStyle: 'short', timeStyle: 'medium', hour12: false }).format(value) }
   catch { return new Date(value).toLocaleString() }
 }
-function agentName(code: string) { return props.agents.find(agent => agent.draft.code === code)?.draft.name || code }
+function agentName(code: string) { return props.agents.find(agent => agent.code === code)?.name || code }
 function payload(): AgentScheduleRequest {
   const value: AgentScheduleRequest = { ...draft.value, name: draft.value.name.trim(), input: draft.value.input.trim() }
   if (frequency.value === 'once') {
@@ -61,7 +61,7 @@ function edit(task?: AgentSchedule) {
   frequency.value = task ? task.scheduleType === 'ONCE' ? 'once' : 'cron' : 'daily'
   onceDate.value = task?.executeAt ? new Date(task.executeAt) : undefined
   hourMinute.value = '09:00'; weekday.value = 'MON'; formError.value = ''
-  if (!task) draft.value.agentCode = published.value[0]?.draft.code || ''
+  if (!task) draft.value.agentCode = published.value[0]?.code || ''
   editing.value = true
 }
 async function save() {
@@ -149,7 +149,7 @@ onBeforeUnmount(() => { alive = false; generation++; historyGeneration++; result
     <el-dialog v-model="editing" :title="editId ? '编辑定时任务' : '新建定时任务'" width="min(640px,94vw)" append-to-body :close-on-click-modal="false" :close-on-press-escape="!saving" :show-close="!saving">
       <el-form label-position="top" :disabled="saving" @submit.prevent="save">
         <el-form-item :label="$t('workbench.schedules.taskName')" required><el-input v-model="draft.name" maxlength="80" :placeholder="$t('workbench.schedules.forExampleDailyProjectSummary')" /></el-form-item>
-        <el-form-item :label="$t('workbench.schedules.assignedAgent')" required><el-select v-model="draft.agentCode" style="width:100%" :placeholder="$t('workbench.schedules.selectAPublishedAgent')"><el-option v-for="agent in published" :key="agent.draft.code" :label="agent.draft.name" :value="agent.draft.code" /></el-select></el-form-item>
+        <el-form-item :label="$t('workbench.schedules.assignedAgent')" required><el-select v-model="draft.agentCode" style="width:100%" :placeholder="$t('workbench.schedules.selectAPublishedAgent')"><el-option v-for="agent in published" :key="agent.code" :label="agent.name" :value="agent.code" /></el-select></el-form-item>
         <el-form-item :label="$t('workbench.schedules.taskInstructions')" required><el-input v-model="draft.input" type="textarea" :rows="4" maxlength="100000" :placeholder="$t('workbench.schedules.describeTheWorkAndExpectedOutput')" /></el-form-item>
         <el-form-item :label="$t('workbench.schedules.frequency')"><el-radio-group v-model="frequency"><el-radio-button value="once">{{ $t('workbench.schedules.once') }}</el-radio-button><el-radio-button value="daily">{{ $t('workbench.schedules.daily') }}</el-radio-button><el-radio-button value="weekly">{{ $t('workbench.schedules.weekly') }}</el-radio-button><el-radio-button value="cron">{{ $t('workbench.schedules.advancedCron') }}</el-radio-button></el-radio-group></el-form-item>
         <template v-if="frequency === 'once'"><el-form-item :label="$t('workbench.executionTime')" required><el-date-picker v-model="onceDate" type="datetime" :placeholder="$t('workbench.schedules.chooseAFutureTime')" style="width:100%" /></el-form-item><p class="schedule-note">{{ $t('workbench.schedules.inYourDeviceTimeZone') }} {{ browserZone }} {{ $t('workbench.schedules.chooseATimeIfTheServiceIs') }}</p></template>

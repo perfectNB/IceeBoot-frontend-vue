@@ -78,6 +78,7 @@ export interface Capability {
   }
 }
 export interface SandboxInstance {
+  provider?: string
   id: string
   agentId: number
   userId: string
@@ -208,6 +209,7 @@ export interface AgentDelivery {
 }
 
 export interface AgentView {
+  draftRevision?: number
   draft: AgentSpec
   activeReleaseId: string
   activeVersion: number

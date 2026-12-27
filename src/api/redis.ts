@@ -9,6 +9,7 @@ export interface RedisKey {
   value: string | number | object | boolean
   ttl: number
   size: string
+  truncated?: boolean
 }
 
 export interface RedisQueryParams {

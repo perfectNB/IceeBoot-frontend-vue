@@ -1,7 +1,7 @@
 <template>
   <el-dropdown @command="handleCommand" trigger="click">
     <el-button text class="lang-btn" aria-label="Language / 语言">
-      <el-icon><GlobeFilled /></el-icon>
+      <slot><el-icon><GlobeFilled /></el-icon></slot>
     </el-button>
     <template #dropdown>
       <el-dropdown-menu>

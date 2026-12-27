@@ -31,6 +31,14 @@ function profile(scope: MemoryScope, agent: number, user?: string) {
 function check(actual: number, expected: number) {
   if (actual !== expected) throw new Error('记录已更新，请刷新后再操作')
 }
+export function applyDraftPolicies(agent: number, options: import('@/api/agentConsole').AgentDraftOptions) {
+  const updates = [['AGENT_USER', options.privatePolicy], ['AGENT', options.sharedPolicy]] as const
+  for (const [scope, body] of updates) if (body) check(policy(scope, agent).revision, body.revision)
+  for (const [scope, body] of updates) {
+    if (body) policies.set(scopeKey(scope, agent), copy({ ...body, revision: body.revision + 1 }))
+  }
+}
+
 function pending(scope: MemoryScope, agent: number, user?: string) {
   const key = ownerKey(scope, agent, user)
   if (!queue.has(key)) queue.set(key, [{ id: 1, values: { reply_style: '简洁' }, evidence: { reply_style: '演示：请简短回答。' } }])

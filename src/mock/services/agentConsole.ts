@@ -1,4 +1,5 @@
 import { mockSkillVersions, saveMockSkill } from './agentSkillVersions'
+import { applyDraftPolicies } from './agentMemory'
 import { mockUsageOverview } from './agentUsage'
 import type { AgentConsoleApi, AgentEventSettings, AgentSchedule, AgentScheduleRequest, AgentSpec, SandboxInstance, SkillImportDraft } from '@/api/agentConsole'
 import { agents, validateFallback, agentById, capabilities, copy, models, nextId, publish, release, releases, removeRow, saveRow } from './agentCatalog'
@@ -124,16 +125,30 @@ export const mockAgentConsole: AgentConsoleApi = {
     }
     return skills.map(skill => importSkill(skill, source))
   },
+  getAgentOptions: async () => agents.map(({ draft, activeVersion }) => ({
+    id: draft.id!, code: draft.code, name: draft.name, activeVersion,
+  })),
+  getAgentPage: async ({ pageNum, pageSize, keyword, published }) => {
+    const rows = [...agents].sort((a, b) => b.draft.id! - a.draft.id!).filter(({ draft, activeVersion }) =>
+      (published == null || published === (activeVersion > 0)) &&
+      [draft.name, draft.code, draft.description].join(' ').toLowerCase().includes(keyword.toLowerCase()))
+    const pages = Math.ceil(rows.length / pageSize)
+    return { records: copy(rows.slice((pageNum - 1) * pageSize, pageNum * pageSize)), total: rows.length,
+      current: pageNum, size: pageSize, pages, hasPrevious: pageNum > 1, hasNext: pageNum < pages }
+  },
   agents: async () => copy(agents),
-  saveAgent: async body => {
+  saveAgent: async (body, options = {}) => {
     validateFallback(body)
     if (agents.some(row => row.draft.code === body.code && row.draft.id !== body.id)) throw new Error('智能体编码重复')
     if (body.id != null) {
       const agent = agentById(body.id)
+      if (options.draftRevision != null && options.draftRevision !== agent.draftRevision) throw new Error('草稿已更新')
+      applyDraftPolicies(body.id, options)
+      agent.draftRevision = (agent.draftRevision ?? 1) + 1
       agent.draft = copy(body)
       return copy(agent)
     }
-    const agent = { draft: copy({ ...body, id: nextId() }), activeVersion: 0, activeReleaseId: '', callCount: 0, totalInputTokens: 0, totalOutputTokens: 0, totalCachedTokens: null }
+    const agent = { draftRevision: 1, draft: copy({ ...body, id: nextId() }), activeVersion: 0, activeReleaseId: '', callCount: 0, totalInputTokens: 0, totalOutputTokens: 0, totalCachedTokens: null }
     agents.push(agent)
     return copy(agent)
   },
@@ -142,7 +157,11 @@ export const mockAgentConsole: AgentConsoleApi = {
     const passed = models.some(model => model.id === agentById(id).draft.modelConfigId && model.enabled)
     return { passed, durationMs: 0, checks: [{ name: '演示模型连接', status: passed ? 'PASS' : 'ERROR', detail: passed ? '已配置可用的演示模型' : '请选择已启用的模型', durationMs: 0 }] }
   },
-  publish: async id => publish(id),
+  publish: async (id, expected) => {
+    const current = agentById(id)
+    if (expected && (expected.draftRevision !== current.draftRevision || expected.activeReleaseId !== current.activeReleaseId)) throw new Error('版本已更新')
+    return publish(id)
+  },
   releases: async id => releases(id).map(({ id, version, createdAt, createdBy }) => ({ id, version, createdAt, createdBy })),
   releaseDiff: async (id, from, to) => {
     const a = release(id, from), b = release(id, to)

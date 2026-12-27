@@ -8,6 +8,7 @@ import { agentConsole, type Capability, type CapabilityKind } from '@/api/agentC
 import { hasPermission } from '@/utils/permission'
 import McpToolPicker from './components/McpToolPicker.vue'
 import KnowledgeDocuments from './components/KnowledgeDocuments.vue'
+import { legacyChoices, sandboxConnections, type SandboxChoice } from '@/api/sandboxConnections'
 import SandboxInstances from './components/SandboxInstances.vue'
 import SkillImportDialog from './components/SkillImportDialog.vue'
 import SkillVersions from './components/SkillVersions.vue'
@@ -27,9 +28,25 @@ const catalog = {
 const page = computed(() => catalog[route.path.split('/').pop() as keyof typeof catalog] || catalog.skills)
 const canManage = (operation: 'create' | 'update' | 'delete') =>
   hasPermission('ai:capability:write') && hasPermission(`ai:${page.value.kind.toLowerCase()}:${operation}:api`)
-const sandboxProviders: Record<string, string> = {
-  'aliyun-e2b': '阿里云 E2B',
-  'e2b-compatible': 'E2B 兼容服务',
+const sandboxProviders = ref<SandboxChoice[]>(legacyChoices)
+const selectedProvider = computed(() => sandboxProviders.value.find(item => item.code === form.value.sandbox?.provider))
+const showInstances = ref(false)
+
+function changeConnection() {
+  const template = form.value.sandbox
+  if (!template) return
+  template.templateId = ''
+  if (!selectedProvider.value?.reusable || selectedProvider.value.persistent) template.idleSeconds = 0
+  if (!selectedProvider.value?.reusable) template.maxLifetimeSeconds = 0
+}
+async function loadConnections(version: number) {
+  if (page.value.kind !== 'SANDBOX' || !hasPermission('ai:sandbox:connection:list:api')) return
+  try {
+    const choices = await sandboxConnections.list()
+    if (loadVersion === version) sandboxProviders.value = choices
+  } catch {
+    if (loadVersion === version) sandboxProviders.value = []
+  }
 }
 const library = ref<Capability>()
 const canOpenLibrary = computed(() => ['ai:knowledge:documents:api', 'ai:knowledge:import:api', 'ai:knowledge:upload:api', 'ai:knowledge:search:api']
@@ -48,6 +65,7 @@ const validMcpTools = ref(true)
 const validFields = reactive({ json: true, resources: true, headers: true })
 const validForm = computed(() => {
   if (form.value.kind === 'KNOWLEDGE' && form.value.tool?.kind === 'LOCAL') return true
+  if (form.value.kind === 'SANDBOX' && form.value.enabled) return !!selectedProvider.value?.enabled
   if (form.value.kind === 'SKILL') return validFields.resources
   if (form.value.kind === 'MCP') return validFields.headers && validMcpTools.value
   if (form.value.kind === 'TOOL' || form.value.kind === 'KNOWLEDGE')
@@ -143,7 +161,7 @@ const rules = computed<FormRules>(() => ({
       done()
     },
   }],
-  'sandbox.provider': [{ required: true, max: 64, message: '请选择供应商或填写已注册的编码（最多 64 字符）', trigger: 'change' }],
+  'sandbox.provider': [{ required: true, max: 64, message: '请选择沙箱连接', trigger: 'change' }],
   'sandbox.templateId': [{ required: true, whitespace: true, message: '请填写已有的沙箱模板 ID 或名称', trigger: 'blur' }],
   'sandbox.maxLifetimeSeconds': [{
     trigger: 'change',
@@ -161,6 +179,7 @@ const rules = computed<FormRules>(() => ({
 let loadVersion = 0
 async function load() {
   const version = ++loadVersion
+  const choices = loadConnections(version)
   const kind = page.value.kind
   loading.value = true
   loadFailed.value = false
@@ -170,6 +189,7 @@ async function load() {
   } catch {
     if (version === loadVersion) loadFailed.value = true
   } finally {
+    await choices
     if (version === loadVersion) loading.value = false
   }
 }
@@ -187,6 +207,9 @@ async function edit(capability?: Capability, fromVersion = false) {
     form.value = capability ? JSON.parse(JSON.stringify(capability)) : empty()
   } finally {
     if (request === editorRequest) loadingSkillId.value = undefined
+  }
+  if (!capability && form.value.kind === 'SANDBOX' && form.value.sandbox) {
+    form.value.sandbox.provider = sandboxProviders.value.find(item => item.enabled)?.code ?? ''
   }
   if (!capability && form.value.kind === 'KNOWLEDGE' && form.value.tool) form.value.tool.kind = 'LOCAL'
   Object.assign(validFields, { json: true, resources: true, headers: true })
@@ -226,6 +249,7 @@ watch(() => page.value.kind, () => {
   loadingSkillId.value = undefined
   visible.value = false
   importVisible.value = false
+  showInstances.value = false
   library.value = undefined
   skillHistory.value = undefined
   keyword.value = ''
@@ -235,16 +259,19 @@ watch(() => page.value.kind, () => {
 <template>
   <main class="agent-console capability-page admin-page">
     <AdminPageHeader :title="page.title" :description="page.description">
-      <SandboxInstances v-if="page.kind === 'SANDBOX' && hasPermission('ai:sandbox:instances:api')" />
+      <el-button v-if="page.kind === 'SANDBOX' && hasPermission('ai:sandbox:instances:api')" @click="showInstances = true">沙箱实例</el-button>
       <el-button v-if="page.kind === 'SKILL' && (hasPermission('ai:skill:import:archive:api') || hasPermission('ai:skill:import:github:api'))" @click="importVisible = true">{{ $t('workbench.importSkills') }}</el-button><el-button :icon="Refresh" :loading="loading" @click="load">{{ $t('common.refresh') }}</el-button><el-button v-if="canManage('create')" type="primary" :icon="Plus" @click="edit()">{{ $t('workbench.create') }}{{ page.title }}</el-button>
     </AdminPageHeader>
+    <el-drawer v-model="showInstances" title="沙箱实例" size="min(1180px, 100vw)" append-to-body destroy-on-close>
+      <SandboxInstances v-if="showInstances" />
+    </el-drawer>
     <section class="console-panel capability-panel" :aria-label="`${page.title}列表`">
       <div class="list-toolbar"><span class="list-count">{{ $t('workbench.all') }}{{ page.title }} <strong v-if="rows.length || (!loading && !loadFailed)">{{ rows.length }}</strong></span><el-input v-model="keyword" :prefix-icon="Search" :placeholder="$t('workbench.searchNamesCodesOrDescriptions')" clearable :aria-label="$t('workbench.searchCapabilities')" /></div>
       <el-alert v-if="loadFailed" type="error" :closable="false" :title="`获取${page.title}失败，请点击刷新重试`" />
       <el-table v-loading="loading" :data="filteredRows">
         <el-table-column :label="$t('workbench.name')" min-width="190"><template #default="{ row }"><div class="resource-name"><strong>{{ row.name }}</strong><span>{{ row.code }}</span></div></template></el-table-column>
         <el-table-column v-if="page.kind === 'SANDBOX'" :label="$t('workbench.sandboxProvider')" min-width="150">
-          <template #default="{ row }">{{ sandboxProviders[row.sandbox.provider] ?? row.sandbox.provider }}</template>
+          <template #default="{ row }">{{ sandboxProviders.find(item => item.code === row.sandbox.provider)?.name ?? row.sandbox.provider }}</template>
         </el-table-column>
         <el-table-column v-if="page.kind === 'KNOWLEDGE'" label="资料来源" width="130">
           <template #default="{ row }">
@@ -326,13 +353,22 @@ watch(() => page.value.kind, () => {
         </template>
 
         <section v-if="form.kind === 'SANDBOX' && form.sandbox" class="form-section"><header class="section-title"><span>02</span><div><h3>{{ $t('workbench.sandboxTemplate') }}</h3><p>{{ $t('workbench.capabilities.registerAnExistingTemplateThenSelectIt') }}</p></div></header>
-          <el-form-item :label="$t('workbench.sandboxProvider')" prop="sandbox.provider">
-            <el-select v-model="form.sandbox.provider" filterable allow-create default-first-option :placeholder="$t('workbench.capabilities.chooseAProviderOrEnterARegistered')">
-              <el-option v-for="(label, code) in sandboxProviders" :key="code" :label="label" :value="code" />
+          <el-form-item label="沙箱连接" prop="sandbox.provider">
+            <el-select v-model="form.sandbox.provider" filterable placeholder="选择已启用的连接" @change="changeConnection">
+              <el-option v-for="item in sandboxProviders" :key="item.code" :label="item.name" :value="item.code" :disabled="!item.enabled">
+                {{ item.name }} · {{ item.code }} {{ item.enabled ? '' : '（不可用）' }}
+              </el-option>
             </el-select>
+            <p v-if="!sandboxProviders.length" class="field-help">暂时无法读取连接，请刷新后重试。</p>
+            <p v-else-if="selectedProvider && !selectedProvider.enabled" class="field-help">请先在沙箱连接中检查配置或启用该连接。</p>
+            <p v-else-if="selectedProvider && !selectedProvider.reusable" class="field-help">此连接每轮使用独立实例，结束后回收。</p>
+            <p v-if="selectedProvider?.persistent" class="field-help">已开启对象存储同步，仅保留工作区内 persistent 目录的内容。</p>
           </el-form-item>
-          <el-form-item :label="$t('workbench.capabilities.providerTemplateIDOrName')" prop="sandbox.templateId"><el-input v-model="form.sandbox.templateId" :placeholder="$t('workbench.capabilities.enterAPublishedSandboxTemplateIDOr')" spellcheck="false" /><p class="field-help">{{ $t('workbench.capabilities.theTemplateDefinesInstalledSoftwareRuntimesAnd') }}</p></el-form-item><el-form-item :label="$t('workbench.capabilities.sandboxLifetime')" prop="sandbox.timeoutSeconds"><div class="timeout-control"><el-input-number v-model="form.sandbox.timeoutSeconds" :min="60" :max="3600" :step="60" controls-position="right" /><span>{{ $t('workbench.capabilities.seconds') }} <span class="timeout-note">{{ $t('workbench.capabilities.default600Seconds10Minutes') }}</span></span></div><p class="field-help">{{ $t('workbench.capabilities.choose603600SecondsAllowEnoughTime') }}</p></el-form-item>
-          <el-form-item label="自动续期上限" prop="sandbox.maxLifetimeSeconds">
+          <el-form-item :label="selectedProvider?.reusable === false ? '镜像名称' : '模板 ID 或名称'" prop="sandbox.templateId">
+            <el-input v-model.trim="form.sandbox.templateId" :placeholder="selectedProvider?.reusable === false ? '输入服务端允许的镜像名称和版本' : '输入已发布的模板 ID 或名称'" spellcheck="false" />
+          </el-form-item>
+          <el-form-item :label="$t('workbench.capabilities.sandboxLifetime')" prop="sandbox.timeoutSeconds"><div class="timeout-control"><el-input-number v-model="form.sandbox.timeoutSeconds" :min="60" :max="3600" :step="60" controls-position="right" /><span>{{ $t('workbench.capabilities.seconds') }} <span class="timeout-note">{{ $t('workbench.capabilities.default600Seconds10Minutes') }}</span></span></div><p class="field-help">{{ $t('workbench.capabilities.choose603600SecondsAllowEnoughTime') }}</p></el-form-item>
+          <el-form-item v-if="selectedProvider?.reusable !== false" label="自动续期上限" prop="sandbox.maxLifetimeSeconds">
             <div class="timeout-control">
               <el-input-number v-model="form.sandbox.maxLifetimeSeconds" :min="0" :max="86400" :step="600"
                 :value-on-clear="0" controls-position="right" placeholder="0" />
@@ -344,7 +380,7 @@ watch(() => page.value.kind, () => {
             <el-switch v-model="form.sandbox.lazyStart" aria-label="按需启动沙箱" />
             <p class="field-help">仅在需要执行命令、访问工作区或处理无法直接读取的附件时启动沙箱，纯对话和模型直读附件可跳过启动。</p>
           </el-form-item>
-          <el-form-item label="会话空闲保留时间" prop="sandbox.idleSeconds">
+          <el-form-item v-if="selectedProvider?.reusable !== false && (!selectedProvider?.persistent || form.sandbox.idleSeconds)" label="会话空闲保留时间" prop="sandbox.idleSeconds">
             <div class="timeout-control">
               <el-input-number v-model="form.sandbox.idleSeconds" :min="0" :max="600" :step="30" controls-position="right" />
               <span>秒</span>

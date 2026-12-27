@@ -1,8 +1,7 @@
 <template>
-  <div ref="host" class="agent-core-scene" :class="{ 'is-ready': ready, 'is-light': !dark }" role="img" :aria-label="label" @pointermove="onPointerMove" @pointerleave="onPointerLeave">
+  <div ref="host" class="agent-core-scene" :class="{ 'is-ready': ready }" role="img" :aria-label="label" @pointermove="onPointerMove" @pointerleave="onPointerLeave">
     <div class="engine-fallback" aria-hidden="true"><div class="fallback-orbit"><i></i><i></i><i></i><span>{{ kind === 'sandbox' ? 'E2B' : kind === 'models' ? 'LLM' : 'ICEEBOOT' }}</span></div></div>
     <canvas ref="canvas" class="engine-canvas" aria-hidden="true"></canvas>
-    <div class="engine-vignette" aria-hidden="true"></div>
   </div>
 </template>
 
@@ -10,7 +9,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createEngineScene, type EngineScene, type SceneKind } from './agentCoreScene'
 
-const props = withDefaults(defineProps<{ progress: number; active?: boolean; reducedMotion?: boolean; label?: string; kind?: SceneKind; selection?: number; dark?: boolean }>(), { active: true, reducedMotion: false, label: 'IceeBoot 3D 场景', kind: 'hero', selection: 0, dark: true })
+const props = withDefaults(defineProps<{ progress: number; active?: boolean; reducedMotion?: boolean; label?: string; kind?: SceneKind; selection?: number }>(), { active: true, reducedMotion: false, label: 'IceeBoot 3D 场景', kind: 'hero', selection: 0 })
 const emit = defineEmits<{ ready: []; unsupported: [] }>()
 const host = ref<HTMLDivElement>()
 const canvas = ref<HTMLCanvasElement>()
@@ -96,7 +95,6 @@ async function initialize() {
     const three = await import('three')
     if (!shouldRender() || !canvas.value) return
     engine = createEngineScene(three, canvas.value, props.kind)
-    engine.setTheme(props.dark)
     renderedProgress = normalizedProgress.value
     resize()
     engine.render(renderedProgress, 0, 0, 0, props.selection)
@@ -139,7 +137,6 @@ function onVisibility() {
 }
 function onContextLost(event: Event) { event.preventDefault(); failGracefully() }
 
-watch(() => props.dark, dark => { engine?.setTheme(dark); schedule() })
 watch(() => props.active, syncPlayback)
 watch(normalizedProgress, schedule)
 watch(() => props.selection, schedule)
@@ -185,9 +182,14 @@ onBeforeUnmount(() => {
 .engine-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; opacity: 0; transition: opacity .28s ease; pointer-events: none; }
 .is-ready .engine-canvas { opacity: 1; }
 .is-ready .engine-fallback { opacity: 0; }
-.engine-vignette { position: absolute; inset: 0; pointer-events: none; }
 .engine-fallback { position: absolute; inset: 0; display: grid; place-items: center; overflow: hidden; transition: opacity .28s ease; }
-.fallback-orbit { position: relative; width: 60%; aspect-ratio: 1; display: grid; place-items: center; perspective: 800px; i { position: absolute; inset: 0; border: 4px solid #9aaeff; border-radius: 50%; transform: rotateX(55deg) rotateY(-25deg); box-shadow: 0 0 25px #8e58ff30; } i:nth-child(2) { inset: 10%; transform: rotateY(65deg) rotateZ(40deg); border-color: #a267f1; } i:nth-child(3) { inset: 20%; transform: rotateX(-35deg); border-width: 12px; } span { position: relative; font: 12px monospace; letter-spacing: .15em; color: #d8dfff; } }
-.is-light .fallback-orbit { i, i:nth-child(2) { border-color: #3d79cc; box-shadow: 0 0 25px #326ddd22; } span { color: #284b7b; } }
+.fallback-orbit {
+  position: relative; width: 60%; aspect-ratio: 1; display: grid; place-items: center; perspective: 800px;
+  background: radial-gradient(circle, #0056b042, transparent 65%);
+  i { position: absolute; inset: 0; border: 3px solid #a9d8ff; border-radius: 50%; transform: rotateX(55deg) rotateY(-25deg); box-shadow: 0 0 25px #318fff42; }
+  i:nth-child(2) { inset: 10%; transform: rotateY(65deg) rotateZ(40deg); border-color: #4a9cff; }
+  i:nth-child(3) { inset: 20%; transform: rotateX(-35deg); border-width: 8px; border-color: #b7eeff #367adc #63bbff; }
+  span { position: relative; font: 12px monospace; letter-spacing: .15em; color: #deedff; }
+}
 @media (prefers-reduced-motion: reduce) { .engine-canvas, .engine-fallback { transition: none; } }
 </style>

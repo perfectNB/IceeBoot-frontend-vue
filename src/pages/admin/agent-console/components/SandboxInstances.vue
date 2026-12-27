@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // @author CodeIcee
-import { computed, onBeforeUnmount, ref } from 'vue'
-import { Box, Refresh, Search } from '@element-plus/icons-vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { agentConsole, type SandboxInstance } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
@@ -19,7 +19,7 @@ const filtered = computed(() => {
   const query = keyword.value.trim().toLowerCase()
   return instances.value.filter(row => {
     if (filter.value !== 'ALL' && row.status !== filter.value) return false
-    return [row.id, row.agentId, row.userId, row.sessionId, row.templateId].join(' ').toLowerCase().includes(query)
+    return [row.id, row.agentId, row.userId, row.sessionId, row.provider, row.templateId].join(' ').toLowerCase().includes(query)
   })
 })
 let timer: ReturnType<typeof setInterval> | undefined
@@ -58,6 +58,7 @@ function open() {
 
 // 页面切换和手动关闭时均清理计时器，并丢弃晚到的响应。
 function clear() {
+  visible.value = false
   generation++
   clearInterval(timer)
   instances.value = []
@@ -67,6 +68,7 @@ function clear() {
   releasing.value = ''
   failed.value = false
 }
+onMounted(open)
 onBeforeUnmount(clear)
 
 // 空闲保留和实例存活任一先到期，都会停止复用。
@@ -110,15 +112,13 @@ async function release(row: SandboxInstance) {
 </script>
 
 <template>
-  <el-button :icon="Box" @click="open">沙箱实例</el-button>
-  <el-drawer v-model="visible" title="沙箱实例" size="min(1100px, 100vw)" append-to-body destroy-on-close @close="clear">
     <div class="instance-toolbar">
       <el-radio-group v-model="filter" aria-label="按实例状态筛选">
         <el-radio-button value="ALL">全部 {{ instances.length }}</el-radio-button>
         <el-radio-button value="ACTIVE">使用中 {{ instances.length - idleCount }}</el-radio-button>
         <el-radio-button value="IDLE">空闲 {{ idleCount }}</el-radio-button>
       </el-radio-group>
-      <el-input v-model="keyword" :prefix-icon="Search" clearable placeholder="搜索模板、会话、用户或实例" aria-label="搜索沙箱实例" />
+      <el-input v-model="keyword" :prefix-icon="Search" clearable placeholder="搜索连接、模板、会话、用户或实例" aria-label="搜索沙箱实例" />
       <el-button :icon="Refresh" :loading="loading" :disabled="!!releasing" @click="refresh">刷新</el-button>
     </div>
     <p v-if="failed" class="load-error" role="alert">实例状态同步失败，请刷新后再操作。</p>
@@ -126,6 +126,9 @@ async function release(row: SandboxInstance) {
     <el-table v-loading="loading" :data="filtered" row-key="id" max-height="calc(100dvh - 250px)">
       <el-table-column label="模板 / 实例 ID" min-width="200" show-overflow-tooltip>
         <template #default="{ row }"><strong>{{ row.templateId }}</strong><small>{{ row.id }}</small></template>
+      </el-table-column>
+      <el-table-column label="连接" min-width="135" show-overflow-tooltip>
+        <template #default="{ row }">{{ row.provider || 'aliyun-e2b' }}</template>
       </el-table-column>
       <el-table-column label="归属 / 会话 ID" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">Agent #{{ row.agentId }} · 用户 #{{ row.userId }}<small>{{ row.sessionId }}</small></template>
@@ -164,7 +167,6 @@ async function release(row: SandboxInstance) {
         <span v-else>当前没有使用中或空闲的沙箱实例</span>
       </template>
     </el-table>
-  </el-drawer>
 </template>
 
 <style scoped>

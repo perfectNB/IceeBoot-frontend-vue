@@ -45,9 +45,7 @@ export function useScrollStory(root: Ref<HTMLElement | undefined>) {
       const name = scene.dataset.scene!
       sceneProgress.value[name] = prefersReducedMotion.value ? .45 : clamp((top + height * .65 - rect.top) / (rect.height + height * .1))
       const arrival = ease(clamp((bottom - rect.top) / (height * .62)))
-      const departure = name === 'hero'
-        ? ease(clamp((top - rect.top) / (height * .85)))
-        : ease(clamp((top + height * .65 - rect.bottom) / (height * .65)))
+      const departure = ease(clamp((top + height * .65 - rect.bottom) / (height * .65)))
       scene.style.setProperty('--arrival', arrival.toFixed(4))
       scene.style.setProperty('--departure', departure.toFixed(4))
     })

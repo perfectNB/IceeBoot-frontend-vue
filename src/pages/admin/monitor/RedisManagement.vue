@@ -77,7 +77,7 @@
         </el-table-column>
         <el-table-column prop="value" :label="t('redisManagement.table.value')" min-width="300" show-overflow-tooltip>
           <template #default="{ row }">
-            <span class="redis-value">{{ formatValue(row.value) }}</span>
+            <span class="redis-value">{{ formatValue(row.value) }}{{ row.truncated ? '…' : '' }}</span>
           </template>
         </el-table-column>
         <el-table-column prop="ttl" :label="t('redisManagement.table.ttl')" width="120">
@@ -89,7 +89,7 @@
         </el-table-column>
         <el-table-column prop="size" :label="t('redisManagement.table.size')" width="100">
           <template #default="{ row }">
-            {{ formatSize(row.size) }}
+            {{ row.truncated && row.type !== 'string' ? '≥ ' : '' }}{{ formatSize(row.size) }}
           </template>
         </el-table-column>
         <el-table-column :label="t('redisManagement.table.operation')" width="200" fixed="right">
@@ -149,11 +149,12 @@
               <span v-else-if="currentRedisItem.ttl === -2">{{ t('redisManagement.table.expired') }}</span>
               <span v-else>{{ t('redisManagement.viewDialog.ttlSeconds', { ttl: currentRedisItem.ttl }) }}</span>
             </el-descriptions-item>
-            <el-descriptions-item :label="t('redisManagement.viewDialog.size')">{{ formatSize(currentRedisItem.size) }}</el-descriptions-item>
+            <el-descriptions-item :label="t('redisManagement.viewDialog.size')">{{ currentRedisItem.truncated && currentRedisItem.type !== 'string' ? '≥ ' : '' }}{{ formatSize(currentRedisItem.size) }}</el-descriptions-item>
           </el-descriptions>
 
           <div class="value-section" style="margin-top: 20px;">
             <h4>{{ t('redisManagement.viewDialog.dataContent') }}</h4>
+            <el-alert v-if="currentRedisItem.truncated" type="info" :closable="false" :title="t('redisManagement.viewDialog.previewOnly')" />
             <el-input
               :model-value="formatValueForDisplay(currentRedisItem.value)"
               type="textarea"
@@ -194,6 +195,7 @@ interface RedisItem {
   value: string | number | object | boolean
   ttl: number
   size: string
+  truncated?: boolean
 }
 
 interface SearchForm {

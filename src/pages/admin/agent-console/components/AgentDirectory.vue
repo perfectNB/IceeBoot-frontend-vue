@@ -2,19 +2,24 @@
 import AgentUserMemories from './AgentUserMemories.vue'
 import UsageOverviewPopover from './UsageOverviewPopover.vue'
 import AdminPageHeader from '@/components/common/AdminPageHeader.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChatDotRound, Clock, Share, Plus, Refresh, Search, Setting, Notebook } from '@element-plus/icons-vue'
 import type { AgentView, ModelConfig } from '@/api/agentConsole'
 import { hasPermission } from '@/utils/permission'
 
 const props = defineProps<{
+  total: number
+  page: number
+  pageSize: number
   agents: AgentView[]
   models: ModelConfig[]
   loading: boolean
   failed: boolean
 }>()
 const emit = defineEmits<{
+  filter: [keyword: string, published?: boolean]
+  page: [page: number]
   refresh: []
   schedules: []
   edit: [agent?: AgentView]
@@ -36,12 +41,12 @@ const statuses = computed(() => [
   { value: 'draft', label: t('workbench.directory.unpublished') },
 ])
 const modelsById = computed(() => new Map(props.models.map(model => [model.id, model])))
-const rows = computed(() => {
-  const query = keyword.value.trim().toLowerCase()
-  return props.agents.filter(({ draft, activeVersion }) =>
-    (status.value === 'all' || (activeVersion > 0) === (status.value === 'published')) &&
-    ([draft.name, draft.code, draft.description].join(' ')).toLowerCase().includes(query),
-  )
+const filtered = computed(() => !!keyword.value.trim() || status.value !== 'all')
+watch([keyword, status], ([text, state], previous, cleanup) => {
+  const update = () => emit('filter', text.trim(), state === 'all' ? undefined : state === 'published')
+  if (state !== previous[1] || !text.trim()) { update(); return }
+  const timer = setTimeout(update, 250)
+  cleanup(() => clearTimeout(timer))
 })
 function clearFilters() {
   keyword.value = ''
@@ -49,7 +54,7 @@ function clearFilters() {
 }
 </script>
 <template>
-  <AdminPageHeader :title="$t('workbench.directory.agent')" :count="loading && !agents.length ? undefined : agents.length">
+  <AdminPageHeader :title="$t('workbench.directory.agent')" :count="loading && !agents.length ? undefined : total">
     <UsageOverviewPopover v-if="hasPermission('ai:run:usage:api')" />
     <el-button v-if="hasPermission('ai:schedule:read:api')" :icon="Clock" @click="emit('schedules')">{{ $t('workbench.directory.scheduledTasks') }}</el-button>
     <el-button v-if="hasPermission('ai:agent:write') && hasPermission('ai:agent:create:api')" type="primary" :icon="Plus" @click="emit('edit')">{{ $t('workbench.newAgent') }}</el-button>
@@ -59,7 +64,7 @@ function clearFilters() {
       <el-segmented v-model="status" class="release-filter" :options="statuses"
         :aria-label="$t('workbench.directory.filterByReleaseStatus')" />
       <div class="search-tools">
-        <el-input v-model="keyword" :prefix-icon="Search" clearable :placeholder="$t('workbench.directory.searchNameCodeOrResponsibility')" :aria-label="$t('workbench.directory.searchAgents')" />
+        <el-input v-model="keyword" maxlength="256" :prefix-icon="Search" clearable :placeholder="$t('workbench.directory.searchNameCodeOrResponsibility')" :aria-label="$t('workbench.directory.searchAgents')" />
         <el-button :icon="Refresh" :loading="loading" :aria-label="$t('workbench.directory.refreshAgentList')" :title="$t('common.refresh')" @click="emit('refresh')" />
       </div>
     </div>
@@ -67,7 +72,7 @@ function clearFilters() {
       {{ $t('workbench.directory.couldNotLoadAgents') }}<el-button link type="primary" @click="emit('refresh')">{{ $t('workbench.retry') }}</el-button>
     </div>
     <p v-if="loading && !agents.length" class="directory-state" role="status">{{ $t('workbench.directory.loadingAgents') }}</p>
-    <template v-else-if="rows.length">
+    <template v-else-if="agents.length">
       <div class="column-head directory-grid" aria-hidden="true">
         <span>{{ $t('workbench.directory.agent') }}</span>
         <span>{{ $t('workbench.agentEditor.runtimeModel') }}</span>
@@ -75,7 +80,7 @@ function clearFilters() {
         <span v-if="hasActions" class="action-label">{{ $t('common.operation') }}</span>
       </div>
       <ul class="directory-list">
-        <li v-for="agent in rows" :key="agent.draft.id" class="agent-row directory-grid">
+        <li v-for="agent in agents" :key="agent.draft.id" class="agent-row directory-grid">
           <div class="identity">
             <el-avatar shape="square" :size="42" :src="agent.draft.avatar || undefined">{{ agent.draft.name.slice(0, 1) }}</el-avatar>
             <div class="identity-text">
@@ -115,9 +120,11 @@ function clearFilters() {
           </div>
         </li>
       </ul>
+      <el-pagination v-if="total > pageSize" :current-page="page" :page-size="pageSize" :total="total"
+        layout="prev, pager, next" @current-change="emit('page', $event)" />
     </template>
-    <el-empty v-else-if="!failed" :image-size="64" :description="agents.length ? '没有匹配的智能体' : '尚未创建智能体'">
-      <el-button v-if="agents.length" @click="clearFilters">{{ $t('workbench.directory.clearFilters') }}</el-button>
+    <el-empty v-else-if="!failed" :image-size="64" :description="filtered ? '没有匹配的智能体' : '尚未创建智能体'">
+      <el-button v-if="filtered" @click="clearFilters">{{ $t('workbench.directory.clearFilters') }}</el-button>
       <el-button v-else-if="hasPermission('ai:agent:write') && hasPermission('ai:agent:create:api')" type="primary" @click="emit('edit')">{{ $t('workbench.newAgent') }}</el-button>
     </el-empty>
   </section>

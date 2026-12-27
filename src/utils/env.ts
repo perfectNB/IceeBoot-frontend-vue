@@ -2,7 +2,7 @@ import type { EnvConfig } from '@/types'
 
 // 环境配置
 const envConfig: Record<string, string> = {
-  development: 'http://localhost:9000/iceeboot',
+  development: 'http://localhost:8848/iceeboot',
   test: '/iceeboot',
   production: '/iceeboot'
 }

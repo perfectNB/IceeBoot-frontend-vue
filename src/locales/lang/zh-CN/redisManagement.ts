@@ -56,6 +56,7 @@ export default {
     ttlSeconds: '{ttl}秒',
     size: '大小',
     dataContent: '数据内容：',
+    previewOnly: '仅显示部分内容。字符串最多预览 16 KiB，集合最多预览 100 项。',
   },
 
   // 新增对话框

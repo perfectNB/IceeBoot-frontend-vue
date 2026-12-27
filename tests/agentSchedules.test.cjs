@@ -11,7 +11,7 @@ function panel(api = {}) {
   export const state = { load, edit, save, payload, history, showResult, draft, frequency, hourMinute, weekday, onceDate, formError, tasks, loading, editing, records, result, historyTask, historyLoading, historyError, toggle, remove, stop }`
   const context = { exports: {}, Intl, Date,
     defineModel: () => vue.ref(false),
-    defineProps: () => ({ agents: [{ draft: { code: 'report', name: '报告助手' }, activeVersion: 1 }] }),
+    defineProps: () => ({ agents: [{ id: 1, code: 'report', name: '报告助手', activeVersion: 1 }] }),
     require: name => {
       if (name === 'vue') return { ...vue, onBeforeUnmount: fn => unmount.push(fn) }
       if (name === '@element-plus/icons-vue') return {}

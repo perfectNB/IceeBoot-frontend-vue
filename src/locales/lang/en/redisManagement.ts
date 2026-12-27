@@ -56,6 +56,7 @@ export default {
     ttlSeconds: '{ttl} seconds',
     size: 'Size',
     dataContent: 'Data Content:',
+    previewOnly: 'Partial preview. Up to 16 KiB per string or 100 collection entries.',
   },
 
   // Create dialog

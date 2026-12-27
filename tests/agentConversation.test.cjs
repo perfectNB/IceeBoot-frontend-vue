@@ -10,7 +10,7 @@ function page(api, permissions=()=>true, sessionStorage, owner=1, timer=()=>0, s
  if (!api.invokeStream) api.invokeStream = (code, text, session) => api.invoke?.(code, text, session)
  const unmount=[]
  const source=fs.readFileSync(__dirname+'/../src/pages/admin/agent-console/components/AgentConversation.vue','utf8').match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1]+`
- export const state={receiptLabels,chosenSkills,continuePlan,select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,interactionSignal,interactionRun,loadTrace,stop,streamError,showTrace,eventFailed,placement,setPlacement,inlineRunId,toggleTrace,upload,pasteImage,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
+ export const state={displayMessages,composerError,failureReason,receiptLabels,continuePlan,select,send,create,loadSessions,older,input,current,messages,failed,sending,sessionQuery,visibleSessions,renderMarkdown,traces,liveRunId,phase,interactionSignal,interactionRun,loadTrace,stop,streamError,showTrace,eventFailed,placement,setPlacement,inlineRunId,toggleTrace,upload,pasteImage,recover,reuseFile,removeAttachment,pendingAttachments,runFiles,uploading,historyVisible,historyError,chooseSession,inspectorOpen,inspectorTab,openInspector,inspectedRun,inspectedFiles,focusedRunId,thread,following,unseenChanges,onThreadScroll,bottom,mergeStored,olderLoading,flushStreaming:()=>flushStreaming()}`
  const js=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
  const context={exports:{},URL,sessionStorage,localStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value)},AbortController,setInterval:()=>0,clearInterval:()=>{},defineProps:()=>({agent:{draft:{id:7,code:'chat'}}}),setTimeout:timer,clearTimeout:()=>{},require:(name)=>{
   if(name==='vue') return {...vue,onMounted:()=>{},onBeforeUnmount:(fn)=>unmount.push(fn)}
@@ -379,6 +379,7 @@ test('排队期间已失败、超时或取消，刷新后显示结果并清除�
     }, () => true, storage)
     await s.select(session('queued'))
     assert.equal(s.streamError.value, expected)
+    assert.equal(s.composerError.value, expected)
     assert.equal(s.messages.value.length, 0)
     assert.equal(s.sending.value, false)
     assert.equal(saved.size, 0)
@@ -546,25 +547,38 @@ test('截图粘贴保留普通文本输入行为，屏蔽无权限上传', async
   assert.equal(require('node:buffer').resolveObjectURL(url), undefined)
 })
 
-test('技能只用于当前提交，切换会话清空尚未发送的选择', async () => {
-  const options = []
+test('对话直接发送原始问题，不拦截斜杠或手动指定技能', async () => {
+  const calls = []
   const { s } = page({
     getMessages: async () => [],
     invokeStream: async (...args) => {
-      options.push([...args[9]])
+      calls.push({ input: args[1], skills: args[9], plan: args[10] })
       args[6]('r-1')
-      args[3]({ type: 'RUN_FINISHED', sequence: 1, rootRunId: 'r-1', runId: 'r-1', text: '完成' })
+      args[3](progress('RUN_FINISHED', 1, { status: 'SUCCEEDED', text: '完成' }))
+    },
+  }, code => code !== 'ai:agent:skills:api')
+  await s.select(session('s1'))
+  s.input.value = '/reports 里的数据请做成简报'
+  await s.send()
+  assert.deepEqual(calls, [{ input: '/reports 里的数据请做成简报', skills: undefined, plan: undefined }])
+  const source = fs.readFileSync(__dirname + '/../src/pages/admin/agent-console/components/AgentConversation.vue', 'utf8')
+  assert.doesNotMatch(source, /<TurnSkills\b|chooseSkill|availableSkills/)
+})
+
+test('继续未完成的计划时只提供原执行编号，技能由服务端恢复', async () => {
+  const previous = { id: 5, role: 'assistant', status: 'FAILED', runId: 'previous', content: '' }
+  let submission
+  const { s } = page({
+    getMessages: async () => [previous],
+    getProgress: async () => [],
+    invokeStream: async (...args) => {
+      submission = { skills: args[9], plan: args[10] }
+      args[3](progress('RUN_FINISHED', 1, { status: 'SUCCEEDED', text: '完成' }))
     },
   })
   await s.select(session('s1'))
-  s.chosenSkills.value = ['brief']
-  s.input.value = '请做简报'
-  await s.send()
-  assert.deepEqual(options, [['brief']])
-  assert.equal(s.chosenSkills.value.length, 0)
-  s.chosenSkills.value = ['other']
-  await s.select(session('s2'))
-  assert.equal(s.chosenSkills.value.length, 0)
+  await s.continuePlan(previous)
+  assert.deepEqual(submission, { skills: undefined, plan: 'previous' })
 })
 
 test('activity follows the chosen turn and location while files remain available in the panel', async () => {
@@ -593,6 +607,11 @@ test('activity follows the chosen turn and location while files remain available
  assert.equal(s.inlineRunId.value, '')
  assert.equal(s.inspectorOpen.value, true)
  assert.equal(s.inspectedRun.value.runId, 'b')
+ s.toggleTrace(rows[1])
+ assert.equal(s.inspectorOpen.value, false)
+ s.toggleTrace(rows[0])
+ assert.equal(s.inspectorOpen.value, true)
+ assert.equal(s.inspectedRun.value.runId, 'a')
 })
 
 test('memory badges distinguish an actual write, a candidate and an empty background extraction', () => {
@@ -604,4 +623,47 @@ test('memory badges distinguish an actual write, a candidate and an empty backgr
  assert.deepEqual(badges({memoryReceipts:['QUEUED'], extractionStatus:'SUCCEEDED'}),['NO_ACTIVE_CHANGE'])
  assert.deepEqual(badges({memoryReceipts:['SAVED','QUEUED'], extractionStatus:'SUCCEEDED',extractionApplied:true,extractionPending:true}),['SAVED','PENDING_REVIEW'])
  assert.deepEqual(badges({memoryReceipts:['QUEUED'], extractionStatus:'FAILED'}),['EXTRACTION_FAILED'])
+})
+
+test('失败原因随执行编号显示，历史消息不复用新错误，也不重复显示输入区提示', async () => {
+  const old = { id: 1, role: 'assistant', runId: 'old', status: 'FAILED', content: '' }
+  const reply = { ...old, id: 2, runId: 'run1', content: 'partial' }
+  let sent = false
+  const { s } = page({
+    getMessages: async () => sent ? [old, reply] : [old],
+    getProgress: async () => [
+      progress('ERROR', 1, { runId: 'child', rootRunId: 'old', parentRunId: 'old', text: 'child error' }),
+      progress('ERROR', 2, { runId: 'old', rootRunId: 'old', text: '执行失败，请检查模型、工具和沙箱配置' }),
+    ],
+    invokeStream: async (code, text, id, emit) => {
+      sent = true
+      emit(progress('ERROR', 1, { status: 'FAILED', text: '暂时无法读取任务状态，请稍后重试' }))
+    },
+  })
+  await s.select(session('one'))
+  s.input.value = 'who'
+  await s.send()
+  assert.equal(s.composerError.value, '')
+  assert.equal(s.failureReason(old), '')
+  assert.equal(s.failureReason(reply), '暂时无法读取任务状态，请稍后重试')
+  assert.equal(s.displayMessages.value[1].unfinished, true)
+  assert.match(s.displayMessages.value[1].html, /partial/)
+  sent = false
+  await s.select(session('two'))
+  assert.equal(s.failureReason(reply), '')
+})
+
+test('新请求在取得执行编号之前失败，提示留在输入区，不覆盖上一轮', async () => {
+  const previous = { id: 4, role: 'assistant', runId: 'previous', status: 'TIMED_OUT', content: '' }
+  const { s } = page({
+    getMessages: async () => [previous],
+    getProgress: async () => [progress('ERROR', 1, { runId: 'previous', rootRunId: 'previous', text: '队列等待超时' })],
+    invokeStream: async () => { throw new Error('offline') },
+  })
+  await s.select(session('chat'))
+  s.input.value = 'question'
+  await s.send()
+  assert.ok(s.composerError.value)
+  assert.equal(s.failureReason(previous), '队列等待超时')
+  assert.equal(s.input.value, 'question')
 })

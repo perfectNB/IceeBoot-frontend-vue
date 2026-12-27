@@ -32,7 +32,7 @@ Open the URL printed by Vite (normally http://localhost:4396), click **Sign in**
 3. Sign in with an enabled database account. Inspect `GET /iceeboot/api/v1/menus/user` in the browser network panel and compare the returned menus to the sidebar. Keep database passwords and provider keys on the server; frontend environment values are visible to the browser.
 
 ```dotenv
-VITE_APP_BASE_API=http://localhost:9000/iceeboot
+VITE_APP_BASE_API=http://localhost:8848/iceeboot
 VITE_USE_MOCK=false
 ```
 

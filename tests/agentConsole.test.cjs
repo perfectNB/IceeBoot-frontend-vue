@@ -81,8 +81,18 @@ test('model and agent edits use PUT while new records use POST', async () => {
   assert.equal(calls.at(-1).method, 'put')
   await api.saveModel({ name: 'model' })
   assert.equal(calls.at(-1).method, 'post')
+  const query = { pageNum: 2, pageSize: 20, keyword: 'agent', published: false }
+  await api.getAgentPage(query)
+  assert.deepEqual(clean(calls.at(-1)), { method: 'get', url: '/api/v1/agent-console/agents', body: query })
+  await api.getAgentOptions()
+  assert.deepEqual(clean(calls.at(-1).body), { view: 'options' })
   await api.saveAgent({ id: 2, name: 'agent' })
   assert.equal(calls.at(-1).method, 'put')
+  const options = { draftRevision: 3, privatePolicy: { revision: 1, prompt: 'remember' } }
+  await api.saveAgent({ id: 2 }, options)
+  assert.deepEqual(clean(calls.at(-1)), { method: 'put', url: '/api/v1/agent-console/agents', body: { id: 2, ...options } })
+  await api.publish(2, { draftRevision: 4, activeReleaseId: 'v1', draft: { prompt: 'private' } })
+  assert.deepEqual(clean(calls.at(-1)), { method: 'post', url: '/api/v1/agent-console/agents/2/publish', body: { draftRevision: 4, activeReleaseId: 'v1' } })
   await api.saveAgent({ name: 'agent' })
   assert.equal(calls.at(-1).method, 'post')
 })
@@ -195,7 +205,11 @@ test('agent directory renders while models are pending and fetches only the acti
   let resolveModels, mount
   const models = new Promise(resolve => { resolveModels = resolve })
   const api = {
-    getAgents: async () => { calls.push('agents'); return [{ draft: { name: '助手' } }] },
+    getAgentPage: async query => {
+      assert.equal(query.pageNum, 1)
+      calls.push('agents')
+      return { records: [{ draft: { name: '助手' } }], total: 1, pages: 1 }
+    },
     getModels: () => { calls.push('models'); return models },
     getCapabilityCatalog: async kind => { calls.push(kind); return [{ enabled: true, id: 5 }] },
   }
@@ -331,21 +345,21 @@ test('排队心跳不会占用游标，收到首条真实事件后从下一条�
   assert.equal(calls.filter(call => call.method === 'post').length, 1)
 })
 
-test('instance drawer releases only idle rows with permission and clears timers on unmount', async () => {
+test('instance list filters by connection, releases only idle rows with permission and clears timers on unmount', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../src/pages/admin/agent-console/components/SandboxInstances.vue'), 'utf8')
-    .match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + '\nexport const state = { open, instances, release, idleCount }'
+    .match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + '\nexport const state = { instances, release, idleCount, filtered, keyword }'
   const script = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  let unmount, canRelease = false, timers = 0
+  let mount, unmount, canRelease = false, timers = 0
   const released = []
   const now = Date.now()
-  const active = { id: 'busy', status: 'ACTIVE', expiresAt: now + 40000 }
-  const idle = { id: 'idle', status: 'IDLE', idleUntil: now + 30000, expiresAt: now + 40000 }
+  const active = { id: 'busy', provider: 'team-one', status: 'ACTIVE', expiresAt: now + 40000 }
+  const idle = { id: 'idle', provider: 'team-two', status: 'IDLE', idleUntil: now + 30000, expiresAt: now + 40000 }
   const context = {
     exports: {},
     setInterval: () => ++timers,
     clearInterval: () => --timers,
     require(name) {
-      if (name === 'vue') return { ...require('vue'), onBeforeUnmount: fn => { unmount = fn } }
+      if (name === 'vue') return { ...require('vue'), onMounted: fn => { mount = fn }, onBeforeUnmount: fn => { unmount = fn } }
       if (name === 'element-plus') return { ElMessageBox: { confirm: async () => true }, ElMessage: { success: () => {} } }
       if (name === '@/utils/permission') return { hasPermission: key => key === 'ai:sandbox:instances:api' || canRelease }
       if (name === '@/api/agentConsole') return { agentConsole: {
@@ -357,10 +371,13 @@ test('instance drawer releases only idle rows with permission and clears timers 
   }
   vm.runInNewContext(script, context)
   const { state } = context.exports
-  state.open()
+  mount()
   await new Promise(setImmediate)
   assert.equal(timers, 1)
   assert.equal(state.idleCount.value, 1)
+  state.keyword.value = 'team-two'
+  assert.deepEqual(clean(state.filtered.value), [idle])
+  state.keyword.value = ''
   await state.release(idle)
   canRelease = true
   await state.release(active)
@@ -581,6 +598,7 @@ test('confirmation picker includes bound and inherited tools and supports exclus
   const skillRequests = []
   const api = {
     getCapabilityCatalog: async kind => rows[kind].map(item => ({ ...item, kind, enabled: true })),
+    getAgentOptions: async () => [{ id: 7, code: 'helper', name: 'Helper', activeVersion: 1 }],
     getSkill: async id => {
       skillRequests.push(id)
       return { id, kind: 'SKILL', enabled: true, skill: { toolIds: [3] } }
@@ -599,7 +617,7 @@ test('confirmation picker includes bound and inherited tools and supports exclus
     assert.equal(s.form.value.askHumanEnabled, false)
     assert.equal(s.form.value.confirmTools.length, 0)
     Object.assign(s.form.value, { toolIds: [1], skillIds: [5], mcpIds: [4], knowledgeIds: [6], childAgentIds: [7], sandboxEnabled: true })
-    s.agents.value = [{ draft: { id: 7, code: 'helper' } }]
+    s.agents.value = [] // 子智能体不在当前分页中
     s.section.value = 'interaction'
     await new Promise(resolve => setImmediate(resolve))
     assert.deepEqual(skillRequests, [5])
@@ -832,4 +850,27 @@ test('knowledge source download requires both source availability and separate p
   await allowed.state.downloadSource({ id: 8, hasSource: true })
   assert.equal(allowed.state.downloading.value, undefined)
   assert.deepEqual(calls, [[3, 8]])
+})
+
+test('sandbox connections keep credentials write-only and route updates by immutable code', async () => {
+  const calls = []
+  const request = Object.fromEntries(['get', 'post', 'put'].map(method => [method, async (url, body) => {
+    calls.push([method, url, body && clean(body)])
+  }]))
+  const source = fs.readFileSync(path.join(__dirname, '../src/api/sandboxConnections.ts'), 'utf8')
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  const context = { exports: {}, require: name => name === '@/config/mock' ? { isMockEnabled: () => false } : { request } }
+  vm.runInNewContext(js, context)
+  const client = context.exports.sandboxConnections
+  const root = '/api/v1/agent-console/sandbox-connections'
+  const input = { code: 'test-a', engine: 'E2B', revision: 0, apiKey: 'test-value' }
+  await client.list()
+  await client.save(input)
+  await client.save({ ...input, revision: 1, apiKey: ' ', builtIn: false, credential: 'ignore' })
+  await client.test(input.code)
+  assert.deepEqual(calls, [
+    ['get', root, undefined], ['post', root, input],
+    ['put', root + '/test-a', { code: 'test-a', engine: 'E2B', revision: 1 }],
+    ['post', root + '/test-a/test', undefined],
+  ])
 })

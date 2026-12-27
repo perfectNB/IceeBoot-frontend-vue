@@ -5,6 +5,8 @@ import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 import {
   agentConsole,
   type AgentSpec,
+  type AgentOption,
+  type AgentPageQuery,
   type AgentView,
   type Capability,
   type CapabilityKind,
@@ -73,7 +75,23 @@ const fallbackModels = computed(() => activeModels.value.filter(model => model.i
 function changePrimary() {
   if (!fallbackModels.value.some(model => model.id === form.value.fallbackModelConfigId)) form.value.fallbackModelConfigId = undefined
 }
-const selectedChildren = computed(() => agents.value.filter((agent) => form.value.childAgentIds.includes(agent.draft.id!)))
+const agentOptions = ref<AgentOption[]>([])
+const query = ref<AgentPageQuery>({ pageNum: 1, pageSize: 20, keyword: '' })
+const total = ref(0)
+const selectedChildren = computed(() => agentOptions.value.filter(agent => form.value.childAgentIds.includes(agent.id)))
+let optionRequest = 0
+watch([section, schedulesVisible], async ([active, scheduling]) => {
+  const request = ++optionRequest
+  const needsChildren = active === 'children' || (active === 'interaction' && form.value.childAgentIds.length > 0)
+  if (!needsChildren && !scheduling) return
+  agentOptions.value = []
+  try {
+    const result = await agentConsole.getAgentOptions()
+    if (request === optionRequest) agentOptions.value = result
+  } catch {
+    // 请求层已提示失败，避免继续使用上一次打开时的列表。
+  }
+})
 const boundCount = computed(() => form.value.skillIds.length + form.value.toolIds.length + form.value.mcpIds.length + form.value.knowledgeIds.length)
 const isDirty = computed(() => JSON.stringify(form.value) !== savedSnapshot.value || !!memorySettings.value?.isDirty)
 const validationMessage = computed(() => !validEnvironment.value ? '环境变量名称有误，请到「环境变量」修正。' : !validSchema.value ? '输出 JSON 格式有误，请到「输出格式」修正。' : !validExtra.value ? '模型扩展参数格式有误，请在基础信息中修正。' : '')
@@ -227,8 +245,8 @@ const confirmationTools = computed(() => {
     }
   }
   for (const child of selectedChildren.value) {
-    const code = 'agent_' + child.draft.code
-    tools.set(code, child.draft.name + ' · ' + code)
+    const code = 'agent_' + child.code
+    tools.set(code, child.name + ' · ' + code)
   }
   if (form.value.sandboxEnabled) {
     if (selectedModel.value?.visionEnabled) tools.set('view_image', '查看沙箱图片 · view_image')
@@ -256,13 +274,21 @@ function changeConfirmTools(values: string[]) {
 }
 
 let listRequest = 0
-async function load() {
+function filterAgents(keyword: string, published?: boolean) {
+  query.value = { ...query.value, pageNum: 1, keyword, published }
+  void load()
+}
+async function load(page = query.value.pageNum): Promise<void> {
+  query.value.pageNum = page
   const request = ++listRequest
   loading.value = true
   listFailed.value = false
   try {
-    const result = await agentConsole.getAgents()
-    if (request === listRequest) agents.value = result
+    const result = await agentConsole.getAgentPage({ ...query.value })
+    if (request !== listRequest) return
+    if (page > 1 && page > result.pages) return load(Math.max(1, result.pages))
+    agents.value = result.records
+    total.value = result.total
   } catch {
     if (request === listRequest) listFailed.value = true
   } finally {
@@ -374,8 +400,10 @@ async function save(close = true) {
   }
   saving.value = true
   try {
-    if (memorySettings.value && !await memorySettings.value.savePending()) { section.value = 'memory'; return false }
-    current.value = await agentConsole.saveAgent(form.value)
+    const policies = memorySettings.value?.collectPending() ?? {}
+    if (!policies) { section.value = 'memory'; return false }
+    current.value = await agentConsole.saveAgent(form.value, { ...policies, draftRevision: current.value?.draftRevision })
+    memorySettings.value?.acceptPending(policies)
     form.value = JSON.parse(JSON.stringify(current.value.draft))
     form.value.runLimits ||= {}
     savedSnapshot.value = JSON.stringify(form.value)
@@ -386,10 +414,6 @@ async function save(close = true) {
     }
     return true
   } catch {
-    if (memorySettings.value?.savedParts?.length) {
-      section.value = 'memory'
-      ElMessage.warning('部分记忆配置已保存，请检查保存状态后重试草稿')
-    }
     return false
   } finally {
     saving.value = false
@@ -399,12 +423,15 @@ async function publish() {
   if (publishing.value || saving.value) return
   publishing.value = true
   try {
-    if (!(await save(false))) return
+    // 保存返回的正式版本可能已被其他人切换，发布仍需核对编辑时看到的版本。
+    const activeReleaseId = current.value?.activeReleaseId ?? ''
+    if (!(await save(false)) || !current.value) return
     const agentId = form.value.id!
-    await agentConsole.publish(agentId)
+    const release = await agentConsole.publish(agentId, { draftRevision: current.value.draftRevision, activeReleaseId })
+    current.value.activeVersion = release.version
+    current.value.activeReleaseId = release.id
     versions.value = await agentConsole.getReleases(agentId)
     await load()
-    current.value = agents.value.find((a) => a.draft.id === form.value.id)
     ElMessage.success('新版本已发布')
     section.value = 'versions'
   } finally {
@@ -425,7 +452,11 @@ async function refreshVersions() {
   if (!form.value.id) return
   versions.value = await agentConsole.getReleases(form.value.id)
   await load()
-  current.value = agents.value.find(agent => agent.draft.id === form.value.id)
+  const latest = agents.value.find(agent => agent.draft.id === form.value.id)
+  if (current.value && latest) {
+    current.value.activeVersion = latest.activeVersion
+    current.value.activeReleaseId = latest.activeReleaseId
+  }
 }
 function openRun(value: AgentView) {
   selected.value = value
@@ -435,7 +466,8 @@ onMounted(refreshDirectory)
 </script>
 <template>
   <main class="agent-console admin-page">
-    <AgentDirectory :agents="agents" :models="models" :loading="loading" :failed="listFailed"
+    <AgentDirectory :total="total" :page="query.pageNum" :page-size="query.pageSize" @filter="filterAgents" @page="load"
+      :agents="agents" :models="models" :loading="loading" :failed="listFailed"
       @refresh="refreshDirectory" @schedules="schedulesVisible = true" @events="eventAgent = $event" @edit="edit" @run="openRun" />
     <el-dialog
       v-model="visible"
@@ -687,15 +719,15 @@ onMounted(refreshDirectory)
             <el-form-item :label="$t('workbench.agentEditor.callableChildAgents')">
               <el-select v-model="form.childAgentIds" multiple filterable>
                 <el-option
-                  v-for="a in agents.filter((a) => a.draft.id !== form.id && a.activeVersion > 0)"
-                  :key="a.draft.id"
-                  :label="`${a.draft.name} · v${a.activeVersion}`"
-                  :value="a.draft.id!"
+                  v-for="a in agentOptions.filter((a) => a.id !== form.id && a.activeVersion > 0)"
+                  :key="a.id"
+                  :label="`${a.name} · v${a.activeVersion}`"
+                  :value="a.id!"
                 />
               </el-select>
             </el-form-item>
-            <div v-if="selectedChildren.length" class="binding-preview-list"><div v-for="child in selectedChildren" :key="child.draft.id" class="binding-preview"><span class="binding-preview-icon"><el-icon><Cpu /></el-icon></span><div><strong>{{ child.draft.name }}</strong><span>{{ child.draft.code }} · v{{ child.activeVersion }}</span></div></div></div>
-            <p v-if="!agents.some((agent) => agent.draft.id !== form.id && agent.activeVersion > 0)" class="field-help">{{ $t('workbench.agentEditor.createAndPublishAnotherAgentToMake') }}</p>
+            <div v-if="selectedChildren.length" class="binding-preview-list"><div v-for="child in selectedChildren" :key="child.id" class="binding-preview"><span class="binding-preview-icon"><el-icon><Cpu /></el-icon></span><div><strong>{{ child.name }}</strong><span>{{ child.code }} · v{{ child.activeVersion }}</span></div></div></div>
+            <p v-if="!agentOptions.some((agent) => agent.id !== form.id && agent.activeVersion > 0)" class="field-help">{{ $t('workbench.agentEditor.createAndPublishAnotherAgentToMake') }}</p>
             <p class="field-help">
               {{ $t('workbench.agentEditor.publishingPinsChildAgentVersionsNestUp') }}
             </p>
@@ -779,7 +811,7 @@ onMounted(refreshDirectory)
     </el-dialog>
     <AgentEvents v-if="eventAgent?.draft.id" :agent-id="eventAgent.draft.id" :agent-name="eventAgent.draft.name"
       :published="!!eventAgent.activeVersion" @close="eventAgent = undefined" />
-    <AgentSchedules v-if="schedulesVisible" v-model="schedulesVisible" :agents="agents" />
+    <AgentSchedules v-if="schedulesVisible" v-model="schedulesVisible" :agents="agentOptions" />
   </main>
 </template>
 <style scoped>

@@ -95,7 +95,13 @@ export default {
     "sendAQuestionOrTaskToGet": "发送一个问题或任务，从这里开始。",
     "conversationsAreSavedAutomaticallyResumeOneFrom": "会话自动保存，可随时从历史中继续。",
     "regenerate": "重新生成",
-    "keepThisTurnAndReuseItsContext": "保留本轮记录，可带入上下文重新开始。",
+    "turnStatus": {
+      "FAILED": "回复生成失败",
+      "TIMED_OUT": "回复超时",
+      "CANCELLED": "已取消回复",
+      "INTERRUPTED": "回复中断"
+    },
+    "keepThisTurnAndReuseItsContext": "可在新会话中带上原有上下文重试。",
     "prepareToRetry": "准备重试",
     "describeTheTaskYouWantToComplete": "输入消息，描述你想完成的任务…",
     "send": "发送",

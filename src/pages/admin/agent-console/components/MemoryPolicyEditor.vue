@@ -59,7 +59,7 @@ function add() {
   fieldError.value = ''
   return true
 }
-async function save() {
+function prepare(): MemoryPolicyRequest | false {
   if (!form.value || !editable || busy.value) return false
   promptMissing.value = !form.value.prompt.trim()
   if (newName.value.trim() && !add()) return false
@@ -69,12 +69,19 @@ async function save() {
   }
   fieldError.value = ''
   if (promptMissing.value) return false
+  return { ...form.value, reviewRequired: props.scope === 'AGENT_USER' ? false : form.value.reviewRequired }
+}
+function accept(body: MemoryPolicyRequest) {
+  form.value = { ...body, revision: body.revision + 1 }
+  original.value = Object.keys(body.fields)
+  snapshot.value = JSON.stringify(form.value)
+}
+async function save() {
+  const body = prepare()
+  if (!body) return false
   busy.value = true
   try {
-    await memoryApi.savePolicy(props.scope, props.agent, {
-      ...form.value,
-      reviewRequired: props.scope === 'AGENT_USER' ? false : form.value.reviewRequired,
-    })
+    await memoryApi.savePolicy(props.scope, props.agent, body)
     await load()
     if (!alive) return false
     ElMessage.success(t('agentMemory.policySaved'))
@@ -82,7 +89,7 @@ async function save() {
   } finally { busy.value = false }
 }
 async function savePending() { return !isDirty.value || await save() }
-defineExpose({ isDirty, busy, savePending })
+defineExpose({ isDirty, busy, savePending, prepare, accept })
 onMounted(async () => {
   busy.value = true
   try { await load() } finally { busy.value = false }
@@ -135,7 +142,7 @@ onMounted(async () => {
         </div>
         <aside class="policy-guide"><span class="guide-eyebrow">{{ $t('workbench.memoryPolicy.configurationOverview') }}</span><h3>{{ $t('workbench.memoryPolicy.keepMemoryUsefulAndManageable') }}</h3><dl><div><dt>{{ $t('workbench.memoryPolicy.memoryScope') }}</dt><dd>{{ { USER: '通用画像（所有用户）', AGENT_USER: '我的专属画像', AGENT: '智能体公共经验' }[scope] }}</dd></div><div><dt>{{ $t('workbench.memoryPolicy.definedFields') }}</dt><dd>{{ Object.keys(form.fields).length }} {{ $t('workbench.agentEditor.items') }}</dd></div><div><dt>{{ $t('workbench.memoryPolicy.updateMethod') }}</dt><dd>{{ scope === 'AGENT' || form.reviewRequired ? '人工确认后保存' : '符合规则后自动保存' }}</dd></div></dl><div class="guide-divider" /><h4>{{ $t('workbench.memoryPolicy.whenDoesThisTakeEffect') }}</h4><p>{{ scope === 'USER' ? '规则统一应用于所有用户，从下一轮对话生效。画像内容仍分别保存，智能体只能读取用户授权的字段。' : '保存后重新发布智能体，并创建新会话使用策略。停用会立即阻止后续轮次读取。' }}</p><h4>{{ $t('workbench.memoryPolicy.startWithAFewFields') }}</h4><p>{{ $t('workbench.memoryPolicy.prioritizeStablePreferencesAndBackgroundKeepTemporary') }}</p></aside>
       </div>
-      <footer class="policy-footer"><span>{{ editable ? (scope === 'USER' ? '保存后从下一轮对话生效。' : activeVersion ? t('agentMemory.policyVersion', { n: activeVersion }) : t('agentMemory.firstPublish')) : '当前为只读模式' }}</span><el-button v-if="editable" type="primary" :loading="busy" @click="save">{{ $t('workbench.memoryPolicy.savePolicy') }}</el-button></footer>
+      <footer class="policy-footer"><span>{{ editable ? (scope === 'USER' ? '保存后从下一轮对话生效。' : activeVersion ? t('agentMemory.policyVersion', { n: activeVersion }) : t('agentMemory.firstPublish')) : '当前为只读模式' }}</span><el-button v-if="editable && !compact" type="primary" :loading="busy" @click="save">{{ $t('workbench.memoryPolicy.savePolicy') }}</el-button></footer>
     </template>
   </el-form>
 </template>

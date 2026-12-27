@@ -4,17 +4,28 @@ import type { ThemeMode } from '@/types'
 // 主题状态
 export const isDark = ref<boolean>(false)
 let sessionPreference: ThemeMode | undefined
+let darkPins = 0
 
 // 应用主题到DOM
 const applyTheme = (dark: boolean) => {
   const html = document.documentElement
-  if (dark) {
+  if (dark || darkPins > 0) {
     html.setAttribute('data-theme', 'dark')
     // 兼容 Element Plus 暗色主题
     html.classList.add('dark')
   } else {
     html.setAttribute('data-theme', 'light')
     html.classList.remove('dark')
+  }
+}
+
+// 官网及其挂载到 body 的弹窗固定深色，不覆盖后台的偏好或系统主题。
+export function pinDarkTheme() {
+  darkPins++
+  applyTheme(true)
+  return () => {
+    darkPins--
+    applyTheme(isDark.value)
   }
 }
 

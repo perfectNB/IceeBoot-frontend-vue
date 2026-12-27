@@ -95,7 +95,13 @@ export default {
     "sendAQuestionOrTaskToGet": "Send a question or task to get started.",
     "conversationsAreSavedAutomaticallyResumeOneFrom": "Conversations are saved automatically. Resume one from history at any time.",
     "regenerate": "Regenerate",
-    "keepThisTurnAndReuseItsContext": "Keep this turn and reuse its context for a fresh attempt.",
+    "turnStatus": {
+      "FAILED": "Reply failed",
+      "TIMED_OUT": "Reply timed out",
+      "CANCELLED": "Reply cancelled",
+      "INTERRUPTED": "Reply interrupted"
+    },
+    "keepThisTurnAndReuseItsContext": "Retry in a new chat with the original context.",
     "prepareToRetry": "Prepare to retry",
     "describeTheTaskYouWantToComplete": "Describe the task you want to complete…",
     "send": "Send",

@@ -10,12 +10,12 @@ import AgentInteractions from './AgentInteractions.vue'
 import AgentRecall from './AgentRecall.vue'
 import AgentRunSummary from './AgentRunSummary.vue'
 import AgentPlanProgress from './AgentPlanProgress.vue'
-import TurnSkills from './TurnSkills.vue'
 import KnowledgeSources from './KnowledgeSources.vue'
 import { eventFailed } from '../run-metrics'
 import MemoryProfile from './MemoryProfile.vue'
 import MemorySharing from './MemorySharing.vue'
 import AgentInlineActivity from './AgentInlineActivity.vue'
+import AgentTurnFailure from './AgentTurnFailure.vue'
 import AgentTraceTimeline from './AgentTraceTimeline.vue'
 const props = defineProps<{ agent: AgentView }>()
 const sessions = ref<AgentSession[]>([])
@@ -90,23 +90,15 @@ function applyPending(result?: AgentMessage | AgentJob) {
   if (result.status === 'SUCCEEDED') {
     messages.value.push({ id: optimisticId--, runId: result.runId, role: 'assistant', status: result.status,
       content: result.output || '', createTime: new Date().toISOString() })
-    streamError.value = ''
+    clearError()
   } else {
-    streamError.value = result.error || statusLabels[result.status] || '本轮未完成'
+    reportError(result.runId, result.error || statusLabels[result.status] || '本轮未完成')
   }
 }
 
 const current = ref<AgentSession>()
 const messages = ref<AgentMessage[]>([])
 const input = ref('')
-const chosenSkills = ref<string[]>([])
-const skillPicker = ref<{ open: () => void }>()
-// 输入框为空时用斜杠打开技能选择，已有正文中的路径保持原样。
-function chooseSkill(event: KeyboardEvent) {
-  if (event.key !== '/' || event.isComposing || input.value || !skillPicker.value) return
-  event.preventDefault()
-  skillPicker.value.open()
-}
 const pendingAttachments = ref<(AgentFile & { reused?: boolean; previewUrl?: string })[]>([])
 // 只保留本地待发送图片的临时预览，移除附件、切换会话或关闭面板时释放。
 watch(() => pendingAttachments.value.map(file => file.previewUrl), (activeUrls, previousUrls) => {
@@ -117,7 +109,8 @@ watch(() => pendingAttachments.value.map(file => file.previewUrl), (activeUrls, 
 const runFiles = ref<Record<string, AgentFile[]>>({})
 const fileLoading = ref<Record<string, boolean>>({})
 const fileErrors = ref<Record<string, string>>({})
-const uploading = ref(false), uploadPercent = ref(0), recovering = ref(false)
+const uploading = ref(false), uploadPercent = ref(0), recoveringRunId = ref('')
+const recovering = computed(() => Boolean(recoveringRunId.value))
 const filePicker = ref<HTMLInputElement>()
 const attachmentHint = '可粘贴截图。每轮最多 5 个文件，共 20 MiB。无需沙箱可直接阅读 UTF-8 文本（TXT、MD、Markdown，每份 64 KiB 内）和普通 PDF、DOCX 正文（每份 2 MiB 内，PDF 最多 30 页，正文最多 64 KiB）。视觉模型可读 JPG、JPEG、PNG（每份 5 MiB、1600 万像素以内）。其他文件需使用沙箱。以本会话的发布版本为准。'
 function fileSize(bytes: number) { return bytes < 1024 * 1024 ? `${Math.ceil(bytes / 1024)} KiB` : `${(bytes / 1024 / 1024).toFixed(1)} MiB` }
@@ -198,7 +191,7 @@ async function recover(message: AgentMessage) {
   if (!current.value || sending.value || pending.value || uploading.value || recovering.value) return
   try { await ElMessageBox.confirm('创建独立会话，沿用原发布版本，带入此前上下文和本轮附件。确认内容后再发送，可能重新执行工具操作。', message.status === 'SUCCEEDED' ? '准备重新生成' : '准备重新执行', { confirmButtonText: '创建独立会话', type: 'warning' }) }
   catch { return }
-  recovering.value = true
+  recoveringRunId.value = message.runId
   try {
     const recovery = await agentConsole.recover(agentId(), current.value.sessionId, message.runId)
     if (!alive) return
@@ -206,7 +199,7 @@ async function recover(message: AgentMessage) {
     await select(recovery.session)
     if (!alive) return
     input.value = recovery.input; pendingAttachments.value = recovery.attachments
-  } finally { if (alive) recovering.value = false }
+  } finally { if (alive) recoveringRunId.value = '' }
 }
 const traces = ref<Record<string, AgentProgress[]>>({})
 const traceErrors = ref<Record<string, string>>({})
@@ -215,6 +208,33 @@ const liveRunId = ref('')
 const elapsed = ref(0)
 const stopping = ref(false)
 const streamError = ref('')
+const errorRunId = ref('')
+const turnErrors = ref<Record<string, string>>({})
+function clearError() {
+  streamError.value = ''
+  errorRunId.value = ''
+}
+function reportError(runId: string, reason: string) {
+  streamError.value = reason
+  errorRunId.value = runId
+  if (runId) turnErrors.value[runId] = reason
+}
+function isUnfinishedReply(message: AgentMessage) {
+  return message.role === 'assistant' && ['FAILED', 'TIMED_OUT', 'CANCELLED', 'INTERRUPTED'].includes(message.status)
+}
+// 排队或提交失败时可能还没有助手消息，保留输入区提示。
+const composerError = computed(() => {
+  if (!streamError.value) return ''
+  if (errorRunId.value && messages.value.some(row => row.runId === errorRunId.value && isUnfinishedReply(row))) return ''
+  return streamError.value
+})
+function failureReason(message: AgentMessage) {
+  const event = traces.value[message.runId]?.find(row => row.type === 'ERROR' && !row.parentRunId && row.runId === message.runId)
+  const reason = (event?.text || turnErrors.value[message.runId] || '').trim()
+  // 历史版本对所有未分类异常都提示检查配置，不能据此判断故障来源。
+  if (reason === statusLabels[message.status] || reason === '执行已取消' || reason === '执行失败，请检查模型、工具和沙箱配置') return ''
+  return reason
+}
 let streamController: AbortController | undefined
 let elapsedTimer: ReturnType<typeof setInterval> | undefined
 let flushTimer: ReturnType<typeof setTimeout> | undefined
@@ -319,8 +339,9 @@ function openTrace(message: AgentMessage) {
   return loadTrace(message)
 }
 function toggleTrace(message: AgentMessage) {
-  if (placement.value === 'inline' && inlineRunId.value === message.runId) inlineRunId.value = ''
-  else void openTrace(message)
+  if (!isTraceOpen(message)) void openTrace(message)
+  else if (placement.value === 'inline') inlineRunId.value = ''
+  else inspectorOpen.value = false
 }
 function setPlacement(value: TracePlacement) {
   if (value === placement.value) return
@@ -377,6 +398,7 @@ function receiptLabels(message: AgentMessage, request = '') {
 }
 const displayMessages = computed(() => messages.value.map((message, index, rows) => ({
   ...message,
+  unfinished: isUnfinishedReply(message),
   receipts: receiptLabels(message, rows[index - 1]?.role === 'user' && rows[index - 1].runId === message.runId
     ? rows[index - 1].content : ''),
   html: message.role === 'assistant' && message.content ? renderMarkdown(message.content) : '',
@@ -447,7 +469,7 @@ function scheduleRefresh() {
         if (!refreshTrace) { scheduleRefresh(); return }
         const reply = applyPending(result)
         if (reply && reply.id < 0) messages.value.push(reply)
-        if (!result) streamError.value = ''
+        if (!result) clearError()
         if (inspectorOpen.value && inspectedRun.value) await openInspector(inspectorTab.value, inspectedRun.value, true)
         if (placement.value === 'inline') {
           const expanded = assistantMessages.value.find(row => row.runId === inlineRunId.value)
@@ -486,10 +508,10 @@ async function select(session: AgentSession) {
     sending.value = false
   }
   current.value = session
-  chosenSkills.value = []
   following.value = true; unseenChanges.value = false; olderLoading.value = false
   messages.value = []
   traces.value = {}
+  turnErrors.value = {}
   inlineRunId.value = ''
   traceLoading.value = {}
   focusedRunId.value = ''
@@ -497,7 +519,7 @@ async function select(session: AgentSession) {
   runFiles.value = {}; fileErrors.value = {}; fileLoading.value = {}
   pendingAttachments.value = []
   traceErrors.value = {}
-  streamError.value = ''
+  clearError()
   input.value = ''
   loading.value = true
   failed.value = false
@@ -593,8 +615,8 @@ function canSubmit() {
 async function continuePlan(message: AgentMessage) {
   if (sending.value || pending.value || uploading.value || !current.value || !canSubmit()) return
   if ((input.value && input.value !== messages.value.find(row => row.runId === message.runId && row.role === 'user')?.content)
-      || pendingAttachments.value.length || chosenSkills.value.length) {
-    ElMessage.warning('请先处理输入框中的新草稿、技能或附件')
+      || pendingAttachments.value.length) {
+    ElMessage.warning('请先处理输入框中的新草稿或附件')
     return
   }
   const sessionId = current.value.sessionId
@@ -615,7 +637,7 @@ async function send() {
 // 恢复挂起任务时重放原始事件，切换后忽略旧订阅的所有回调。
 async function runConversation(resume?: AgentMessage, continuePlanRunId?: string) {
   sending.value = true
-  streamError.value = ''
+  clearError()
   liveRunId.value = ''
   focusedRunId.value = ''
   elapsed.value = 0
@@ -623,7 +645,6 @@ async function runConversation(resume?: AgentMessage, continuePlanRunId?: string
   const token = generation
   let text = input.value
   if (continuePlanRunId) text = '继续上一次计划中未完成的步骤。'
-  const selected = [...chosenSkills.value]
   if (resume) {
     liveRunId.value = resume.runId
     traces.value[resume.runId] = []
@@ -700,7 +721,7 @@ async function runConversation(resume?: AgentMessage, continuePlanRunId?: string
       terminal = true
       updateReply({ status: job.status, content: job.output || '' })
       if (job.status === 'SUCCEEDED') input.value = ''
-      else streamError.value = job.error || statusLabels[job.status] || '本轮未完成'
+      else reportError(job.runId, job.error || statusLabels[job.status] || '本轮未完成')
     }
     // 处理挂起、重新排队与续跑事件，心跳只在状态改变或排队时核对回执。
     const receive = (event: AgentProgress) => {
@@ -728,7 +749,6 @@ async function runConversation(resume?: AgentMessage, continuePlanRunId?: string
       }
       if (!resume && event.type === 'RUN_STARTED' && !event.parentRunId) {
         input.value = ''
-        chosenSkills.value = []
         pendingAttachments.value = []
         if (attached.length) runFiles.value[event.rootRunId] = attached
         if (current.value?.title === '新对话') current.value.title = text.slice(0, 120)
@@ -787,7 +807,7 @@ async function runConversation(resume?: AgentMessage, continuePlanRunId?: string
         flushStreaming(); terminal = true
         if (inlineRunId.value === event.rootRunId) inlineRunId.value = ''
         updateReply({ status: event.status || 'FAILED' })
-        streamError.value = event.text
+        reportError(event.rootRunId || liveRunId.value, event.text)
         input.value = text
       }
       void bottom()
@@ -798,21 +818,21 @@ async function runConversation(resume?: AgentMessage, continuePlanRunId?: string
     if (resume) {
       await agentConsole.resumeRun(props.agent.draft.code, resume.runId, receive, streamController.signal, reconnecting, syncStatus)
     } else {
+      // 普通对话由模型按需加载已挂载的技能，续接时由服务端恢复原计划。
       await agentConsole.invokeStream(props.agent.draft.code, text, current.value.sessionId, receive,
         streamController.signal, attached.map(file => file.id), id => {
           storeReceipt(receipt, id)
           if (!alive || token !== generation) return
           liveRunId.value = id
-          chosenSkills.value = []
           updateReply({ runId: id })
           phase.value = '任务已提交，等待执行'
-        }, reconnecting, syncStatus, selected, continuePlanRunId)
+        }, reconnecting, syncStatus, undefined, continuePlanRunId)
     }
   } catch (error) {
     if (alive && token === generation) {
       flushStreaming()
       if (!liveRunId.value) input.value = text
-      streamError.value = error instanceof Error ? error.message : '连接已中断，正在同步执行状态'
+      reportError(liveRunId.value, error instanceof Error ? error.message : '连接已中断，正在同步执行状态')
     }
   } finally {
     if (token === generation) {
@@ -888,25 +908,34 @@ onMounted(() => loadSessions())
                 <span class="message-avatar" aria-hidden="true"><el-icon><User v-if="message.role === 'user'" /><Cpu v-else /></el-icon></span>
                 <div class="message-body">
                   <div class="message-label"><strong>{{ message.role === 'user' ? '你' : agent.draft.name }}</strong><time :datetime="message.createTime" :title="message.createTime">{{ messageTime(message.createTime) }}</time></div>
-                  <AgentInlineActivity v-if="placement === 'inline' && message.role === 'assistant' && showTrace(message)"
+                  <AgentInlineActivity v-if="!message.unfinished && placement === 'inline' && message.role === 'assistant' && showTrace(message)"
                     :events="visibleEvents(message.runId)" :status="inProgress(message) ? 'RUNNING' : message.status"
                     :expanded="isTraceOpen(message)" :phase="activityPhase(message)"
                     :loading="traceLoading[message.runId]" :error="traceErrors[message.runId]"
                     @toggle="toggleTrace(message)" @reload="loadTrace(message, undefined, true)" />
-                  <div v-if="message.content || placement !== 'inline' || message.status !== 'RUNNING' || !showTrace(message)" class="message-bubble">
+                  <div v-if="message.content || (!message.unfinished && (placement !== 'inline' || message.status !== 'RUNNING' || !showTrace(message)))" class="message-bubble">
                     <div v-if="message.content && message.role === 'assistant'" class="markdown-content" v-html="message.html" />
                     <p v-else-if="message.status === 'WAITING_HUMAN'" class="message-text">已暂停，等待你的答复。可以先切换会话，稍后从历史记录继续。</p>
                     <p v-else-if="message.status === 'QUEUED'" class="message-text">任务已进入队列，可离开页面或停止任务。</p>
                     <p v-else class="message-text">{{ message.content || (message.status === 'RUNNING' ? $t('workbench.conversation.processing') : '本轮未返回内容') }}</p>
                   </div>
-                  <div v-if="message.role === 'assistant' && message.runId" class="message-links">
+                  <div v-if="message.role === 'assistant' && message.runId
+                    && (!message.unfinished || message.content || (hasPermission('ai:file:list:api') && runFiles[message.runId]?.length))" class="message-links">
                     <button v-if="message.content" type="button" @click="copyReply(message)"><el-icon aria-hidden="true"><CopyDocument /></el-icon>{{ $t('workbench.copy') }}</button>
                     <button v-if="message.status === 'SUCCEEDED' && hasPermission('ai:run:recovery:api')" type="button" :disabled="sending || pending || uploading || recovering" @click="recover(message)"><el-icon aria-hidden="true"><Refresh /></el-icon>{{ $t('workbench.conversation.regenerate') }}</button>
-                    <button v-if="placement === 'side' && showTrace(message)" type="button" :aria-expanded="isTraceOpen(message)" :class="{ active: isTraceOpen(message) }" @click="toggleTrace(message)"><el-icon aria-hidden="true"><Operation /></el-icon>{{ $t('workbench.executionTrace') }}<span v-if="traces[message.runId]?.length">{{ traces[message.runId]?.length }}</span></button>
-                    <button v-if="hasPermission('ai:file:list:api')" type="button" :class="{ active: inspectorOpen && inspectorTab === 'files' && inspectedRun?.runId === message.runId }" @click="openInspector('files', message)"><el-icon aria-hidden="true"><Document /></el-icon>{{ $t('workbench.files') }}<span v-if="runFiles[message.runId]?.length">{{ runFiles[message.runId]?.length }}</span></button>
+                    <button v-if="!message.unfinished && placement === 'side' && showTrace(message)" type="button" :aria-expanded="isTraceOpen(message)" :class="{ active: isTraceOpen(message) }" @click="toggleTrace(message)"><el-icon aria-hidden="true"><Operation /></el-icon>{{ $t('workbench.executionTrace') }}<span v-if="traces[message.runId]?.length">{{ traces[message.runId]?.length }}</span></button>
+                    <button v-if="hasPermission('ai:file:list:api') && (!message.unfinished || runFiles[message.runId]?.length)" type="button" :class="{ active: inspectorOpen && inspectorTab === 'files' && inspectedRun?.runId === message.runId }" @click="openInspector('files', message)"><el-icon aria-hidden="true"><Document /></el-icon>{{ $t('workbench.files') }}<span v-if="runFiles[message.runId]?.length">{{ runFiles[message.runId]?.length }}</span></button>
                   </div>
-                  <div v-if="message.role === 'assistant' && ['FAILED','TIMED_OUT','CANCELLED','INTERRUPTED'].includes(message.status)" class="recovery-actions"><span>{{ $t('workbench.conversation.keepThisTurnAndReuseItsContext') }}</span><el-button v-if="hasPermission('ai:run:recovery:api')" text type="primary" :disabled="sending || pending || uploading" :loading="recovering" @click="recover(message)">{{ $t('workbench.conversation.prepareToRetry') }}</el-button></div>
-                  <span v-if="message.status !== 'SUCCEEDED'" class="message-status" :class="{ processing: inProgress(message) }">{{ statusLabels[message.status] || '未完成' }}</span>
+                  <AgentTurnFailure v-if="message.unfinished" :status="message.status" :reason="failureReason(message)"
+                    :can-retry="Boolean(message.runId) && hasPermission('ai:run:recovery:api')"
+                    :busy="sending || pending || uploading || recovering" :retrying="recovering && recoveringRunId === message.runId"
+                    :can-inspect="showTrace(message)" :expanded="isTraceOpen(message)"
+                    @toggle="toggleTrace(message)" @retry="recover(message)" />
+                  <span v-else-if="message.status !== 'SUCCEEDED'" class="message-status" :class="{ processing: inProgress(message) }">{{ statusLabels[message.status] || '未完成' }}</span>
+                  <div v-if="message.unfinished && placement === 'inline' && showTrace(message) && isTraceOpen(message)" class="failure-trace">
+                    <AgentTraceTimeline :events="visibleEvents(message.runId)" :loading="traceLoading[message.runId]"
+                      :error="traceErrors[message.runId]" @reload="loadTrace(message, undefined, true)" />
+                  </div>
                   <div v-if="message.receipts.length" class="chat-memory-receipts" role="status">
                     <el-icon aria-hidden="true"><Notebook /></el-icon>
                     <span v-for="receipt in message.receipts" :key="receipt">{{ $t('agentMemory.outcomes.' + receipt) }}</span>
@@ -916,9 +945,10 @@ onMounted(() => loadSessions())
                     @load="loadTrace(message)" />
                   <AgentPlanProgress v-if="message.role === 'assistant' && message.runId" :events="traces[message.runId] || []"
                     :status="message.status" :can-continue="canSubmit() && !sending && !pending && !uploading && !recovering
-                      && assistantMessages[assistantMessages.length - 1]?.runId === message.runId && ['FAILED','TIMED_OUT','CANCELLED','INTERRUPTED'].includes(message.status)"
+                      && assistantMessages[assistantMessages.length - 1]?.runId === message.runId && message.unfinished"
                     @continue="continuePlan(message)" />
-                  <AgentRunSummary v-if="message.role === 'assistant'" :events="traces[message.runId] || []" />
+                  <AgentRunSummary v-if="message.role === 'assistant' && (!message.unfinished || (isTraceOpen(message)
+                    && traces[message.runId]?.some(event => ['MODEL_FINISHED', 'TOOL_FINISHED'].includes(event.type))))" :events="traces[message.runId] || []" />
                 </div>
               </article>
               <div v-if="waitingForReply" class="thinking-note" role="status">
@@ -930,15 +960,13 @@ onMounted(() => loadSessions())
             </div>
           </div>
           <button v-if="!following" type="button" class="jump-latest" @click="bottom(true)"><el-icon aria-hidden="true"><ArrowDown /></el-icon>{{ unseenChanges ? '有新内容，回到最新' : '回到最新' }}</button>
-          <p v-if="streamError" class="stream-error" role="alert">{{ streamError }}</p>
           <AgentInteractions v-if="interactionRun && current && hasPermission('ai:run:interactions:api')"
             :key="interactionRun" :run-id="interactionRun" :code="agent.draft.code" :signal="interactionSignal" :streaming="sending" />
           <div class="composer">
+            <p v-if="composerError" class="stream-error" role="alert">{{ composerError }}</p>
             <div class="composer-card" @paste="pasteImage" :class="{ 'is-disabled': sending || pending || loading || failed }">
               <label for="agent-chat-input">{{ current ? '继续对话' : '发送消息' }}</label>
-              <TurnSkills v-if="hasPermission('ai:agent:skills:api')" ref="skillPicker" v-model="chosenSkills"
-                :agent-id="agentId()" :session-id="current?.sessionId" :disabled="sending || pending || loading || failed" />
-              <el-input id="agent-chat-input" @keydown="chooseSkill" v-model="input" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :maxlength="100000" resize="none" :disabled="sending || pending || loading || failed" :placeholder="$t('workbench.conversation.describeTheTaskYouWantToComplete')" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send" />
+              <el-input id="agent-chat-input" v-model="input" type="textarea" :autosize="{ minRows: 2, maxRows: 5 }" :maxlength="100000" resize="none" :disabled="sending || pending || loading || failed" :placeholder="$t('workbench.conversation.describeTheTaskYouWantToComplete')" @keydown.ctrl.enter.prevent="send" @keydown.meta.enter.prevent="send" />
               <div v-if="pendingAttachments.length" class="pending-attachments"><span v-for="file in pendingAttachments" :key="file.id"><img v-if="file.previewUrl" :src="file.previewUrl" :alt="file.name" width="34" height="34" /><el-icon v-else aria-hidden="true"><Document /></el-icon><strong :title="file.name">{{ file.name }}</strong><small>{{ fileSize(file.sizeBytes) }}</small><button type="button" :disabled="sending || uploading || !hasPermission('ai:file:delete:api') && !file.reused" :aria-label="`移除 ${file.name}`" @click="removeAttachment(file)">×</button></span></div>
               <div class="composer-actions"><small><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd> {{ $t('workbench.conversation.send') }}
                 <el-tooltip v-if="hasPermission('ai:file:upload:api')" placement="top" :content="attachmentHint" :show-after="200" popper-style="max-width: 320px;">
@@ -1054,7 +1082,7 @@ html.dark .message.user .message-bubble, html[data-theme='dark'] .message.user .
 .message-links button > span { padding: 0 4px; border-radius: 3px; background: var(--el-fill-color); font-size: 10px; }
 .message-status { display: inline-block; margin-top: 6px; color: var(--el-color-danger); font-size: 11px; }
 .message-status.processing { color: var(--el-text-color-regular); }
-.recovery-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; color: var(--el-text-color-regular); font-size: 11px; }
+.failure-trace { max-width: 600px; max-height: 320px; overflow: auto; margin: 12px 0; padding: 6px 16px; border-inline-start: 2px solid var(--el-border-color); }
 .markdown-content { min-width: 0; }
 .markdown-content :deep(> :first-child) { margin-top: 0; }
 .markdown-content :deep(> :last-child) { margin-bottom: 0; }
@@ -1077,7 +1105,7 @@ html.dark .message.user .message-bubble, html[data-theme='dark'] .message.user .
 @keyframes thinking { 0%,70%,100% { opacity: .35; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-3px); } }
 .elapsed { margin-left: 8px; font-variant-numeric: tabular-nums; }
 .load-error { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 24px; background: var(--el-color-danger-light-9); color: var(--el-color-danger); font-size: 12px; }
-.stream-error { margin: 0; padding: 6px 28px; color: var(--el-color-danger); font-size: 12px; }
+.stream-error { box-sizing: border-box; max-width: 1120px; margin: 0 auto 8px; padding: 9px 14px; color: var(--el-text-color-primary); background: var(--el-color-warning-light-9); border-radius: 9px; font-size: 13px; overflow-wrap: anywhere; }
 .composer { flex-shrink: 0; padding: 8px 28px 20px; }
 .composer-card { max-width: 1120px; margin: 0 auto; padding: 14px 18px 10px; border: 1px solid var(--el-border-color-light); border-radius: 14px; background: var(--el-bg-color); box-shadow: 0 2px 8px rgb(0 0 0 / 3%); transition: border-color .15s, box-shadow .15s; }
 .composer-card:focus-within { border-color: var(--el-color-primary); box-shadow: 0 0 0 2px var(--el-color-primary-light-9); }

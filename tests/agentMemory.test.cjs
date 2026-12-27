@@ -61,7 +61,7 @@ test('the platform policy uses a separate endpoint from agent policy changes', (
 const vue = require('vue')
 function settings(permissions = () => true) {
   const source = fs.readFileSync(__dirname + '/../src/pages/admin/agent-console/components/AgentMemorySettings.vue', 'utf8')
-    .match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + '\nexport const state = {scope,tab,scopeId,scopes,openedScopes,editors,savePending,isDirty,busy,tabs}'
+    .match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1] + '\nexport const state = {scope,tab,scopeId,scopes,openedScopes,editors,collectPending,acceptPending,isDirty,busy,tabs}'
   const context = { exports: {}, defineProps: () => ({ agentId: 7 }), defineExpose() {}, require: name => {
     if (name === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
     if (name === 'vue') return vue
@@ -85,30 +85,35 @@ test('agent settings expose only agent-specific scopes, with the current agent f
 test('switching tabs keeps pending policies and saves all visited scopes before publishing', async () => {
   const calls = []
   const s = settings()
-  const privateEditor = vue.reactive({ isDirty: true, busy: false, savePending: async () => { calls.push('private'); privateEditor.isDirty = false; return true } })
+  const privateEditor = vue.reactive({ isDirty: true, busy: false, prepare: () => ({ prompt: 'private' }), accept: () => { calls.push('private'); privateEditor.isDirty = false } })
   s.editors.AGENT_USER = privateEditor
   s.scope.value = 'AGENT'; await vue.nextTick()
-  const sharedEditor = vue.reactive({ isDirty: true, busy: false, savePending: async () => { calls.push('shared'); sharedEditor.isDirty = false; return true } })
+  const sharedEditor = vue.reactive({ isDirty: true, busy: false, prepare: () => ({ prompt: 'shared' }), accept: () => { calls.push('shared'); sharedEditor.isDirty = false } })
   s.editors.AGENT = sharedEditor
   s.tab.value = 'profile'; await vue.nextTick()
   assert.equal(s.isDirty.value, true)
-  assert.equal(await s.savePending(), true)
+  const pending = s.collectPending()
+  assert.equal(pending.privatePolicy.prompt, 'private')
+  assert.equal(pending.sharedPolicy.prompt, 'shared')
+  assert.equal(s.isDirty.value, true)
+  assert.deepEqual(calls, [])
+  s.acceptPending(pending)
   assert.deepEqual(calls, ['private', 'shared'])
   assert.equal(s.isDirty.value, false)
 })
 
 test('invalid policy blocks publish and returns to the scope requiring correction', async () => {
   const s = settings()
-  s.editors.AGENT_USER = { isDirty: true, busy: false, savePending: async () => false }
+  s.editors.AGENT_USER = { isDirty: true, busy: false, prepare: () => false }
   s.scope.value = 'AGENT'; await vue.nextTick(); s.tab.value = 'profile'; await vue.nextTick()
-  assert.equal(await s.savePending(), false)
+  assert.equal(s.collectPending(), false)
   assert.equal(s.scope.value, 'AGENT_USER'); assert.equal(s.tab.value, 'policy')
 })
 
 test('a loading policy blocks save; a revoked policy permission cannot expose its editor', async () => {
   const s = settings()
-  s.editors.AGENT_USER = { isDirty: false, busy: true, savePending: async () => { throw Error('must not save while loading') } }
-  assert.equal(s.busy.value, true); assert.equal(await s.savePending(), false)
+  s.editors.AGENT_USER = { isDirty: false, busy: true, prepare: () => { throw Error('must not save while loading') } }
+  assert.equal(s.busy.value, true); assert.equal(s.collectPending(), false)
   const restricted = settings(code => code === 'ai:memory:read:api')
   assert.equal(restricted.tab.value, 'profile')
   assert.deepEqual([...restricted.openedScopes.value], [])
@@ -122,8 +127,8 @@ test('private agent configuration contains rules only and keeps shared experienc
   assert.deepEqual([...s.tabs.value], ['policy', 'profile'])
   s.tab.value = 'profile'; s.scope.value = 'AGENT_USER'; await vue.nextTick()
   assert.equal(s.tab.value, 'policy')
-  s.editors.AGENT_USER = { isDirty: true, busy: false, savePending: async () => { throw Error('offline') } }
-  await assert.rejects(s.savePending(), /offline/)
+  s.editors.AGENT_USER = { isDirty: true, busy: false, prepare: () => { throw Error('offline') } }
+  assert.throws(() => s.collectPending(), /offline/)
 })
 
 function policyEditor(respond) {

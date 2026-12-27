@@ -1,3 +1,6 @@
+import { isMockEnabled } from '@/config/mock'
+import { mockAgentConsole } from '@/mock/services/agentConsole'
+import { request } from '@/utils/request'
 import type {
   Provider,
   CapabilityKind,
@@ -49,9 +52,16 @@ import type {
   InteractionReply,
   AgentJob,
 } from '@/types/agent-console'
-import { isMockEnabled } from '@/config/mock'
-import { mockAgentConsole } from '@/mock/services/agentConsole'
-import { request } from '@/utils/request'
+import type { PageResult } from '@/types'
+import type { MemoryPolicyRequest } from './agentMemory'
+
+export type AgentOption = { id: number; code: string; name: string; activeVersion: number }
+export type AgentPageQuery = { pageNum: number; pageSize: number; keyword: string; published?: boolean }
+export interface AgentDraftOptions {
+  draftRevision?: number
+  privatePolicy?: MemoryPolicyRequest
+  sharedPolicy?: MemoryPolicyRequest
+}
 
 export type * from '@/types/agent-console'
 
@@ -333,13 +343,18 @@ const liveAgentConsole = {
   },
   deleteCapability: (id: number, kind: CapabilityKind) =>
     request.delete(`${root}/${capabilityRoutes[kind]}/${id}`),
+  getAgentPage: (query: AgentPageQuery) => request.get<PageResult<AgentView>>(`${root}/agents`, query),
+  getAgentOptions: () => request.get<AgentOption[]>(`${root}/agents`, { view: 'options' }),
   agents: () => request.get<AgentView[]>(`${root}/agents`),
-  saveAgent: (value: AgentSpec) => value.id != null
-    ? request.put<AgentView>(`${root}/agents`, { ...value })
+  saveAgent: (value: AgentSpec, options: AgentDraftOptions = {}) => value.id != null
+    ? request.put<AgentView>(`${root}/agents`, { ...value, ...options })
     : request.post<AgentView>(`${root}/agents`, { ...value }),
   deleteAgent: (id: number) => request.delete(`${root}/agents/${id}`),
   releases: (id: number) => request.get<ReleaseView[]>(`${root}/agents/${id}/releases`),
-  publish: (id: number) => request.post<ReleaseView>(`${root}/agents/${id}/publish`),
+  publish: (id: number, expected?: Pick<AgentView, 'draftRevision' | 'activeReleaseId'>) =>
+    request.post<ReleaseView>(`${root}/agents/${id}/publish`, expected?.draftRevision == null ? undefined : {
+      draftRevision: expected.draftRevision, activeReleaseId: expected.activeReleaseId,
+    }),
   // 按智能体读取业务事件绑定和签名占位符。
   eventSettings: (id: number) => request.get<AgentEventSettings>(root + '/agents/' + id + '/events'),
   // 保存时携带原版本，禁止并发覆盖。

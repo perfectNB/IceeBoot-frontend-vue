@@ -2,7 +2,8 @@
 import { computed, ref, shallowReactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { hasPermission } from '@/utils/permission'
-import type { MemoryScope } from '@/api/agentMemory'
+import type { AgentDraftOptions } from '@/api/agentConsole'
+import type { MemoryScope, MemoryPolicyRequest } from '@/api/agentMemory'
 import MemoryPolicyEditor from './MemoryPolicyEditor.vue'
 import MemoryProfile from './MemoryProfile.vue'
 
@@ -13,7 +14,7 @@ const canReadPolicy = computed(() => hasPermission('ai:memory:policy-read:api'))
 const scope = ref<AgentMemoryScope>(canReadPolicy.value ? 'AGENT_USER' : 'AGENT')
 const tab = ref('policy')
 const openedScopes = ref<AgentMemoryScope[]>([])
-interface EditorHandle { isDirty: boolean; busy: boolean; savePending: () => Promise<boolean> }
+interface EditorHandle { isDirty: boolean; busy: boolean; prepare: () => MemoryPolicyRequest | false; accept: (body: MemoryPolicyRequest) => void }
 const editors = shallowReactive<Partial<Record<AgentMemoryScope, EditorHandle>>>({})
 const scopes = computed<{ value: AgentMemoryScope; label: string; description: string }[]>(() => [
   { value: 'AGENT_USER', label: t('agentMemory.privateProfile'), description: t('agentMemory.privateHelp') },
@@ -32,25 +33,27 @@ watch([tab, scope], () => {
 function remember(key: AgentMemoryScope, instance: unknown) { if (instance) editors[key] = instance as EditorHandle }
 const isDirty = computed(() => Object.values(editors).some(editor => editor?.isDirty))
 const busy = computed(() => Object.values(editors).some(editor => editor?.busy))
-const savedParts = ref<string[]>([])
-async function savePending() {
-  savedParts.value = []
+function collectPending(): AgentDraftOptions | false {
+  const changes: AgentDraftOptions = {}
   for (const key of openedScopes.value) {
     const editor = editors[key]
-    if (editor?.busy) { scope.value = key; tab.value = 'policy'; return false }
-    if (editor?.isDirty) {
-      if (!await editor.savePending()) { scope.value = key; tab.value = 'policy'; return false }
-      savedParts.value.push(scopes.value.find(item => item.value === key)?.label ?? key)
-    }
+    if (!editor || editor.busy) { scope.value = key; tab.value = 'policy'; return false }
+    if (!editor.isDirty) continue
+    const body = editor.prepare()
+    if (!body) { scope.value = key; tab.value = 'policy'; return false }
+    changes[key === 'AGENT_USER' ? 'privatePolicy' : 'sharedPolicy'] = body
   }
-  return true
+  return changes
 }
-defineExpose({ isDirty, busy, savePending, savedParts })
+function acceptPending(changes: AgentDraftOptions) {
+  if (changes.privatePolicy) editors.AGENT_USER?.accept(changes.privatePolicy)
+  if (changes.sharedPolicy) editors.AGENT?.accept(changes.sharedPolicy)
+}
+defineExpose({ isDirty, busy, collectPending, acceptPending })
 </script>
 
 <template>
   <div class="agent-memory-settings" :inert="disabled || undefined">
-    <el-alert v-if="savedParts.length" type="info" :closable="false" :title="t('agentMemory.saved', { parts: savedParts.join(', ') })" />
     <div class="memory-scope-control"><span class="scope-label"> {{ t('agentMemory.scope') }} </span><el-radio-group v-model="scope" :aria-label="t('agentMemory.scope')"><el-radio-button v-for="item in scopes" :key="item.value" :value="item.value">{{ item.label }}</el-radio-button></el-radio-group></div>
     <p class="memory-scope-help">{{ description }}</p>
     <el-tabs v-if="tabs.length > 1" v-model="tab" class="embedded-memory-tabs">
